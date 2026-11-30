@@ -11,6 +11,7 @@ import { queueIrns } from '@/lib/server/gst/auto-irn';
 import { hasPermission } from '@/lib/rbac';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import { ownedBy } from '@/lib/server/own-records';
+import { assertOwnedRow } from '@/lib/server/own-rows';
 
 const ListQuery = z.object({
   from: z.string().optional(),
@@ -189,6 +190,8 @@ export const GET = route(
 export const POST = route(
   async ({ orgId, user, role, req }) => {
     const input = await body(req, CreateInput);
+    // A debit note against an invoice is raised only against one's own (own-rows.ts).
+    if (input.againstInvoiceId) await assertOwnedRow(db, 'invoices', orgId, Number(input.againstInvoiceId), 'invoice');
 
     // The whole thing in one transaction: number allocation, the invoice, its
     // lines, the e-invoice register row and the journal entry either all happen

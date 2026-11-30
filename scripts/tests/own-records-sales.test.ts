@@ -31,6 +31,7 @@ import { importBatch, listImportBatches } from '../../lib/server/services/import
 import { exportModule } from '../../lib/server/services/data-export';
 import { runTool, toolSpecsFor } from '../../lib/server/ai/tools';
 import { wipeOrganizations } from '../../lib/server/seed/wipe';
+import { collectionsWorkbench } from '../../lib/server/services/collections';
 
 let orgId = 0;
 let branchId = 0;
@@ -153,6 +154,17 @@ test("the customer is shared, but its page lists and adds up only one's own docu
   await withOwnerScope(null, async () => {
     const st = await partyStatement(db, orgId, customer, 'customer', '2026-04-01', '2026-11-30');
     assert.ok(st.lines.some((l) => l.number === inv.bob.number), "the admin's statement has everyone's");
+  });
+});
+
+test("the collections workbench chases only one's own overdue invoices", async () => {
+  await withOwnerScope(alice, async () => {
+    const rows = await collectionsWorkbench(db, orgId, '2026-11-30');
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].overdueInvoices, 1, "her invoice, not Bob's");
+  });
+  await withOwnerScope(null, async () => {
+    assert.equal((await collectionsWorkbench(db, orgId, '2026-11-30'))[0].overdueInvoices, 2, 'the admin chases both');
   });
 });
 

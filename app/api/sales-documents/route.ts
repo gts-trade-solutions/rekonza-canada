@@ -172,6 +172,11 @@ export const POST = route(
     const input = await body(req, CreateInput);
     const branch = Number(input.branchId ?? branchId) || branchId;
     const customerId = Number(input.customerId);
+    // A document made from another (an order from a quote, a credit note
+    // against an invoice) is made only from one's own, for someone who sees
+    // only their own records (own-rows.ts).
+    if (input.kind === 'sales-order' && input.sourceEstimateId) await assertOwnedRow(db, 'estimates', orgId, Number(input.sourceEstimateId), 'quote');
+    if (input.kind === 'credit-note' && input.againstInvoiceId) await assertOwnedRow(db, 'invoices', orgId, Number(input.againstInvoiceId), 'invoice');
 
     const created = await transaction(async (trx) => {
       if (input.kind !== 'retainer') {
