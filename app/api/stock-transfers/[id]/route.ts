@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { db, transaction } from '@/lib/server/db';
 import { route, body, idParam, asId } from '@/lib/server/http';
 import { logAudit, auditMeta } from '@/lib/server/audit';
+import { assertOwnedRow } from '@/lib/server/own-guard';
 import { deleteTransfer, transferForEdit, updateTransfer } from '@/lib/server/services/stock-changes';
 
 // Edit and Delete on one stock transfer (services/stock-changes.ts).
@@ -9,7 +10,11 @@ import { deleteTransfer, transferForEdit, updateTransfer } from '@/lib/server/se
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a yyyy-mm-dd date.');
 
 export const GET = route(
-  async ({ orgId, params }) => transferForEdit(db, orgId, idParam(params)),
+  async ({ orgId, params }) => {
+    // Someone else's transfer is "not found" to a person who sees only their own (own-records.ts).
+    await assertOwnedRow(db, 'stock_transfers', orgId, idParam(params), 'stock transfer');
+    return transferForEdit(db, orgId, idParam(params));
+  },
   { permission: { module: 'inventory', action: 'view' } },
 );
 
@@ -25,6 +30,7 @@ const EditInput = z.object({
 export const PUT = route(
   async ({ orgId, user, req, params }) => {
     const id = idParam(params);
+    await assertOwnedRow(db, 'stock_transfers', orgId, id, 'stock transfer');
     const input = await body(req, EditInput);
     return transaction(async (trx) => {
       const done = await updateTransfer(trx, orgId, id, input);
@@ -42,6 +48,7 @@ export const PUT = route(
 export const DELETE = route(
   async ({ orgId, user, req, params }) => {
     const id = idParam(params);
+    await assertOwnedRow(db, 'stock_transfers', orgId, id, 'stock transfer');
     const reason = new URL(req.url).searchParams.get('reason');
     return transaction(async (trx) => {
       const gone = await deleteTransfer(trx, orgId, user.userId, id, reason);

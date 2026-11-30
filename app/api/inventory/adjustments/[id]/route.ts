@@ -1,6 +1,7 @@
 import { db, transaction } from '@/lib/server/db';
 import { route, body, idParam, asId } from '@/lib/server/http';
 import { logAudit, auditMeta } from '@/lib/server/audit';
+import { assertOwnedRow } from '@/lib/server/own-guard';
 import { AdjustInput, toAdjustment } from '@/lib/server/adjustment-input';
 import { adjustmentForEdit, deleteAdjustment, updateAdjustment } from '@/lib/server/services/stock-changes';
 
@@ -10,7 +11,11 @@ import { adjustmentForEdit, deleteAdjustment, updateAdjustment } from '@/lib/ser
 
 /** The adjustment as entered: what its Edit window opens with. */
 export const GET = route(
-  async ({ orgId, params }) => adjustmentForEdit(db, orgId, idParam(params)),
+  async ({ orgId, params }) => {
+    // Someone else's adjustment is "not found" to a person who sees only their own (own-records.ts).
+    await assertOwnedRow(db, 'stock_adjustments', orgId, idParam(params), 'stock adjustment');
+    return adjustmentForEdit(db, orgId, idParam(params));
+  },
   { permission: { module: 'inventory', action: 'view' } },
 );
 
@@ -18,6 +23,7 @@ export const GET = route(
 export const PUT = route(
   async ({ orgId, user, req, params }) => {
     const id = idParam(params);
+    await assertOwnedRow(db, 'stock_adjustments', orgId, id, 'stock adjustment');
     const input = await body(req, AdjustInput);
     return transaction(async (trx) => {
       const done = await updateAdjustment(trx, orgId, user.userId, id, toAdjustment(input));
@@ -37,6 +43,7 @@ export const PUT = route(
 export const DELETE = route(
   async ({ orgId, user, req, params }) => {
     const id = idParam(params);
+    await assertOwnedRow(db, 'stock_adjustments', orgId, id, 'stock adjustment');
     const reason = new URL(req.url).searchParams.get('reason');
     return transaction(async (trx) => {
       const gone = await deleteAdjustment(trx, orgId, user.userId, id, reason);

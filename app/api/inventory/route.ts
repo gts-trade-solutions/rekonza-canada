@@ -9,6 +9,7 @@ import { toPaiseFromSql } from '@/lib/server/money-sql';
 import { stockByGodown, stockPosition } from '@/lib/server/reports/stock';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import { adjustmentValuesNow } from '@/lib/server/services/stock-ledger';
+import { ownedBy } from '@/lib/server/own-records';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Stock.
@@ -72,11 +73,13 @@ export const GET = route(
     }
 
     if (q.view === 'adjustments') {
-      const rows = await db
+      // The stock levels stay shared; the adjustments are documents, so
+      // someone who sees only their own records lists only theirs (own-records.ts).
+      const rows = await ownedBy(db
         .selectFrom('stock_adjustments as a')
         .innerJoin('items as i', 'i.id', 'a.item_id')
         .leftJoin('warehouses as w', 'w.id', 'a.warehouse_id')
-        .leftJoin('users as u', 'u.id', 'a.created_by_user_id')
+        .leftJoin('users as u', 'u.id', 'a.created_by_user_id'), 'a.created_by_user_id')
         .select([
           'a.id', 'a.adjust_date', 'a.qty_delta', 'a.reason', 'a.notes',
           'a.journal_entry_id', 'a.item_id',

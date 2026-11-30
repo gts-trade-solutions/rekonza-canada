@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { db, transaction } from '@/lib/server/db';
 import { route, body } from '@/lib/server/http';
 import { logAudit, auditMeta } from '@/lib/server/audit';
+import { assertOwnedRow } from '@/lib/server/own-guard';
 import { listBoms, listProductions, recordProduction, saveBom, voidProduction } from '@/lib/server/services/manufacturing';
 
 // Bills of materials and production. See services/manufacturing.ts.
@@ -32,6 +33,8 @@ const Input = z.discriminatedUnion('action', [
 export const POST = route(
   async ({ orgId, user, req }) => {
     const input = await body(req, Input);
+    // Voiding someone else's production run: "not found" to a person who sees only their own (own-records.ts).
+    if (input.action === 'void') await assertOwnedRow(db, 'productions', orgId, input.id, 'production run');
     return transaction(async (trx) => {
       const audit = (targetType: string, id: number, label: string, detail: string) => logAudit({
         trx, orgId, actorUserId: user.userId, actorName: user.name, action: input.action === 'void' ? 'void' : 'create',

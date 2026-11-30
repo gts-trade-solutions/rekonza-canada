@@ -23,6 +23,7 @@ import { fyLabelFor } from './sales';
 import { checkStock } from './guards';
 import { afterStockMoved, itemValues, perpetualOn, postStockChange } from './stock-ledger';
 import { reverseEntry } from '../ledger/posting';
+import { ownedBy } from '../own-records';
 
 export interface BomInput { itemId: number; name: string; outputQty: number; lines: { itemId: number; qty: number }[]; isActive?: boolean; notes?: string | null }
 
@@ -162,7 +163,9 @@ export async function voidProduction(trx: Trx, orgId: number, id: number, userId
 }
 
 export async function listProductions(ex: Executor, orgId: number) {
-  const rows = await ex.selectFrom('productions as p').innerJoin('items as i', 'i.id', 'p.item_id').innerJoin('branches as b', 'b.id', 'p.branch_id')
+  // The bills of materials stay shared; the runs are documents, so someone who
+  // sees only their own records lists only the runs they recorded (own-records.ts).
+  const rows = await ownedBy(ex.selectFrom('productions as p').innerJoin('items as i', 'i.id', 'p.item_id').innerJoin('branches as b', 'b.id', 'p.branch_id'), 'p.created_by_user_id')
     .select(['p.id', 'p.number', 'p.produced_on', 'i.name as item_name', 'i.uqc', 'p.qty', 'p.components_cost', 'p.overhead', 'p.cost', 'p.status', 'b.name as branch_name', 'p.notes',
       'p.bom_id', 'p.branch_id', 'p.warehouse_id'])
     .where('p.org_id', '=', orgId).orderBy('p.produced_on', 'desc').orderBy('p.id', 'desc').limit(300).execute();

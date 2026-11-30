@@ -18,6 +18,7 @@ import type { Executor, Trx } from '../db';
 import { badRequest, conflict, notFound } from '../http';
 import { allocateOrgNumber } from '../ledger/posting';
 import { fyLabelFor } from './sales';
+import { ownerScope } from '../own-records';
 import { checkStock } from './guards';
 
 async function warehouse(ex: Executor, orgId: number, id: number) {
@@ -103,6 +104,9 @@ export async function cancelTransfer(trx: Trx, orgId: number, id: number) {
 }
 
 export async function listTransfers(ex: Executor, orgId: number) {
+  // Someone who sees only their own records lists only the transfers they made (own-records.ts).
+  const scope = ownerScope();
+  const own = scope === null ? sql`1 = 1` : sql`t.created_by_user_id = ${scope}`;
   const { rows } = await sql<{
     id: number; number: string; from_name: string; to_name: string; dispatch_date: string; received_date: string | null;
     status: string; vehicle_no: string | null; eway_bill_no: string | null; notes: string | null; items: string; qty: string;
@@ -116,7 +120,7 @@ export async function listTransfers(ex: Executor, orgId: number) {
       JOIN warehouses d ON d.id = t.to_warehouse_id
       JOIN stock_transfer_lines l ON l.transfer_id = t.id
       JOIN items i ON i.id = l.item_id
-     WHERE t.org_id = ${orgId}
+     WHERE t.org_id = ${orgId} AND ${own}
      GROUP BY t.id, t.number, f.name, d.name, t.dispatch_date, t.received_date, t.status, t.vehicle_no, t.eway_bill_no, t.notes
      ORDER BY t.dispatch_date DESC, t.id DESC
      LIMIT 300

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { db, transaction } from '@/lib/server/db';
 import { route, body } from '@/lib/server/http';
 import { logAudit, auditMeta } from '@/lib/server/audit';
+import { assertOwnedRow } from '@/lib/server/own-guard';
 import { cancelTransfer, createTransfer, listTransfers, receiveTransfer } from '@/lib/server/services/stock-transfers';
 
 // Stock moved between godowns and branches. See services/stock-transfers.ts.
@@ -33,6 +34,8 @@ const Input = z.discriminatedUnion('action', [
 export const POST = route(
   async ({ orgId, user, req }) => {
     const input = await body(req, Input);
+    // Receiving or cancelling someone else's transfer: "not found" to a person who sees only their own (own-records.ts).
+    if (input.action !== 'create') await assertOwnedRow(db, 'stock_transfers', orgId, input.id, 'stock transfer');
     return transaction(async (trx) => {
       if (input.action === 'create') {
         const t = await createTransfer(trx, orgId, user.userId, input);

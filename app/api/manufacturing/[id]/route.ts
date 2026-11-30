@@ -2,12 +2,17 @@ import { z } from 'zod';
 import { db, transaction } from '@/lib/server/db';
 import { route, body, idParam, asId } from '@/lib/server/http';
 import { logAudit, auditMeta } from '@/lib/server/audit';
+import { assertOwnedRow } from '@/lib/server/own-guard';
 import { deleteProduction, productionForEdit, updateProduction } from '@/lib/server/services/stock-changes';
 
 // Edit and Delete on one production run (services/stock-changes.ts).
 
 export const GET = route(
-  async ({ orgId, params }) => productionForEdit(db, orgId, idParam(params)),
+  async ({ orgId, params }) => {
+    // Someone else's production run is "not found" to a person who sees only their own (own-records.ts).
+    await assertOwnedRow(db, 'productions', orgId, idParam(params), 'production run');
+    return productionForEdit(db, orgId, idParam(params));
+  },
   { permission: { module: 'inventory', action: 'view' } },
 );
 
@@ -21,6 +26,7 @@ const EditInput = z.object({
 export const PUT = route(
   async ({ orgId, user, req, params }) => {
     const id = idParam(params);
+    await assertOwnedRow(db, 'productions', orgId, id, 'production run');
     const input = await body(req, EditInput);
     return transaction(async (trx) => {
       const r = await updateProduction(trx, orgId, user.userId, id, input);
@@ -38,6 +44,7 @@ export const PUT = route(
 export const DELETE = route(
   async ({ orgId, user, req, params }) => {
     const id = idParam(params);
+    await assertOwnedRow(db, 'productions', orgId, id, 'production run');
     const reason = new URL(req.url).searchParams.get('reason');
     return transaction(async (trx) => {
       const gone = await deleteProduction(trx, orgId, user.userId, id, reason);
