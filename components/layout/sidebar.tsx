@@ -26,6 +26,7 @@ import { BOTTOM_LEVEL, NAV_GROUPS, TOP_LEVEL, type FeatureKey, type NavGroup, ty
 import { api } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
 import { useSession } from './session-provider';
+import { isCompanyWideScreen } from '@/lib/own-reports';
 import { setNavCollapsed, toggleNav, useNavCollapsed } from './nav-state';
 
 /** Where the "+" on a nav row goes, when that screen has a create form. */
@@ -163,13 +164,18 @@ export function Sidebar({ onNavigate, forceExpanded = false }: { onNavigate?: ()
   // Help is for everyone, whatever their role.
   const visible = (module: string, feature?: FeatureKey | FeatureKey[]) => (module === 'help' || hasPermission(role, module, 'view')) && on(feature);
   // GST returns differ by registration: a composition book files CMP-08 and GSTR-4, not GSTR-1 and 3B.
-  const registration = useSession().org?.gstRegistrationType;
+  const session = useSession();
+  const registration = session.org?.gstRegistrationType;
   const forBook = (i: NavItem) => !i.registration || i.registration === registration;
+  // Someone who sees only their own records is not offered the screens that add
+  // up the whole company: the server would refuse them (lib/own-reports.ts).
+  const restricted = session.user?.seesAll === false;
+  const mine = (href?: string) => !restricted || !href || !isCompanyWideScreen(href);
 
-  const groupItems = (g: NavGroup) => g.items.filter((i) => visible(i.module, i.feature) && forBook(i));
-  const groups = NAV_GROUPS.filter((g) => visible(g.module, g.feature) && (g.items.length === 0 || groupItems(g).length > 0));
+  const groupItems = (g: NavGroup) => g.items.filter((i) => visible(i.module, i.feature) && forBook(i) && mine(i.href));
+  const groups = NAV_GROUPS.filter((g) => visible(g.module, g.feature) && (g.items.length === 0 ? mine(g.href) : groupItems(g).length > 0));
   const top = TOP_LEVEL.filter((i) => visible(i.module, i.feature));
-  const bottom = BOTTOM_LEVEL.filter((i) => i.sidebar !== false && visible(i.module, i.feature));
+  const bottom = BOTTOM_LEVEL.filter((i) => i.sidebar !== false && visible(i.module, i.feature) && mine(i.href));
 
   const allItems = useMemo(
     () => [
@@ -178,7 +184,7 @@ export function Sidebar({ onNavigate, forceExpanded = false }: { onNavigate?: ()
       ...groups.flatMap((g) => (g.items.length ? groupItems(g) : [{ label: g.label, href: g.href!, icon: g.icon, module: g.module }])),
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [role, policies.data, registration],
+    [role, policies.data, registration, restricted],
   );
   const activeHref = useActiveHref(allItems);
   const groupOf = (g: NavGroup) => groupItems(g).some((i) => i.href === activeHref);

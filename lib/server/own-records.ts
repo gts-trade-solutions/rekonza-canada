@@ -123,28 +123,11 @@ export function canSee(createdBy: number | string | null | undefined): boolean {
 
 // ── Company-wide screens ─────────────────────────────────────────────────────
 
-/** Report types of /api/reports that a restricted user may open, because they are filtered to their own documents. */
-export const OWN_REPORTS = new Set<string>([
-  // Each of these reads only the person's own documents when the request is
-  // restricted (lib/server/reports/own-filter.ts). A report not listed here is
-  // company-wide and refused, so nothing leaks: the statements, ledgers,
-  // ratios, cash and fund flow, inventory, banking, exchange and portal ones.
-  //
-  // Sales: their own invoices, credit notes and retainers.
-  'sales-by-customer', 'sales-by-item', 'sales-by-salesperson', 'sales-summary', 'sales-by-supply',
-  'customer-balances', 'receivable-details', 'time-to-get-paid', 'pending-sales-orders',
-  // Ageing: for them read off their own open documents rather than the control
-  // account's journal, which everyone's receipts and journals move (statements.ts).
-  'ar-ageing', 'ap-ageing',
-  // Purchases: their own bills, orders and vendor credits.
-  'purchases-by-vendor', 'purchases-by-item', 'vendor-balances', 'payable-details',
-  'purchase-order-details', 'vendor-credit-details', 'pending-purchase-orders',
-  // Expenses: their own expense records; by category, the expense lines of the
-  // entries they posted themselves.
-  'expenses-by-category', 'expenses-by-customer', 'expenses-by-project', 'billable-expense-details',
-  // Refunds they recorded; their own time; the projects they set up or work on.
-  'refund-history', 'timesheet-details', 'project-summary',
-]);
+// Report types of /api/reports that a restricted user may open live in
+// lib/own-reports.ts, beside the screens' own list, so the menu and the
+// server read one list.
+export { OWN_REPORTS } from '../own-reports';
+import { OWN_REPORTS } from '../own-reports';
 
 /**
  * API areas that add up everyone's work. A restricted user is refused them
@@ -202,5 +185,4 @@ export function isCompanyWide(path: string, search: URLSearchParams): boolean {
   return false;
 }
 
-export const COMPANY_WIDE_MESSAGE =
-  'This adds up the whole company\'s records, so it opens only for an admin or someone an admin lets see all records (Settings → Users).';
+export { COMPANY_WIDE_MESSAGE } from '../own-reports';

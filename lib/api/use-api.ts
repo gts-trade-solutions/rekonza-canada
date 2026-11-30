@@ -68,6 +68,9 @@ export function useApi<T>(fetcher: () => Promise<T>, deps: unknown[] = []): ApiS
         window.location.href = '/login';
         return;
       }
+      // A screen that adds up the whole company, opened by someone who sees only
+      // their own records: the shell says why in plain words (company-wide-guard.tsx).
+      if (err instanceof ApiError && err.code === 'company_wide') window.dispatchEvent(new Event('rekonza:company-wide'));
       setError(err instanceof ApiError ? err.message : 'Something went wrong loading this page.');
     } finally {
       if (mine === generation.current) {

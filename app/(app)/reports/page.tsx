@@ -19,6 +19,8 @@ import { cn } from '@/lib/utils';
 import { hasPermission } from '@/lib/rbac';
 import { reportModule } from '@/lib/report-groups';
 import { useAppStore } from '@/lib/store';
+import { useSession } from '@/components/layout/session-provider';
+import { isCompanyWideScreen } from '@/lib/own-reports';
 
 interface ReportDef {
   title: string;
@@ -209,9 +211,12 @@ export default function ReportsPage() {
   const [favourites, setFavourites] = useState<string[]>([]);
   // Report-level rights: a custom role may see some groups of reports and not others.
   const role = useAppStore((s) => s.session?.role);
+  // Someone who sees only their own records is offered the reports of their own
+  // documents; the ones that add up the whole company are an admin's (lib/own-reports.ts).
+  const restricted = useSession().user?.seesAll === false;
   const catalogue = useMemo(() => CATALOGUE
-    .map((g) => ({ ...g, reports: g.reports.filter((r) => hasPermission(role, needs(r.href), 'view')) }))
-    .filter((g) => g.reports.length), [role]);
+    .map((g) => ({ ...g, reports: g.reports.filter((r) => hasPermission(role, needs(r.href), 'view') && (!restricted || !isCompanyWideScreen(r.href))) }))
+    .filter((g) => g.reports.length), [role, restricted]);
   const ALL = useMemo(() => catalogue.flatMap((g) => g.reports.map((r) => ({ ...r, group: g.group }))), [catalogue]);
 
   // Favourites are a per-viewer convenience, so local storage is the right home.
@@ -295,7 +300,7 @@ export default function ReportsPage() {
             : 'No report data is stored anywhere. Every figure is calculated live from the journal, which is why they can never disagree with each other.'
         }
         actions={<div className="flex items-center gap-2">
-          <Link href="/reports/custom-reports" className="inline-flex h-9 items-center rounded-md border px-3 text-sm font-medium hover:bg-accent" data-slot="open-custom-reports">Custom Reports</Link>
+          {!restricted && <Link href="/reports/custom-reports" className="inline-flex h-9 items-center rounded-md border px-3 text-sm font-medium hover:bg-accent" data-slot="open-custom-reports">Custom Reports</Link>}
           <div className="relative w-[300px] max-w-full">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-primary" />
             <Input
@@ -309,6 +314,12 @@ export default function ReportsPage() {
           </div>
         }
       />
+
+      {restricted && (
+        <p className="rounded-md border bg-muted/30 px-3 py-2 text-sm text-muted-foreground" data-slot="reports-own-note">
+          These reports add up the documents you created. The reports of the whole company (profit and loss, balance sheet, ledgers, GST, banking) open only for an admin or someone an admin lets see all records (Settings → Users).
+        </p>
+      )}
 
       <div className="grid items-start gap-5 lg:grid-cols-[250px_1fr]" data-slot="reports-center">
         <Card className="gap-0 p-3">
