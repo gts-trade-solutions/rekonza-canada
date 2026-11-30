@@ -18,6 +18,7 @@ import type { Executor, Trx } from '../db';
 import type { Paise, RoleName } from '../../types';
 import { toPaiseFromSql, toSqlFromPaise } from '../money-sql';
 import { badRequest, conflict, forbidden, notFound } from '../http';
+import { assertOwned, ownedBy } from '../own-records';
 import { postManualJournal, type ManualJournalInput } from './journals';
 import { mayApprove, recordApprovalAction, ruleFor } from './approvals';
 import { postReversal } from './voucher-reversals';
@@ -85,9 +86,14 @@ export async function saveJournal(
   return { held: true, id: await hold(trx, orgId, userId, mode, input), kind: mode };
 }
 
-async function load(trx: Trx, orgId: number, id: number) {
+async function load(trx: Trx, orgId: number, id: number, o: { deciding?: boolean } = {}) {
   const row = await trx.selectFrom('held_journals').selectAll().where('id', '=', id).where('org_id', '=', orgId).forUpdate().executeTakeFirst();
   if (!row) throw notFound('That held entry was not found.');
+  // Someone who sees only their own records (own-records.ts) posts or discards
+  // only what they entered. Approving and sending back are the approver's
+  // business: the Approvals inbox lets an approver open what waits for them
+  // (approvals.ts assertDecidable), so those calls pass `deciding`.
+  if (!o.deciding) assertOwned(row.created_by_user_id, { what: 'held entry' });
   if (row.status !== 'held') throw conflict(`That entry was already ${row.status}.`);
   return row;
 }
@@ -142,7 +148,7 @@ export async function releaseHeldJournal(trx: Trx, orgId: number, userId: number
 
 /** Approve a held journal and post it. Whoever entered it cannot approve it. */
 export async function approveHeldJournal(trx: Trx, orgId: number, user: { userId: number; role: RoleName }, id: number, note?: string | null) {
-  const row = await load(trx, orgId, id);
+  const row = await load(trx, orgId, id, { deciding: true });
   if (row.kind !== 'approval') throw conflict('That entry is not waiting for approval.');
   if (row.created_by_user_id === user.userId) {
     throw forbidden(row.reverses_entry_id
@@ -169,7 +175,7 @@ export async function approveHeldJournal(trx: Trx, orgId: number, user: { userId
 }
 
 export async function rejectHeldJournal(trx: Trx, orgId: number, user: { userId: number; role: RoleName }, id: number, reason: string) {
-  const row = await load(trx, orgId, id);
+  const row = await load(trx, orgId, id, { deciding: true });
   if (row.kind !== 'approval') throw conflict('That entry is not waiting for approval.');
   if (!reason.trim()) throw badRequest('Say why it is being sent back.');
   const rule = await ruleFor(trx, orgId, 'journal', toPaiseFromSql(row.total_amount));
@@ -219,6 +225,9 @@ export async function listHeldJournals(ex: Executor, orgId: number): Promise<Hel
   const rows = await ex.selectFrom('held_journals as h').leftJoin('users as u', 'u.id', 'h.created_by_user_id')
     .selectAll('h').select('u.name as created_by')
     .where('h.org_id', '=', orgId).where('h.status', '=', 'held')
+    // Someone who sees only their own records lists what they entered; what waits
+    // for their approval is in the Approvals inbox.
+    .$call((q) => ownedBy(q, 'h.created_by_user_id'))
     .orderBy('h.entry_date').orderBy('h.id').execute();
   const inputs = rows.map(inputOf);
   const ids = [...new Set(inputs.flatMap((i) => i.lines.map((l) => l.accountId)))];

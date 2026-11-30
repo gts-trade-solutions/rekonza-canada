@@ -9,6 +9,7 @@ import { saveJournal } from '@/lib/server/services/held-journals';
 import { JournalInput, toJournalInput } from '@/lib/server/journal-input';
 import '@/lib/server/jobs/boot';
 import { entryLinks, missingSourceIds } from '@/lib/server/reports/entry-refs';
+import { ownedBy } from '@/lib/server/own-records';
 
 const ListQuery = z.object({
   /** One entry, by id — what a document's "Journal" tab asks for. */
@@ -37,7 +38,9 @@ export const GET = route(
   async ({ orgId, req }) => {
     const q = query(req, ListQuery);
 
-    let base = db.selectFrom('journal_entries').where('org_id', '=', orgId);
+    // Someone who sees only their own records (own-records.ts) lists the entries
+    // they posted: their own journals, and the entries their own documents posted.
+    let base = ownedBy(db.selectFrom('journal_entries').where('org_id', '=', orgId), 'posted_by_user_id');
     if (q.entryId) base = base.where('id', '=', Number(q.entryId));
     if (q.from) base = base.where('entry_date', '>=', q.from);
     if (q.to) base = base.where('entry_date', '<=', q.to);

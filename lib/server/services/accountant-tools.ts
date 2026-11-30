@@ -22,6 +22,7 @@ import type { Paise } from '../../types';
 import { toPaiseFromSql } from '../money-sql';
 import { badRequest, conflict, notFound } from '../http';
 import { postEntry, type DraftLine } from '../ledger/posting';
+import { assertOwned, ownedBy } from '../own-records';
 
 // ── Journal templates ───────────────────────────────────────────────────────
 
@@ -37,7 +38,10 @@ const readLines = (v: unknown): TemplateLine[] => (typeof v === 'string' ? JSON.
 export async function listJournalTemplates(ex: Executor, orgId: number) {
   const rows = await ex.selectFrom('journal_templates as t').leftJoin('users as u', 'u.id', 't.created_by_user_id')
     .select(['t.id', 't.name', 't.memo', 't.template_lines', 't.with_amounts', 't.updated_at', 'u.name as created_by'])
-    .where('t.org_id', '=', orgId).orderBy('t.name').execute();
+    .where('t.org_id', '=', orgId)
+    // Someone who sees only their own records (own-records.ts) lists the templates they saved.
+    .$call((q) => ownedBy(q, 't.created_by_user_id'))
+    .orderBy('t.name').execute();
   const accounts = new Map((await ex.selectFrom('accounts').select(['id', 'name', 'code']).where('org_id', '=', orgId).execute()).map((a) => [a.id, a]));
   return rows.map((r) => {
     const lines = readLines(r.template_lines);
@@ -78,6 +82,10 @@ export async function saveJournalTemplate(trx: Trx, orgId: number, userId: numbe
   const clash = await trx.selectFrom('journal_templates').select('id').where('org_id', '=', orgId).where('name', '=', name).executeTakeFirst();
   if (clash && clash.id !== (input.id ?? null)) throw conflict(`There is already a template called ${name}.`);
   if (input.id) {
+    // Changing one: only your own, for someone who sees only their own records.
+    const mine = await trx.selectFrom('journal_templates').select('created_by_user_id').where('id', '=', input.id).where('org_id', '=', orgId).executeTakeFirst();
+    if (!mine) throw notFound('That template was not found.');
+    assertOwned(mine.created_by_user_id, { what: 'template' });
     const r = await trx.updateTable('journal_templates').set(values).where('id', '=', input.id).where('org_id', '=', orgId).executeTakeFirst();
     if (!Number(r.numUpdatedRows)) throw notFound('That template was not found.');
     return input.id;
@@ -86,8 +94,9 @@ export async function saveJournalTemplate(trx: Trx, orgId: number, userId: numbe
 }
 
 export async function deleteJournalTemplate(trx: Trx, orgId: number, id: number) {
-  const t = await trx.selectFrom('journal_templates').select('name').where('id', '=', id).where('org_id', '=', orgId).executeTakeFirst();
+  const t = await trx.selectFrom('journal_templates').select(['name', 'created_by_user_id']).where('id', '=', id).where('org_id', '=', orgId).executeTakeFirst();
   if (!t) throw notFound('That template was not found.');
+  assertOwned(t.created_by_user_id, { what: 'template' });
   await trx.deleteFrom('journal_templates').where('id', '=', id).execute();
   return t.name;
 }

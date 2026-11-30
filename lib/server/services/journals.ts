@@ -30,6 +30,7 @@ import { ruleFor } from './approvals';
 import { ageing } from '../reports/statements';
 import { bankLineMatched, plain, recordDeletion, unlinkDocument } from './doc-delete';
 import { dayLabel } from '../../date-range';
+import { assertOwned } from '../own-records';
 
 export interface JournalLineInput {
   accountId: number;
@@ -195,6 +196,10 @@ async function journalForChange(trx: Trx, orgId: number, entryId: number) {
     .select(['id', 'entry_no', 'entry_date', 'memo', 'source_type', 'reversal_of_entry_id', 'branch_id', 'total_debit'])
     .where('id', '=', entryId).where('org_id', '=', orgId).forUpdate().executeTakeFirst();
   if (!e) throw notFound('That journal entry does not exist.');
+  // Someone who sees only their own records changes only the entries they
+  // posted; another person's is "not found", before anything else is said about it.
+  const by0 = await trx.selectFrom('journal_entries').select('posted_by_user_id').where('id', '=', entryId).executeTakeFirst();
+  assertOwned(by0?.posted_by_user_id, { what: 'journal entry' });
   if (!JOURNAL_EDITABLE.has(e.source_type)) {
     throw new ApiError(409, `Entry #${e.entry_no} was posted by ${e.source_type.replace(/_/g, ' ')}. Edit or delete that document instead; its entry follows it.`, 'locked_document');
   }

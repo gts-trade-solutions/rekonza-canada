@@ -38,6 +38,7 @@ import { ApiError, badRequest, conflict, notFound } from '../http';
 import { reverseJournal } from './journals';
 import { recordApprovalAction, ruleFor } from './approvals';
 import { dayLabel } from '../../date-range';
+import { assertOwned, ownerScope } from '../own-records';
 
 /** Entries that stand on their own and are reversed from the journal screens. */
 export const REVERSIBLE = new Set(['manual', 'opening', 'opening_balance', 'reclassification', 'recurring', 'doubtful_debts', 'tally_import', 'fx_revaluation', 'write_off', 'bank_entry']);
@@ -86,6 +87,9 @@ async function originalFor(trx: Trx, orgId: number, entryId: number) {
     .select(['id', 'entry_no', 'entry_date', 'memo', 'source_type', 'source_id', 'reversal_of_entry_id', 'branch_id', 'total_debit'])
     .where('id', '=', entryId).where('org_id', '=', orgId).forUpdate().executeTakeFirst();
   if (!e) throw notFound('That journal entry does not exist.');
+  // Someone who sees only their own records reverses only the entries they posted.
+  const by0 = await trx.selectFrom('journal_entries').select('posted_by_user_id').where('id', '=', entryId).executeTakeFirst();
+  assertOwned(by0?.posted_by_user_id, { what: 'journal entry' });
   if (e.reversal_of_entry_id) {
     const of = await trx.selectFrom('journal_entries').select('entry_no').where('id', '=', e.reversal_of_entry_id).executeTakeFirst();
     throw conflict(`Entry #${e.entry_no} is itself the reversal of #${of?.entry_no ?? '?'}. Post a new journal to correct it.`);
@@ -189,6 +193,12 @@ export interface ReversalPair {
 export async function reversalRegister(ex: Executor, orgId: number, opts: { from?: string; to?: string } = {}): Promise<ReversalPair[]> {
   const from = opts.from ?? '1900-01-01';
   const to = opts.to ?? '2999-12-31';
+  // Someone who sees only their own records (own-records.ts) sees the pairs that
+  // are theirs: an entry they posted that was reversed (by them, an approver or
+  // its own date), or a reversal they asked for or posted. Not the rest of the
+  // book's corrections, which say what others got wrong.
+  const me = ownerScope();
+  const mine = me === null ? sql`` : sql`AND (o.posted_by_user_id = ${me} OR r.posted_by_user_id = ${me} OR jr.requested_by_user_id = ${me})`;
   const { rows } = await sql<{
     entry_id: number; entry_no: number; entry_date: string; memo: string | null; source_type: string; source_id: number | null;
     reversal_id: number; reversal_no: number; reversal_date: string; amount: string;
@@ -222,7 +232,7 @@ export async function reversalRegister(ex: Executor, orgId: number, opts: { from
       LEFT JOIN users au ON au.id = jr.approved_by_user_id
       LEFT JOIN users pu ON pu.id = r.posted_by_user_id
       LEFT JOIN deleted_documents dd ON dd.org_id = r.org_id AND dd.reversal_entry_id = r.id
-     WHERE r.org_id = ${orgId} AND r.entry_date BETWEEN ${from} AND ${to}
+     WHERE r.org_id = ${orgId} AND r.entry_date BETWEEN ${from} AND ${to} ${mine}
      ORDER BY r.entry_date DESC, r.entry_no DESC`.execute(ex);
   const held = await ex.selectFrom('held_journals as h')
     .innerJoin('journal_entries as o', 'o.id', 'h.reverses_entry_id')
@@ -230,6 +240,7 @@ export async function reversalRegister(ex: Executor, orgId: number, opts: { from
     .select(['h.id', 'h.kind', 'h.entry_date', 'h.reason', 'h.memo', 'o.id as entry_id', 'o.entry_no', 'o.entry_date as o_date', 'o.memo as o_memo', 'o.source_type', 'o.source_id', 'o.total_debit', 'u.name'])
     // Still to come whatever the range: an accrual due next month is listed today, as the screen's heading says.
     .where('h.org_id', '=', orgId).where('h.status', '=', 'held')
+    .$if(me !== null, (q) => q.where((eb) => eb.or([eb('h.created_by_user_id', '=', me as number), eb('o.posted_by_user_id', '=', me as number)])))
     .orderBy('h.entry_date').execute();
   return [
     ...held.map((h): ReversalPair => ({

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { db, transaction } from '@/lib/server/db';
 import { route, body, asId } from '@/lib/server/http';
+import { ownedBy } from '@/lib/server/own-records';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import { discardHeldJournal, indiaToday, listHeldJournals, releaseHeldJournal } from '@/lib/server/services/held-journals';
 
@@ -26,8 +27,9 @@ export const POST = route(
       // Post-dated entries and auto-reversals whose date has come: what the
       // scheduler posts, done by hand where no scheduler runs. Each in its own
       // transaction, so one that cannot post (a locked period) leaves the rest.
-      const due = await db.selectFrom('held_journals').select(['id', 'memo']).where('org_id', '=', orgId)
-        .where('status', '=', 'held').where('kind', '=', 'post_dated').where('entry_date', '<=', indiaToday()).orderBy('entry_date').orderBy('id').execute();
+      // Someone who sees only their own records posts only their own due entries (own-records.ts).
+      const due = await ownedBy(db.selectFrom('held_journals').select(['id', 'memo']).where('org_id', '=', orgId)
+        .where('status', '=', 'held').where('kind', '=', 'post_dated').where('entry_date', '<=', indiaToday()), 'created_by_user_id').orderBy('entry_date').orderBy('id').execute();
       const r = { posted: 0, held: 0, failed: 0, errors: [] as string[] };
       for (const h of due) {
         try {
