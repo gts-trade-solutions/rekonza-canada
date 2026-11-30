@@ -13,7 +13,8 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Combobox } from '@/components/ui/combobox';
 import { Money } from '@/components/shared/money';
-import { downloadCsv, ReportShell, ReportTable, useReportRange } from '@/components/shared/report-shell';
+import { downloadCsv, exportingAs, ReportShell, ReportTable, useReportRange } from '@/components/shared/report-shell';
+import { drCrText, ledgerHeaderLines, summaryRow, transactionSummaryRows } from '@/lib/ledger/transaction-summary';
 import { AsyncPage, LoadingRows } from '@/components/shared/async-state';
 import { api, reports, type GeneralLedgerReport } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
@@ -23,6 +24,28 @@ import { CustomizeButton, CustomizePanel, CustomReportView, appliedLines, custom
 
 /** A source kind in words, capital first: stock_adjustment → Stock adjustment. */
 const sourceLabel = (t: string) => { const w = t.replaceAll('_', ' '); return w.charAt(0).toUpperCase() + w.slice(1); };
+
+/** A ledger line with the document's own number and reference (Zoho's TRANSACTION# and REFERENCE#). */
+type GlLine = GeneralLedgerReport['lines'][number] & { docNumber?: string | null; reference?: string | null };
+
+/**
+ * Zoho's header block over a ledger (query list item 7, "show ledgers wise in
+ * headers name"): the company, the report, the basis, the ledger's own name as
+ * a heading, and the period, centred. On the screen here; the print header and
+ * the PDF carry the same lines (headerLines), the Excel sheet as its first rows.
+ */
+function LedgerHeaderBlock({ org, accountName, from, to }: { org: string; accountName: string; from: string; to: string }) {
+  const h = ledgerHeaderLines({ accountName, from, to });
+  return (
+    <div className="no-print rounded-lg border bg-card py-4 text-center" data-slot="ledger-header-block">
+      <p className="text-sm text-muted-foreground" data-slot="ledger-header-org">{org}</p>
+      <p className="mt-1 text-lg font-semibold">{h.report}</p>
+      <p className="text-sm text-muted-foreground">{h.basis}</p>
+      <p className="mt-1 text-base font-semibold" data-slot="ledger-header-account">{h.ledger}</p>
+      <p className="text-sm" data-slot="ledger-header-period">{h.period}</p>
+    </div>
+  );
+}
 
 export default function GeneralLedgerPage() {
   return (
@@ -39,6 +62,8 @@ function GeneralLedger() {
   // An entry undone on its own date (a bank line uncategorised, a document voided or edited that day)
   // and its reversal are left out unless asked for: the ledger reads as the books now stand.
   const [showReversed, setShowReversed] = useState(false);
+  // Zoho's Transaction Summary columns (Account, Transaction details, type, #, Reference#, Amount Dr/Cr) or ours.
+  const [layout, setLayout] = useState<'standard' | 'zoho'>(params.get('layout') === 'zoho' ? 'zoho' : 'standard');
 
   const masters = useApi<{ accounts: { id: string; code: string; name: string; type: string }[] }>(
     () => api.get('/api/masters'),
@@ -82,6 +107,14 @@ function GeneralLedger() {
       range={range}
       onRangeChange={setRange}
       extraActions={<div className="flex gap-2">
+        <div className="space-y-1">
+          <label className="text-[11px] font-medium text-muted-foreground" htmlFor="ledger-layout">Layout</label>
+          <select id="ledger-layout" data-slot="ledger-layout" value={layout} onChange={(e) => setLayout(e.target.value as 'standard' | 'zoho')}
+            className="block h-9 rounded-md border bg-background px-2 text-sm">
+            <option value="standard">Standard</option>
+            <option value="zoho">Transaction Summary (Zoho)</option>
+          </select>
+        </div>
         <div className="w-64 space-y-1">
           <label className="text-[11px] font-medium text-muted-foreground">Account</label>
           <Combobox
@@ -95,12 +128,23 @@ function GeneralLedger() {
         </div>
         <CustomizeButton onClick={() => custom.setOpen(true)} active={!!spec} />
       </div>}
-      headerLines={spec ? appliedLines(cstate.data) : undefined}
+      headerLines={spec ? appliedLines(cstate.data) : state.data ? (() => {
+        const h = ledgerHeaderLines({ accountName: state.data.account.name, from: state.data.from, to: state.data.to });
+        return [h.basis, h.ledger, h.period];
+      })() : undefined}
       onExport={() => {
         if (spec) { if (cstate.data) downloadCsv('general-ledger-customised.csv', customRows(cstate.data, org)); return; }
         const gl = state.data;
         if (!gl) return;
+        // The ledger's name heads every export (item 7). A PDF prints the header block above the table itself.
+        const withHeader = exportingAs() !== 'pdf';
+        if (layout === 'zoho') {
+          downloadCsv(`general-ledger-${gl.account.code}.csv`, transactionSummaryRows(gl, org, withHeader));
+          return;
+        }
+        const h = ledgerHeaderLines({ accountName: gl.account.name, from: gl.from, to: gl.to });
         downloadCsv(`general-ledger-${gl.account.code}.csv`, [
+          ...(withHeader ? [[org], [h.report], [h.basis], [h.ledger], [h.period], []] : []),
           ['Date', 'Entry', 'Source', 'Description', 'Contact', 'Debit', 'Credit', 'Balance'],
           ['', '', '', 'Opening balance', '', '', '', toRupees(gl.openingPaise)],
           ...gl.lines.map((l) => [
@@ -121,6 +165,7 @@ function GeneralLedger() {
             </p>
           ) : (
             <>
+              <LedgerHeaderBlock org={org} accountName={gl.account.name} from={gl.from} to={gl.to} />
               <div className="grid gap-3 sm:grid-cols-3">
                 <div className="rounded-lg border p-4">
                   <p className="text-xs text-muted-foreground">Opening balance</p>
@@ -144,6 +189,45 @@ function GeneralLedger() {
                 </label>
               )}
 
+              {layout === 'zoho' ? (
+                <ReportTable>
+                  <thead>
+                    <tr className="border-b bg-muted/50 text-xs uppercase tracking-wide text-muted-foreground" data-slot="ledger-zoho-head">
+                      {['Date', 'Account', 'Transaction details', 'Transaction type', 'Transaction#', 'Reference#'].map((c) => <th key={c} className="px-3 py-2.5 text-left font-semibold">{c}</th>)}
+                      {['Debit', 'Credit', 'Amount'].map((c) => <th key={c} className="px-3 py-2.5 text-right font-semibold">{c}</th>)}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr className="rpt-sub border-b" data-slot="rpt-heading">
+                      <td className="px-3 py-2 text-sm" colSpan={8}>Opening Balance</td>
+                      <td className="whitespace-nowrap px-3 py-2 text-right font-medium tabular" data-slot="ledger-zoho-opening">{drCrText(gl.openingPaise, gl.account.type)}</td>
+                    </tr>
+                    {gl.lines.length === 0 ? (
+                      <tr><td colSpan={9} className="px-4 py-10 text-center text-sm text-muted-foreground">Nothing moved through this account in the period.</td></tr>
+                    ) : (gl.lines as GlLine[]).map((l, i) => {
+                      const r = summaryRow(l, gl.account);
+                      const route = sourceHref(l.sourceType, l.sourceId);
+                      return (
+                        <tr key={`${l.entryId}-${i}`} className="border-b last:border-0 hover:bg-accent/40" data-slot="ledger-zoho-row">
+                          <td className="whitespace-nowrap px-3 py-2 tabular text-xs">{r.date}</td>
+                          <td className="px-3 py-2 text-xs">{r.account}</td>
+                          <td className="px-3 py-2 text-sm" data-slot="ledger-zoho-details">{r.details || '—'}</td>
+                          <td className="px-3 py-2 text-xs">{r.type}</td>
+                          <td className="px-3 py-2 text-xs" data-slot="ledger-zoho-number">{route ? <Link href={route} className="text-primary hover:underline">{r.number}</Link> : r.number}</td>
+                          <td className="px-3 py-2 text-xs">{r.reference}</td>
+                          <td className="px-3 py-2 text-right"><Money value={l.debitPaise} showZero={false} /></td>
+                          <td className="px-3 py-2 text-right"><Money value={l.creditPaise} showZero={false} /></td>
+                          <td className="whitespace-nowrap px-3 py-2 text-right font-medium tabular" data-slot="ledger-zoho-amount">{r.amount}</td>
+                        </tr>
+                      );
+                    })}
+                    <tr className="rpt-total border-t-2 font-semibold" data-slot="rpt-total">
+                      <td className="px-3 py-3" colSpan={8}>Closing Balance</td>
+                      <td className="whitespace-nowrap px-3 py-3 text-right tabular" data-slot="ledger-zoho-closing">{drCrText(gl.closingPaise, gl.account.type)}</td>
+                    </tr>
+                  </tbody>
+                </ReportTable>
+              ) : (
               <ReportTable>
                 <thead>
                   <tr className="border-b bg-muted/50 text-xs uppercase tracking-wide text-muted-foreground">
@@ -216,6 +300,7 @@ function GeneralLedger() {
                   </tr>
                 </tbody>
               </ReportTable>
+              )}
             </>
           )
         }

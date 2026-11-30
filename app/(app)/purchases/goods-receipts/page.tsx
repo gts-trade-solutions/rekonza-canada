@@ -26,6 +26,7 @@ import { StatusBadge } from '@/components/shared/status-badge';
 import { EmptyState } from '@/components/shared/empty-state';
 import { AsyncPage } from '@/components/shared/async-state';
 import { Field, MoneyInput } from '@/components/shared/form-bits';
+import { NextNumberField } from '@/components/forms/next-number-field';
 import { LinePickDialog } from '@/components/shared/line-pick-dialog';
 import { api, orderFlow, type GoodsReceiptRow } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
@@ -233,6 +234,10 @@ export default function GoodsReceiptsPage() {
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
+            {/* Goods Receipt#: the number the save will give it (query list item 3). */}
+            <Field label="Goods Receipt#">
+              <NextNumberField kind="goods-receipt" branchId={grnBranch} />
+            </Field>
             <Field label="Vendor" required>
               <ContactPicker kind="vendor" value={vendorId} onChange={setVendorId} />
             </Field>

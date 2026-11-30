@@ -31,6 +31,19 @@ export interface Sheet {
   rows: Cell[][];
   /** Column widths in characters; left out, they follow the longest value. */
   widths?: number[];
+  /**
+   * Excel's AutoFilter over the header row and every row under it: the drop-down
+   * on each heading that filters the sheet by a column's values (Data → Filter),
+   * already switched on when the file opens. Left out, the sheet has none.
+   */
+  autoFilter?: boolean;
+}
+
+/** The range an AutoFilter covers: the header row to the last row, the first column to the widest row's last. */
+export function autoFilterRef(sheet: Sheet): string | null {
+  if (!sheet.autoFilter || !sheet.rows.length) return null;
+  const width = Math.max(1, ...sheet.rows.map((r) => r.length));
+  return `A1:${col(width - 1)}${sheet.rows.length}`;
 }
 
 const enc = new TextEncoder();
@@ -72,7 +85,10 @@ function sheetXml(sheet: Sheet): string {
   return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
     + '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
     + '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>'
-    + `${cols}<sheetData>${rows}</sheetData></worksheet>`;
+    + `${cols}<sheetData>${rows}</sheetData>`
+    // The schema puts autoFilter straight after sheetData.
+    + (autoFilterRef(sheet) ? `<autoFilter ref="${autoFilterRef(sheet)}"/>` : '')
+    + '</worksheet>';
 }
 
 function safeName(name: string, used: Set<string>): string {
@@ -102,7 +118,17 @@ export function workbook(sheets: Sheet[]): Uint8Array {
     ['xl/workbook.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
       + '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>'
       + names.map((n, i) => `<sheet name="${esc(n)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')
-      + '</sheets></workbook>'],
+      + '</sheets>'
+      // Excel keeps a filtered range as this hidden name too; it opens without it, but writes it on every save.
+      + (sheets.some((s) => autoFilterRef(s))
+        ? `<definedNames>${sheets.map((s, i) => {
+          const ref = autoFilterRef(s);
+          if (!ref) return '';
+          const [a, b] = ref.split(':').map((x) => x.replace(/^([A-Z]+)(\d+)$/, '$$$1$$$2'));
+          return `<definedName name="_xlnm._FilterDatabase" localSheetId="${i}" hidden="1">${esc(`'${names[i].replace(/'/g, "''")}'!${a}:${b}`)}</definedName>`;
+        }).join('')}</definedNames>`
+        : '')
+      + '</workbook>'],
     ['xl/_rels/workbook.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
       + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
       + sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')

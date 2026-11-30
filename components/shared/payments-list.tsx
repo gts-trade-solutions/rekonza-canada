@@ -34,6 +34,7 @@ import { formatINRCompact } from '@/lib/money';
 import { payments as paymentApi, type PaymentListItem, type PaymentListResponse } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
 import { ApplyPaymentDialog } from '@/components/shared/apply-payment-dialog';
+import { PaymentsUncategorisedPanel, PaymentsUncategorisedTabs, usePaymentsView } from '@/components/shared/payments-uncategorised';
 
 export function PaymentsList({ kind }: { kind: 'received' | 'made' }) {
   const router = useRouter();
@@ -48,6 +49,8 @@ export function PaymentsList({ kind }: { kind: 'received' | 'made' }) {
   const [range, setRange] = useState<RangeValue>(() => ({ ...ALL_TIME, mode: 'all' }));
   // Zoho's ⋯ → Sort by on Payments Received.
   const [sort, setSort] = useState<{ key: string; dir: 'asc' | 'desc' }>({ key: 'date', dir: 'desc' });
+  // The Uncategorised tab: banking's unmatched lines of this direction (payments-uncategorised.tsx).
+  const [view, setView] = usePaymentsView();
 
   const state = useApi<PaymentListResponse>(
     () =>
@@ -190,6 +193,8 @@ export function PaymentsList({ kind }: { kind: 'received' | 'made' }) {
         }
       />
 
+      <PaymentsUncategorisedTabs kind={kind} view={view} onView={setView} />
+      {view === 'uncategorised' ? <PaymentsUncategorisedPanel kind={kind} onChanged={() => void state.refetch()} /> : (
       <AsyncPage state={state} loading={<LoadingRows rows={6} />}>
         {(data) =>
           data.summary.count === 0 && range.mode === 'all' ? (
@@ -259,6 +264,7 @@ export function PaymentsList({ kind }: { kind: 'received' | 'made' }) {
           )
         }
       </AsyncPage>
+      )}
 
       <ApplyPaymentDialog
         paymentId={openId}

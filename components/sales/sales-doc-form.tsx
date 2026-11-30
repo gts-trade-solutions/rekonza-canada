@@ -28,6 +28,7 @@ import { Combobox } from '@/components/ui/combobox';
 import { DocumentForm, FormErrors, FormRow, FormRowPair, FormSectionRule } from '@/components/shared/form-layout';
 import { LineItemsEditor, effectiveDiscountPct, newEditorLine, type EditorLine } from '@/components/forms/document-lines';
 import { QuickContactDialog } from '@/components/forms/quick-create';
+import { NextNumberHint } from '@/components/forms/next-number-field';
 import { PendingAttachments, uploadPending } from '@/components/shared/attachments';
 import { GST_TREATMENTS } from '@/components/contacts/contact-form';
 import { useAppStore } from '@/lib/store';
@@ -521,8 +522,9 @@ export function SalesDocumentForm({ kind, editing }: {
       <FormSectionRule />
 
       <div className="space-y-4">
-        <FormRow label={info.numberLabel} required hint={ed ? undefined : 'Numbered automatically in its series when saved.'}>
-          <Input value={next.data?.number ?? ''} readOnly className="font-mono" data-slot="doc-number" />
+        <FormRow label={info.numberLabel} required hint={ed ? undefined : <NextNumberHint />}>
+          {/* The number the save will give it, peeked; doc-number-next is what the query list's item 3 test reads. */}
+          <div data-slot="doc-number-next"><Input value={next.data?.number ?? ''} readOnly className="font-mono" data-slot="doc-number" /></div>
         </FormRow>
         <FormRow label="Reference#" help="Use this field to record any transaction numbers related to this transaction such as purchase order numbers.">
           <Input value={referenceNumber} onChange={(e) => setReferenceNumber(e.target.value)} />

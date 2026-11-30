@@ -38,6 +38,7 @@ import { api, ApiError, invoices as invoiceApi, openingBalances, payments as pay
 import { useApi } from '@/lib/api/use-api';
 import { useSession } from '@/components/layout/session-provider';
 import { cn } from '@/lib/utils';
+import { NextNumberField } from '@/components/forms/next-number-field';
 import type { PaymentMode } from '@/lib/types';
 import { advanceGstField, advanceProblem, advanceQuestionApplies, advanceTaxPaise, defaultAdvanceFor, type AdvanceFor } from '@/lib/gst/advance-for';
 
@@ -56,17 +57,21 @@ function NewPaymentInner() {
   // Zoho's two tabs: money against invoices, or an advance before any invoice.
   const [tab, setTab] = useState<'invoice' | 'advance'>('invoice');
   const [customerId, setCustomerId] = useState(params.get('customer') ?? '');
-  const [date, setDate] = useState(today());
+  // Payments Received → Uncategorised → Record as payment (?bank_line=): the bank line's
+  // amount, date, reference and account come filled, and saving matches the line.
+  const bankLineId = params.get('bank_line');
+  const lineAmountPaise = bankLineId ? Math.max(0, Number(params.get('amount') ?? 0) || 0) : 0;
+  const [date, setDate] = useState(params.get('date') ?? today());
   const [mode, setMode] = useState<PaymentMode>('neft');
   const [bankAccountId, setBankAccountId] = useState(params.get('bank') ?? '');
-  const [reference, setReference] = useState('');
+  const [reference, setReference] = useState(params.get('ref') ?? '');
   const [notes, setNotes] = useState('');
   const [tdsOn, setTdsOn] = useState(false);
   const [tdsPaise, setTdsPaise] = useState(0);
   const [chargesPaise, setChargesPaise] = useState(0);
   // Zoho's Amount Received; until it is typed it follows what is applied.
-  const [amountPaise, setAmountPaise] = useState(0);
-  const [amountTyped, setAmountTyped] = useState(false);
+  const [amountPaise, setAmountPaise] = useState(lineAmountPaise);
+  const [amountTyped, setAmountTyped] = useState(lineAmountPaise > 0);
   const [selected, setSelected] = useState<Record<string, number>>({});
   // What an excess (an advance) is for. GST on an advance for services is due
   // when the money arrives (CGST Act s.13(2)); on goods it is not, since
@@ -234,6 +239,7 @@ function NewPaymentInner() {
       })),
       fx: fxCurrency ? { currency: fxCurrency, rate: Number(impliedRate.toFixed(6)), foreignAmountPaise: settles } : undefined,
       advanceGst: advanceGstField(advanceCtx),
+      ...(bankLineId && !editId ? { bankLineId } : {}),
     };
     const created = await (editId
       ? paymentsApi.update(editId, { ...payload, branchId: editing?.branchId ?? payload.branchId })
@@ -253,9 +259,9 @@ function NewPaymentInner() {
     if (pendingFiles.length) await uploadPending('payment', id, pendingFiles).catch(() => toast.warning('The payment was saved, but its attachments were not.'));
     toastWarnings(created);
     toast.success(editId ? `Payment ${created.number} updated` : `Payment ${created.number} recorded`, {
-      description: created.unappliedPaise > 0 ? `${(created.unappliedPaise / 100).toFixed(2)} is left as an excess payment, on account.` : 'The invoices are settled and its entry posted.',
+      description: (bankLineId && !editId ? 'The bank line is matched to it. ' : '') + (created.unappliedPaise > 0 ? `${(created.unappliedPaise / 100).toFixed(2)} is left as an excess payment, on account.` : 'The invoices are settled and its entry posted.'),
     });
-    router.push(`/sales/payments/${id}`);
+    router.push(bankLineId && !editId ? '/sales/payments?tab=uncategorised' : `/sales/payments/${id}`);
   };
 
   const tabs = (['invoice', 'advance'] as const).map((t) => (
@@ -280,6 +286,13 @@ function NewPaymentInner() {
       }
     >
       <FormErrors errors={errors} onClose={() => setErrors([])} />
+      {bankLineId && !editId && (
+        <div className="rounded-md border border-primary/30 bg-primary/5 px-4 py-3 text-xs leading-relaxed" data-slot="payment-from-bank-line">
+          <span className="font-medium text-foreground">Recording a bank line:</span>{' '}
+          <Money value={lineAmountPaise} /> on {new Date(`${date}T00:00:00`).toLocaleDateString('en-IN')}{reference ? ` (${reference})` : ''}.
+          Choose the customer and the invoices it paid; what they do not take stays on account. Saving matches the bank line to this receipt.
+        </div>
+      )}
       <div className="space-y-4" data-slot="payment-form">
         <FormRow label="Customer Name" required width="lg">
           <ContactPicker kind="customer" value={customerId} onChange={(v) => { setCustomerId(v); setSelected({}); }} />
@@ -302,7 +315,8 @@ function NewPaymentInner() {
           <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
         </FormRow>
         <FormRow label="Payment #" required width="lg">
-          <Input value={editing?.number ?? ''} readOnly placeholder="Given the next number in the series when saved" />
+          {/* The number the save will give it, peeked (query list item 3); an edit keeps its own. */}
+          <NextNumberField kind="payment-received" date={date} existing={editId ? editing?.number ?? '' : null} />
         </FormRow>
         <FormRow label="Payment Mode" width="lg">
           <Combobox options={MODES} value={mode} onChange={(v) => setMode(v as PaymentMode)} showAvatar={false} placeholder="Choose the payment mode" searchPlaceholder="Search modes" />

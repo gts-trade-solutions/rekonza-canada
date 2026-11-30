@@ -57,6 +57,9 @@ export function Combobox({
   className,
   contentClassName,
   id,
+  onQueryChange,
+  filter = true,
+  onDismissQuery,
 }: {
   options: ComboboxOption[];
   value: string;
@@ -80,18 +83,29 @@ export function Combobox({
   className?: string;
   contentClassName?: string;
   id?: string;
+  /** Told what is typed into the search box, for a caller that searches on the server. */
+  onQueryChange?: (query: string) => void;
+  /** False when the caller already searched (on the server): the options are shown as given. */
+  filter?: boolean;
+  /**
+   * Told what was typed when the list is closed by clicking away without a
+   * choice, so a code picker can keep a full code typed and not chosen.
+   */
+  onDismissQuery?: (query: string) => void;
 }) {
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState('');
   const [active, setActive] = React.useState(0);
   const listRef = React.useRef<HTMLDivElement>(null);
+  // Set when a choice closes the list, so closing it that way is not a dismissal.
+  const committed = React.useRef(false);
   const inputRef = React.useRef<HTMLInputElement>(null);
 
   const selected = options.find((o) => o.value === value);
 
   const filtered = React.useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return options;
+    if (!q || !filter) return options;
     if (matchMode === 'prefix') {
       // Codes anchor to the start; the description still matches anywhere. The
       // meta column is deliberately NOT searched — it holds the tax rate, and
@@ -106,7 +120,7 @@ export function Combobox({
         o.sublabel?.toLowerCase().includes(q) ||
         o.meta?.toLowerCase().includes(q),
     );
-  }, [options, query, matchMode]);
+  }, [options, query, matchMode, filter]);
 
   // Group headings, preserving the order groups first appear in.
   const grouped = React.useMemo(() => {
@@ -121,6 +135,7 @@ export function Combobox({
   React.useEffect(() => {
     if (open) {
       setQuery('');
+      onQueryChange?.('');
       setActive(Math.max(0, filtered.findIndex((o) => o.value === value)));
       // Base UI moves focus to the popup; hand it to the search box.
       const t = setTimeout(() => inputRef.current?.focus(), 20);
@@ -136,6 +151,7 @@ export function Combobox({
 
   const commit = (opt: ComboboxOption) => {
     if (opt.disabled) return;
+    committed.current = true;
     onChange(opt.value);
     setOpen(false);
   };
@@ -151,6 +167,7 @@ export function Combobox({
       e.preventDefault();
       if (filtered[active]) commit(filtered[active]);
       else if (onCreate && query.trim()) {
+        committed.current = true;
         onCreate(query.trim());
         setOpen(false);
       }
@@ -160,7 +177,14 @@ export function Combobox({
   };
 
   return (
-    <PopoverPrimitive.Root open={open} onOpenChange={setOpen}>
+    <PopoverPrimitive.Root
+      open={open}
+      onOpenChange={(next) => {
+        if (!next && open && !committed.current && query.trim()) onDismissQuery?.(query.trim());
+        committed.current = false;
+        setOpen(next);
+      }}
+    >
       <PopoverPrimitive.Trigger
         id={id}
         data-slot="combobox-trigger"
@@ -227,6 +251,7 @@ export function Combobox({
                   onChange={(e) => {
                     setQuery(e.target.value);
                     setActive(0);
+                    onQueryChange?.(e.target.value);
                   }}
                   onKeyDown={onKeyDown}
                   placeholder={searchPlaceholder}
@@ -317,6 +342,7 @@ export function Combobox({
               <button
                 type="button"
                 onClick={() => {
+                  committed.current = true;
                   onCreate(query.trim());
                   setOpen(false);
                 }}

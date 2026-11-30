@@ -33,6 +33,7 @@ import { Money } from '@/components/shared/money';
 import { EmptyState } from '@/components/shared/empty-state';
 import { AsyncPage, LoadingRows, Refreshing } from '@/components/shared/async-state';
 import { Field, MoneyInput } from '@/components/shared/form-bits';
+import { NextNumberField } from '@/components/forms/next-number-field';
 import { usePermission } from '@/lib/store/hooks';
 import { useSession } from '@/components/layout/session-provider';
 import { ALL_TIME, type RangeValue } from '@/lib/date-range';
@@ -279,8 +280,12 @@ export default function ExpensesPage() {
                   <DialogHeader><DialogTitle>{editing ? `Edit expense ${editing.number}` : 'Record expense'}</DialogTitle></DialogHeader>
                   <FoldNav />
                   <div className="grid gap-4 sm:grid-cols-2">
-                    <Field label="Date" required className="sm:col-span-2">
+                    <Field label="Date" required>
                       <Input type="date" value={f.date || today()} onChange={(e) => setF({ ...f, date: e.target.value })} data-slot="expense-date" />
+                    </Field>
+                    {/* Expense#: the number the save will give it (query list item 3); an edit keeps its own. */}
+                    <Field label="Expense#">
+                      <NextNumberField kind="expense" date={f.date || today()} existing={editing ? editing.number : null} />
                     </Field>
                     <label className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm sm:col-span-2">
                       <span>Mileage<span className="block text-xs text-muted-foreground">A journey claimed by the kilometre: the distance times the rate, with no GST.</span></span>

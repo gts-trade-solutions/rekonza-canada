@@ -30,6 +30,7 @@ import {
 } from '@/components/forms/document-lines';
 import { SupplyKindPicker } from '@/components/forms/supply-kind-picker';
 import { QuickContactDialog } from '@/components/forms/quick-create';
+import { NextNumberHint, useNextNumber } from '@/components/forms/next-number-field';
 import { useAppStore } from '@/lib/store';
 import { today } from '@/lib/selectors';
 import {
@@ -186,8 +187,12 @@ export function InvoiceForm({ variant = 'invoice', editing }: {
   // Peeked from the real sequence by /api/masters, so the number shown here is
   // the one the invoice will be given. Computing it locally would drift the
   // moment anyone else raised a document.
-  // A debit note's number comes from its own series when it is saved.
-  const nextNumber = debitNote ? '' : s.nextNumbers.invoice ?? '';
+  // The query list's item 3: the number follows what the save will use, the
+  // branch, the voucher type and the date's financial year chosen on the form,
+  // and a debit note shows the next in its own series too
+  // (GET /api/numbering/next). /api/masters' number stands in while it loads.
+  const peeked = useNextNumber({ kind: ed ? null : debitNote ? 'debit-note' : 'invoice', date, branchId, voucherTypeId: debitNote ? null : voucherTypeId });
+  const nextNumber = peeked.next?.number ?? (debitNote ? '' : s.nextNumbers.invoice ?? '');
 
   // Where the money paid at the counter goes: cash in hand, or a bank account.
   const masters = useApi<{ bankAccounts: { id: string; name: string; kind: string }[] }>(
@@ -696,7 +701,9 @@ export function InvoiceForm({ variant = 'invoice', editing }: {
               readOnly={!!ed}
               placeholder={debitNote ? 'Next in the DN series' : undefined}
               className="font-mono"
+              data-slot="doc-number-next"
             />
+            {!ed && <NextNumberHint className="mt-1 block" />}
           </FormRow>
           <FormRow label="Order Number">
             <Input

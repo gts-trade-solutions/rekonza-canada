@@ -9,7 +9,9 @@
 // what the bank last said), then Zoho's tabs:
 //   Dashboard — the account's summary and balance chart;
 //   N Uncategorized Transactions — statement lines waiting, with View By,
-//     the All / Best Matches / Recognized pills and Excluded; a line opens
+//     the All / Best Matches / Recognized pills, Export best matches (an
+//     Excel sheet of every line's matches, filtered by its Match column) and
+//     Excluded; a line opens
 //     Zoho's Match Transactions / Categorize Manually panel beneath it
 //     (components/banking/bank-line-panel.tsx);
 //   All Transactions (in Rekonza) ▾ — what the books hold for the account;
@@ -24,7 +26,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ArrowDownUp, ChevronDown, CreditCard, FileClock, HandCoins, Landmark, Search, Settings, X,
+  ArrowDownUp, ChevronDown, CreditCard, FileClock, FileDown, HandCoins, Landmark, Search, Settings, X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip as ChartTooltip, XAxis, YAxis } from 'recharts';
@@ -309,7 +311,14 @@ export function BankAccountPage() {
                   <Pill active={pill === 'all'} onClick={() => setPill('all')} slot="all">All ({c.uncategorized})</Pill>
                   <Pill active={pill === 'best'} onClick={() => setPill('best')} slot="best">Best Matches ({c.bestMatches})</Pill>
                   <Pill active={pill === 'recognized'} onClick={() => setPill('recognized')} slot="recognized">Recognized ({c.recognized})</Pill>
-                  <button type="button" className="ml-auto text-link hover:underline" onClick={() => setTab('excluded')} data-slot="excluded-link">Excluded</button>
+                  {/* Every uncategorised line (of the View By direction) with its best and possible matches,
+                      as an Excel sheet whose "Match" column filters (bank-match-export.ts). */}
+                  <a href={`/api/banking/accounts/${account.id}/best-matches${direction ? `?direction=${direction}` : ''}`} download
+                    className="ml-auto inline-flex items-center gap-1 text-link hover:underline" data-slot="bank-matches-export"
+                    title="Download every uncategorised line with its best and possible matches, to filter in Excel">
+                    <FileDown className="size-3.5" /> Export best matches
+                  </a>
+                  <button type="button" className="text-link hover:underline" onClick={() => setTab('excluded')} data-slot="excluded-link">Excluded</button>
                 </>
               ) : (
                 <>
