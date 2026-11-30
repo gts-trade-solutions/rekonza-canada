@@ -26,6 +26,7 @@ import { fyLabelFor } from './sales';
 import { checkCashBalance, checkCashPayment, checkCashReceipt, checkSegregation } from './guards';
 import { voidReason, voidStamp } from './void-reason';
 import { bankLineMatched, plain, recordDeletion, reverseForChange, unlinkDocument } from './doc-delete';
+import { assertOwned } from '../own-records';
 
 export type PaymentMode =
   | 'cash' | 'cheque' | 'neft' | 'rtgs' | 'imps' | 'upi' | 'card' | 'netbanking' | 'other';
@@ -505,9 +506,11 @@ export async function applyAllocations(
         .execute();
     } else if (a.targetType === 'bill') {
       const bill = await trx
-        .selectFrom('bills').select(['id', 'internal_no', 'total', 'amount_paid', 'status', 'vendor_id', 'match_status', 'match_note'])
+        .selectFrom('bills').select(['id', 'internal_no', 'total', 'amount_paid', 'status', 'vendor_id', 'match_status', 'match_note', 'created_by_user_id'])
         .where('id', '=', a.targetId).where('org_id', '=', orgId).forUpdate().executeTakeFirst();
       if (!bill) throw notFound(`Bill ${a.targetId} not found.`);
+      // Someone who sees only their own records pays only bills they recorded (own-records.ts).
+      if (direction > 0) assertOwned(bill.created_by_user_id, { what: 'bill' });
       if (bill.vendor_id !== payment.contactId) {
         throw badRequest(`Bill ${bill.internal_no} is from another vendor. A payment to one vendor cannot settle another's bill.`);
       }

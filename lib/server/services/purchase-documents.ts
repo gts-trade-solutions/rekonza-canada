@@ -28,6 +28,7 @@ import { fyLabelFor } from './sales';
 import { ApiError, badRequest, conflict, notFound } from '../http';
 import { voidReason, voidStamp } from './void-reason';
 import { afterStockMoved, itemValues, perpetualOn } from './stock-ledger';
+import { assertOwned } from '../own-records';
 
 interface VendorContext {
   vendorName: string;
@@ -284,16 +285,18 @@ export async function createVendorCredit(
   const rounded = taxablePaise + totalTaxPaise(totals);
   const roundOff = 0;
 
-  let bill: { id: number; internal_no: string; total: string; amount_paid: string } | undefined;
+  let bill: { id: number; internal_no: string; total: string; amount_paid: string; created_by_user_id: number | null } | undefined;
   if (input.againstBillId) {
     bill = await trx
       .selectFrom('bills')
-      .select(['id', 'internal_no', 'total', 'amount_paid'])
+      .select(['id', 'internal_no', 'total', 'amount_paid', 'created_by_user_id'])
       .where('id', '=', input.againstBillId)
       .where('org_id', '=', orgId)
       .where('vendor_id', '=', input.vendorId)
       .executeTakeFirst();
     if (!bill) throw badRequest('That bill does not exist, or belongs to a different vendor.');
+    // Someone who sees only their own records credits only bills they recorded (own-records.ts).
+    assertOwned(bill.created_by_user_id, { what: 'bill' });
 
     // A supplier can credit a bill already paid (goods sent back after the
     // payment went): the credit is capped by the bill itself, less what other
