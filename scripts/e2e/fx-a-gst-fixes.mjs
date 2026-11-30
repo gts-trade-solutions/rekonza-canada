@@ -354,9 +354,12 @@ try {
   check('The import (IMPG) is read as a bill of entry with its ₹9,000.00 IGST', /Bill of entry/.test(boeText) && /9,000\.00/.test(boeText), boeText);
   await shot('gstr2b-credit-note-and-boe');
 
+  // The server's reply decides it: the toast can be gone before it is read, behind the 2B one.
+  const r2a = page.waitForResponse((r) => r.url().includes('/api/gst/gstr2b') && r.request().method() === 'POST', { timeout: 60_000 });
   await importFile('gstr2a.json');
-  const t2a = await waitToast(/GSTR-2A for .* imported/i);
-  check('The same invoice in the GSTR-2A layout imports and still matches', /GSTR-2A for .* imported/.test(t2a), t2a.slice(0, 200));
+  const reply2a = await (await r2a).json().catch(() => ({}));
+  const t2a = await waitToast(/GSTR-2A for .* imported/i, 8_000);
+  check('The same invoice in the GSTR-2A layout imports and still matches', reply2a?.layout === '2A' && Number(reply2a?.inserted ?? 0) + Number(reply2a?.updated ?? 0) >= 1, `${JSON.stringify(reply2a).slice(0, 160)} ${t2a.slice(0, 80)}`);
   await page.waitForTimeout(2000);
   await page.locator('[role="tab"]', { hasText: /^Matched/ }).first().click();
   await page.waitForTimeout(500);

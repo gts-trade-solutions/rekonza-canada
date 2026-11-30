@@ -15,7 +15,8 @@ export async function item2(t, { FRESH }) {
 
   const box = (slot) => page.locator(`[data-slot="${slot}"] [data-slot="combobox-trigger"]`).first();
   const search = () => page.getByPlaceholder('Type the code or what it is').last();
-  const options = () => page.getByRole('option');
+  // The code list's rows (div role=option), not the <option>s of the form's native dropdowns (Unit, Account).
+  const options = () => page.locator('div[role="option"]');
   const typeIn = async (slot, text) => {
     await box(slot).click();
     await search().fill(text);
