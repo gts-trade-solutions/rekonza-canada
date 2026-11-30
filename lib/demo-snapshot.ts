@@ -56,6 +56,12 @@ function pairs(query: string): Map<string, string> {
  * status never stands in, since it would be another screen's figures. Null
  * when nothing fits.
  */
+/**
+ * Keys whose value is what was asked, never a period or a count: a search for
+ * one code must not be answered with another code's results (the HSN/SAC box).
+ */
+const STRICT_KEYS = new Set(['q']);
+
 export function pickRecording(variants: [string, string][] | undefined, query: string): string | null {
   if (!variants?.length) return null;
   const exact = variants.find(([q]) => q === query);
@@ -70,7 +76,7 @@ export function pickRecording(variants: [string, string][] | undefined, query: s
     for (const [k, v] of have) {
       const w = wanted.get(k);
       if (w === v) shared++;
-      else if (w !== undefined && !(looseValue(w) && looseValue(v))) fits = false;
+      else if (w !== undefined && (STRICT_KEYS.has(k) || !(looseValue(w) && looseValue(v)))) fits = false;
     }
     const score = shared * 100 - have.size;
     if (fits && score > bestScore) {

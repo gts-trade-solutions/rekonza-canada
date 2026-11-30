@@ -72,3 +72,11 @@ test('the recording holds the session, and every file it names', async () => {
     for (const [, file] of variants) assert.ok(existsSync(`public/demo-snapshot/${file}`), file);
   }
 });
+
+test('a search is answered only by its own recording; a report asked for another date still is', () => {
+  const codes: [string, string][] = [['kind=all&limit=40&q=9983', 'a.json'], ['kind=all&limit=40&q=8708', 'b.json']];
+  assert.equal(pickRecording(codes, 'kind=all&limit=40&q=9983'), 'a.json');
+  assert.equal(pickRecording(codes, 'kind=all&limit=40&q=1234'), null, 'another code is not answered with 9983\'s list');
+  const report: [string, string][] = [['from=2026-04-01&to=2026-11-30&view=disposals', 'd.json']];
+  assert.equal(pickRecording(report, 'from=2026-04-01&to=2026-12-01&view=disposals'), 'd.json');
+});

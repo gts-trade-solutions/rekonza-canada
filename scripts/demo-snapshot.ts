@@ -148,6 +148,9 @@ const ON_DEMAND = [
   '/api/documents/targets',
   // An asset's Verify & dispose tab: the disposal approval rule.
   '/api/fixed-assets?view=approval',
+  // The HSN/SAC box searches the GST master as one types: the codes a visitor is likely to try.
+  ...['9983', '998311', '998314', '9954', '8708', '87083000', '4011', '8714'].flatMap((q) =>
+    ['all', 'goods', 'service'].map((kind) => `/api/hsn-codes/search?q=${q}&kind=${kind}&limit=40`)),
   '/api/documents/targets?type=bill&q=',
   // Items' ⋯ → HSN/SAC Update History and Validate HSN/SAC, and the custom views behind "New View".
   '/api/items/hsn-history',
