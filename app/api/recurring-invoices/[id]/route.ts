@@ -3,19 +3,25 @@ import { route, body, idParam } from '@/lib/server/http';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import { profileDetail, updateProfile } from '@/lib/server/services/recurring-profiles';
 import { CreateInput, toProfileInput } from '../input';
+import { assertOwnedRow } from '@/lib/server/own-rows';
 
 // One recurring invoice profile: its record (details, the invoices it raised,
 // what is left of its cycles) and Zoho's Edit (services/recurring-profiles.ts).
 // Run, Stop/Resume and Delete stay on /api/recurring-invoices (PATCH, DELETE).
 
 export const GET = route(
-  async ({ orgId, params }) => profileDetail(db, orgId, idParam(params), new Date().toISOString().slice(0, 10)),
+  async ({ orgId, params }) => {
+    // Someone who sees only their own records opens only the profiles they set up (own-rows.ts).
+    await assertOwnedRow(db, 'recurring_invoices', orgId, idParam(params), 'recurring invoice');
+    return profileDetail(db, orgId, idParam(params), new Date().toISOString().slice(0, 10));
+  },
   { permission: { module: 'sales', action: 'view' } },
 );
 
 export const PUT = route(
   async ({ orgId, user, req, params }) => {
     const id = idParam(params);
+    await assertOwnedRow(db, 'recurring_invoices', orgId, id, 'recurring invoice');
     const input = await body(req, CreateInput);
     const current = await db.selectFrom('recurring_invoices').select('branch_id').where('id', '=', id).where('org_id', '=', orgId).executeTakeFirst();
     await updateProfile(db, orgId, id, toProfileInput(input, current?.branch_id ?? 0));

@@ -9,6 +9,8 @@ import '@/lib/server/jobs/boot';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import { mailStatus, siteUrl } from '@/lib/server/mail/mailer';
 import { emailInvoice } from '@/lib/server/mail/documents';
+import { ownedBy } from '@/lib/server/own-records';
+import { assertOwnedRow } from '@/lib/server/own-rows';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Recurring invoice profiles.
@@ -45,6 +47,8 @@ export const GET = route(
         'r.entity_type', 'r.shipping_charge', 'r.adjustment', 'r.round_off',
       ])
       .where('r.org_id', '=', orgId)
+      // Someone who sees only their own records lists only the profiles they set up.
+      .$call((qb) => ownedBy(qb, 'r.created_by_user_id'))
       .orderBy('r.next_run')
       .execute();
 
@@ -96,7 +100,7 @@ export const GET = route(
 export const POST = route(
   async ({ orgId, user, branchId, req }) => {
     const input = await body(req, CreateInput);
-    const id = await createProfile(db, orgId, toProfileInput(input, branchId));
+    const id = await createProfile(db, orgId, toProfileInput(input, branchId), user.userId);
     const customer = await db.selectFrom('contacts').select('display_name').where('id', '=', Number(input.customerId)).executeTakeFirst();
     await logAudit({
       orgId, actorUserId: user.userId, actorName: user.name, action: 'create',
@@ -138,6 +142,8 @@ export const PATCH = route(
   async ({ orgId, user, req }) => {
     const input = await body(req, ActionInput);
     const id = Number(input.id);
+    // Only one's own profile is run, paused or deleted by someone who sees only their own (own-rows.ts).
+    await assertOwnedRow(db, 'recurring_invoices', orgId, id, 'recurring invoice');
 
     const profile = await db
       .selectFrom('recurring_invoices')
@@ -190,6 +196,7 @@ export const DELETE = route(
   async ({ orgId, user, req }) => {
     const { id } = query(req, z.object({ id: z.string() }));
     const numeric = Number(id);
+    await assertOwnedRow(db, 'recurring_invoices', orgId, numeric, 'recurring invoice');
 
     const profile = await db
       .selectFrom('recurring_invoices').select(['id', 'profile_name'])

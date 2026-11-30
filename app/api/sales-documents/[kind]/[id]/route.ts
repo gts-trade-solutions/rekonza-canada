@@ -1,4 +1,5 @@
-import { transaction } from '@/lib/server/db';
+import { db, transaction } from '@/lib/server/db';
+import { assertOwnedRow } from '@/lib/server/own-rows';
 import { route, body, idParam, badRequest } from '@/lib/server/http';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import { deleteSalesDocument, updateSalesDocument, type EditableSalesDoc } from '@/lib/server/services/sales-documents';
@@ -9,6 +10,7 @@ import { salesDocRecord } from '@/lib/server/services/sales-doc-record';
 // credit note (services/sales-documents.ts updateSalesDocument, deleteSalesDocument).
 
 const KINDS: EditableSalesDoc[] = ['estimate', 'sales-order', 'challan', 'credit-note'];
+const TABLE = { estimate: 'estimates', 'sales-order': 'sales_orders', challan: 'delivery_challans', 'credit-note': 'credit_notes' } as const;
 
 function kindOf(params: Record<string, string | string[]> | undefined): EditableSalesDoc {
   const k = String(params?.kind ?? '');
@@ -29,6 +31,8 @@ export const PUT = route(
   async ({ orgId, user, branchId, req, params }) => {
     const kind = kindOf(params);
     const id = idParam(params);
+    // Only one's own document is edited or deleted by someone who sees only their own (own-rows.ts).
+    await assertOwnedRow(db, TABLE[kind], orgId, id, 'document');
     const input = await body(req, CreateInput);
     if (input.kind !== kind) throw badRequest('A document keeps its kind when edited.');
     const done = await transaction(async (trx) => {
@@ -49,6 +53,7 @@ export const DELETE = route(
   async ({ orgId, user, req, params }) => {
     const kind = kindOf(params);
     const id = idParam(params);
+    await assertOwnedRow(db, TABLE[kind], orgId, id, 'document');
     const reason = new URL(req.url).searchParams.get('reason');
     const done = await transaction(async (trx) => {
       const gone = await deleteSalesDocument(trx, orgId, user.userId, kind, id, reason);

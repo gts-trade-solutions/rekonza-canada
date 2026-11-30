@@ -17,6 +17,7 @@ import { toPaiseFromSql, toSqlFromPaise } from '../money-sql';
 import { ApiError, badRequest, conflict, notFound } from '../http';
 import { encryptionAvailable, openJson, sealJson } from '../integrations/crypto';
 import { receivePayment, type PaymentMode } from './payments';
+import { assertOwned, ownedBy } from '../own-records';
 
 interface Secrets { keySecret: string; webhookSecret: string }
 const aad = (orgId: number) => `payment_gateways:${orgId}`;
@@ -155,7 +156,10 @@ export async function onlinePayments(ex: Executor, orgId: number) {
     .innerJoin('contacts as c', 'c.id', 'i.customer_id').leftJoin('payments as p', 'p.id', 'l.payment_id')
     .select(['l.id', 'l.invoice_id', 'i.number as invoice_number', 'c.display_name', 'l.amount', 'l.status', 'l.short_url', 'l.created_at', 'l.paid_at',
       'l.payment_id', 'p.number as payment_number', 'l.provider_payment_id'])
-    .where('l.org_id', '=', orgId).orderBy('l.id', 'desc').limit(500).execute();
+    .where('l.org_id', '=', orgId)
+    // Someone who sees only their own records sees the links of their own invoices (own-records.ts).
+    .$call((q) => ownedBy(q, 'i.created_by_user_id'))
+    .orderBy('l.id', 'desc').limit(500).execute();
   return rows.map((r) => ({
     id: String(r.id), invoiceId: String(r.invoice_id), invoiceNumber: r.invoice_number, customerName: r.display_name,
     amountPaise: toPaiseFromSql(r.amount), status: r.status, url: r.short_url, createdAt: new Date(r.created_at).toISOString(),
@@ -190,9 +194,10 @@ export function setPaymentLinkCancelApi(fn: CancelApi | null) { cancelApi = fn ?
 export async function deletePaymentLink(trx: Trx, orgId: number, linkId: number): Promise<{ invoiceNumber: string; outcome: 'cancelled' | 'removed' }> {
   const l = await trx.selectFrom('invoice_payment_links as l').innerJoin('invoices as i', 'i.id', 'l.invoice_id')
     .leftJoin('payments as p', 'p.id', 'l.payment_id')
-    .select(['l.id', 'l.status', 'l.provider_link_id', 'i.number', 'p.number as payment_number'])
+    .select(['l.id', 'l.status', 'l.provider_link_id', 'i.number', 'p.number as payment_number', 'i.created_by_user_id'])
     .where('l.id', '=', linkId).where('l.org_id', '=', orgId).forUpdate().executeTakeFirst();
   if (!l) throw notFound('That payment link does not exist.');
+  assertOwned(l.created_by_user_id, { what: 'payment link' });
   if (l.status === 'paid') {
     throw conflict(`The customer paid ${l.number} through this link${l.payment_number ? ` (${l.payment_number})` : ''}. ` +
       'That payment stands; edit or delete it in Payments received.');

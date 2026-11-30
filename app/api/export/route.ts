@@ -2,7 +2,9 @@ import { z } from 'zod';
 import { db } from '@/lib/server/db';
 import { route, query, badRequest, forbidden } from '@/lib/server/http';
 import { hasPermission } from '@/lib/rbac';
-import { EXPORT_MODULES, exportModule } from '@/lib/server/services/data-export';
+import { COMPANY_WIDE_EXPORTS, EXPORT_MODULES, exportModule } from '@/lib/server/services/data-export';
+import { ApiError } from '@/lib/server/http';
+import { COMPANY_WIDE_MESSAGE, ownerScope } from '@/lib/server/own-records';
 
 // Export data (services/data-export.ts): one module as rows, which the screen
 // saves as CSV, Excel or JSON; or, for someone who may change settings, the
@@ -20,7 +22,10 @@ const Q = z.object({
 
 export const GET = route(async ({ orgId, role, req }) => {
   const q = query(req, Q);
-  const allowed = EXPORT_MODULES.filter((m) => hasPermission(role, m.permission, 'view'));
+  // Someone who sees only their own records exports their own documents and the
+  // shared masters; the modules that add up the whole company are not offered (own-records.ts).
+  const restricted = ownerScope() !== null;
+  const allowed = EXPORT_MODULES.filter((m) => hasPermission(role, m.permission, 'view') && !(restricted && COMPANY_WIDE_EXPORTS.has(m.key)));
 
   if (!q.module) {
     return { modules: allowed.map((m) => ({ key: m.key, label: m.label, dated: m.dated, importKind: m.importKind ?? null })) };
@@ -44,6 +49,7 @@ export const GET = route(async ({ orgId, role, req }) => {
   const m = exportModule(q.module);
   if (!m) throw badRequest('There is no such module to export.');
   if (!hasPermission(role, m.permission, 'view')) throw forbidden(`Your role cannot export ${m.label.toLowerCase()}.`);
+  if (restricted && COMPANY_WIDE_EXPORTS.has(m.key)) throw new ApiError(403, COMPANY_WIDE_MESSAGE, 'company_wide');
   const range = m.dated ? { from: q.from ?? '1900-01-01', to: q.to ?? '2999-12-31' } : { from: '1900-01-01', to: '2999-12-31' };
   const rows = await m.rows(db, orgId, range);
   return {

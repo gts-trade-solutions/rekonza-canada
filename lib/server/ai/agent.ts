@@ -96,7 +96,7 @@ function trimHistory(history: AgentInput['history']): ChatMessage[] {
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 
 export async function runAgent(input: AgentInput): Promise<AgentResult> {
-  const specs = toolSpecsFor(input.tools.role);
+  const specs = toolSpecsFor(input.tools.role, input.tools.ownerId);
   const messages: ChatMessage[] = [
     { role: 'system', content: buildSystemPrompt(input.prompt) },
     ...trimHistory(input.history),
@@ -114,7 +114,8 @@ export async function runAgent(input: AgentInput): Promise<AgentResult> {
   const lookup = async (call: ToolCall): Promise<{ out: ToolRun; cached: boolean }> => {
     if (input.runLookup) return { out: await input.runLookup(call), cached: false };
     if (!input.booksVersion) return { out: await runTool(input.tools, call), cached: false };
-    const key = lookupKey({ orgId: input.tools.orgId, role: input.tools.role, today: input.tools.today, version: input.booksVersion }, call);
+    // Someone who sees only their own records is cached apart: their lookups read only their documents.
+    const key = lookupKey({ orgId: input.tools.orgId, role: input.tools.ownerId ? `${input.tools.role}#own${input.tools.ownerId}` : input.tools.role, today: input.tools.today, version: input.booksVersion }, call);
     const hit = lookupCache.get(key);
     if (hit) {
       cacheStats.lookups++;

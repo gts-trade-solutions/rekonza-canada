@@ -7,12 +7,15 @@ import { deletePayment, deletePaymentRefund, paymentRefunds, refundPayment, upda
 import { PaymentInput, toPaymentInput } from '@/lib/server/payment-input';
 import { hasPermission } from '@/lib/rbac';
 import { toPaiseFromSql } from '@/lib/server/money-sql';
+import { assertOwnedRow } from '@/lib/server/own-rows';
 
 // One payment: what it was, and every document it has been applied to, with
 // the date each was applied — which is what the Apply dialog shows and undoes.
 
 export const GET = route(async ({ orgId, role, params }) => {
   const id = idParam(params);
+  // Someone who sees only their own records opens only the payments they recorded (own-rows.ts).
+  await assertOwnedRow(db, 'payments', orgId, id, 'payment');
   const p = await db
     .selectFrom('payments')
     .innerJoin('contacts', 'contacts.id', 'payments.contact_id')
@@ -104,6 +107,7 @@ export const GET = route(async ({ orgId, role, params }) => {
 async function kindOf(orgId: number, id: number, role: Parameters<typeof hasPermission>[0], action: 'edit' | 'void') {
   const p = await db.selectFrom('payments').select(['kind']).where('id', '=', id).where('org_id', '=', orgId).executeTakeFirst();
   if (!p) throw notFound('Payment not found.');
+  await assertOwnedRow(db, 'payments', orgId, id, 'payment');
   if (!hasPermission(role, p.kind === 'received' ? 'sales' : 'purchases', action)) {
     throw forbidden(action === 'edit' ? 'Your role cannot change this payment.' : 'Your role cannot delete this payment.');
   }

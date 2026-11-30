@@ -14,7 +14,8 @@ import { sql } from 'kysely';
 import type { Executor } from '../db';
 import { hasPermission } from '../../rbac';
 import type { RoleName } from '../../types';
-import { ATTACHABLE, attachmentPermission, type AttachableType } from './attachments';
+import { ATTACHABLE, attachmentPermission, visibleFilesSql, type AttachableType } from './attachments';
+import { ownedBy, ownerScope } from '../own-records';
 
 export interface LibraryFile {
   id: string;
@@ -65,6 +66,9 @@ export async function listLibrary(
   let q = ex.selectFrom('files as f').leftJoin('users as u', 'u.id', 'f.uploaded_by_user_id')
     .select(['f.id', 'f.filename', 'f.content_type', 'f.size_bytes', 'f.folder', 'f.attached_to_type', 'f.attached_to_id', 'f.created_at', 'u.name as uploaded_by'])
     .where('f.org_id', '=', orgId).where('f.deleted_at', 'is', null)
+    // Someone who sees only their own records sees their own uploads and the
+    // files on their own records (attachments.ts visibleFilesSql).
+    .where(visibleFilesSql())
     // The company logo is a setting, not a document.
     .where('f.attached_to_type', 'in', types.filter((t) => t !== 'organization'));
   if (opts.view === 'inbox') q = q.where('f.attached_to_type', '=', 'inbox');
@@ -114,15 +118,15 @@ export async function listLibrary(
   });
 
   const [folders, counts] = await Promise.all([
-    ex.selectFrom('files').select(['folder', sql<string>`COUNT(*)`.as('n')])
-      .where('org_id', '=', orgId).where('deleted_at', 'is', null).where('folder', 'is not', null)
-      .where('attached_to_type', 'in', types).groupBy('folder').orderBy('folder').execute(),
-    ex.selectFrom('files').select([
+    ex.selectFrom('files as f').select(['f.folder', sql<string>`COUNT(*)`.as('n')])
+      .where('f.org_id', '=', orgId).where('f.deleted_at', 'is', null).where('f.folder', 'is not', null).where(visibleFilesSql())
+      .where('f.attached_to_type', 'in', types).groupBy('f.folder').orderBy('f.folder').execute(),
+    ex.selectFrom('files as f').select([
       sql<string>`SUM(attached_to_type = 'inbox')`.as('inbox'),
       sql<string>`SUM(attached_to_type = 'bank_import')`.as('statements'),
       sql<string>`COUNT(*)`.as('all'),
-    ]).where('org_id', '=', orgId).where('deleted_at', 'is', null)
-      .where('attached_to_type', 'in', types.filter((t) => t !== 'organization')).executeTakeFirst(),
+    ]).where('f.org_id', '=', orgId).where('f.deleted_at', 'is', null).where(visibleFilesSql())
+      .where('f.attached_to_type', 'in', types.filter((t) => t !== 'organization')).executeTakeFirst(),
   ]);
 
   return {
@@ -151,11 +155,14 @@ export const ATTACH_TARGETS: { type: AttachableType; label: string }[] = [
 export async function findTargets(ex: Executor, orgId: number, type: AttachableType, q: string) {
   const term = `%${q.trim().replace(/[%_]/g, '\\$&')}%`;
   const recent = !q.trim();
+  // Someone who sees only their own records finds only their own records to attach to (own-records.ts).
+  const scope = ownerScope();
+  const mine = scope === null ? sql`` : sql`AND x.created_by_user_id = ${scope}`;
   switch (type) {
     case 'bill': {
       const r = await ex.selectFrom('bills as b').innerJoin('contacts as c', 'c.id', 'b.vendor_id')
         .select(['b.id', 'b.vendor_invoice_no as label', 'b.internal_no', 'b.bill_date as d', 'b.total', 'c.display_name as party'])
-        .where('b.org_id', '=', orgId).where('b.status', '<>', 'void')
+        .where('b.org_id', '=', orgId).where('b.status', '<>', 'void').$call((x) => ownedBy(x, 'b.created_by_user_id'))
         .$if(!recent, (x) => x.where((w) => w.or([w('b.vendor_invoice_no', 'like', term), w('b.internal_no', 'like', term), w('c.display_name', 'like', term)])))
         .orderBy('b.bill_date', 'desc').limit(20).execute();
       return r.map((x) => ({ id: String(x.id), label: `${x.label} (${x.internal_no})`, sub: `${x.party} · ${String(x.d).slice(0, 10)} · ₹${Number(x.total).toLocaleString('en-IN')}` }));
@@ -166,7 +173,7 @@ export async function findTargets(ex: Executor, orgId: number, type: AttachableT
       const { rows } = await sql<{ id: number; number: string; d: string; total: string; party: string }>`
         SELECT x.id, x.number, x.${sql.ref(dateCol)} AS d, x.total, c.display_name AS party
           FROM ${sql.table(table)} x JOIN contacts c ON c.id = x.customer_id
-         WHERE x.org_id = ${orgId} ${recent ? sql`` : sql`AND (x.number LIKE ${term} OR c.display_name LIKE ${term})`}
+         WHERE x.org_id = ${orgId} ${mine} ${recent ? sql`` : sql`AND (x.number LIKE ${term} OR c.display_name LIKE ${term})`}
          ORDER BY d DESC LIMIT 20`.execute(ex);
       return rows.map((x) => ({ id: String(x.id), label: x.number, sub: `${x.party} · ${String(x.d).slice(0, 10)} · ₹${Number(x.total).toLocaleString('en-IN')}` }));
     }
@@ -176,21 +183,21 @@ export async function findTargets(ex: Executor, orgId: number, type: AttachableT
       const { rows } = await sql<{ id: number; number: string; d: string; total: string; party: string | null }>`
         SELECT x.id, x.number, x.${sql.ref(dateCol)} AS d, x.total, c.display_name AS party
           FROM ${sql.table(table)} x LEFT JOIN contacts c ON c.id = x.vendor_id
-         WHERE x.org_id = ${orgId} ${recent ? sql`` : sql`AND (x.number LIKE ${term} OR c.display_name LIKE ${term})`}
+         WHERE x.org_id = ${orgId} ${mine} ${recent ? sql`` : sql`AND (x.number LIKE ${term} OR c.display_name LIKE ${term})`}
          ORDER BY d DESC LIMIT 20`.execute(ex);
       return rows.map((x) => ({ id: String(x.id), label: x.number, sub: `${x.party ?? '—'} · ${String(x.d).slice(0, 10)} · ₹${Number(x.total).toLocaleString('en-IN')}` }));
     }
     case 'payment': {
       const r = await ex.selectFrom('payments as p').leftJoin('contacts as c', 'c.id', 'p.contact_id')
         .select(['p.id', 'p.number', 'p.kind', 'p.payment_date as d', 'p.amount', 'c.display_name as party'])
-        .where('p.org_id', '=', orgId)
+        .where('p.org_id', '=', orgId).$call((x) => ownedBy(x, 'p.created_by_user_id'))
         .$if(!recent, (x) => x.where((w) => w.or([w('p.number', 'like', term), w('c.display_name', 'like', term)])))
         .orderBy('p.payment_date', 'desc').limit(20).execute();
       return r.map((x) => ({ id: String(x.id), label: x.number, sub: `${x.kind === 'received' ? 'Received from' : 'Paid to'} ${x.party ?? '—'} · ${String(x.d).slice(0, 10)} · ₹${Number(x.amount).toLocaleString('en-IN')}` }));
     }
     case 'journal': {
       const r = await ex.selectFrom('journal_entries').select(['id', 'entry_no', 'entry_date', 'memo', 'total_debit'])
-        .where('org_id', '=', orgId).where('source_type', '=', 'manual')
+        .where('org_id', '=', orgId).where('source_type', '=', 'manual').$call((x) => ownedBy(x, 'posted_by_user_id'))
         .$if(!recent, (x) => x.where((w) => w.or([w('memo', 'like', term), w(sql<string>`CAST(entry_no AS CHAR)`, 'like', term)])))
         .orderBy('entry_date', 'desc').limit(20).execute();
       return r.map((x) => ({ id: String(x.id), label: `Journal #${x.entry_no}`, sub: `${x.memo ?? ''} · ${String(x.entry_date).slice(0, 10)}` }));

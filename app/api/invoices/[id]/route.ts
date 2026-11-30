@@ -10,6 +10,13 @@ import { hasPermission } from '@/lib/rbac';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import { invoiceDetail } from '@/lib/server/services/invoice-detail';
 import { TEMPLATE_KEYS, templateInfo } from '@/lib/print-template';
+import { assertOwnedRow } from '@/lib/server/own-rows';
+
+/**
+ * Someone who sees only their own records changes only their own invoices;
+ * another person's answers "not found", as another company's does.
+ */
+const own = (orgId: number, id: number) => assertOwnedRow(db, 'invoices', orgId, id, 'invoice');
 
 /** One invoice with its lines, its payments, and the journal entry behind it. */
 export const GET = route(
@@ -43,6 +50,7 @@ const ActionInput = z.object({
 export const POST = route(
   async ({ orgId, user, role, req, params }) => {
     const id = idParam(params);
+    await own(orgId, id);
     const input = await body(req, ActionInput);
     const { action, reason } = input;
 
@@ -131,6 +139,7 @@ export const POST = route(
 export const PUT = route(
   async ({ orgId, user, role, req, params }) => {
     const id = idParam(params);
+    await own(orgId, id);
     const input = await body(req, CreateInput);
     const done = await transaction(async (trx) => {
       // A sales receipt sends its payment with it: the invoice and the counter payment change together.
@@ -165,6 +174,7 @@ export const PUT = route(
 export const DELETE = route(
   async ({ orgId, user, req, params }) => {
     const id = idParam(params);
+    await own(orgId, id);
     const reason = new URL(req.url).searchParams.get('reason');
     const done = await transaction(async (trx) => {
       // A sales receipt goes with its counter payment (services/sales-receipts.ts).

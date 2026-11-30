@@ -13,6 +13,7 @@ import { createEstimate, createSalesOrder } from './sales-documents';
 import { createPurchaseOrder } from './purchase-documents';
 import type { DocumentLineInput } from './lines';
 import { CLONABLE, type PrintKind } from '../../print-doc';
+import { assertOwnedDocument } from '../own-rows';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const plusDays = (iso: string, n: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
@@ -29,6 +30,8 @@ const asInput = (l: LineRow): DocumentLineInput => ({
 
 export async function cloneDocument(trx: Trx, orgId: number, userId: number | null, kind: PrintKind, id: number, date = today()) {
   if (!CLONABLE[kind]) throw badRequest('Only quotes, sales orders and purchase orders are cloned here.');
+  // A copy of someone else's document would hand out its lines and prices (own-rows.ts).
+  await assertOwnedDocument(trx, orgId, kind, id);
   if (kind === 'estimate') {
     const d = await trx.selectFrom('estimates').selectAll().where('id', '=', id).where('org_id', '=', orgId).executeTakeFirst();
     if (!d) throw notFound('That quote does not exist.');

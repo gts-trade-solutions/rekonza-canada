@@ -23,6 +23,7 @@ import { getPolicies } from './org-settings';
 import { sendQueuedEmailReminders } from '../mail/documents';
 import { indiaToday } from './held-journals';
 import { renderEmail } from '../mail/templates';
+import { ownedBy } from '../own-records';
 
 const addDays = (iso: string, n: number) => {
   const d = new Date(`${iso}T00:00:00Z`);
@@ -101,6 +102,8 @@ export async function listReminders(ex: Executor, orgId: number, status: 'queued
     .select(['r.id', 'r.invoice_id', 'r.stage_days', 'r.channel', 'r.to_address', 'r.subject', 'r.message', 'r.status', 'r.queued_on', 'r.sent_at',
       'i.number', 'i.due_date', 'i.total', 'i.amount_paid', 'i.status as invoice_status', 'c.display_name', 'u.name as sent_by'])
     .where('r.org_id', '=', orgId).where('r.status', '=', status)
+    // Someone who sees only their own records sees the reminders of their own invoices (own-records.ts).
+    .$call((q) => ownedBy(q, 'i.created_by_user_id'))
     .orderBy(status === 'queued' ? 'r.queued_on' : 'r.sent_at', status === 'queued' ? 'asc' : 'desc').limit(300).execute();
   return rows.map((r) => ({
     id: String(r.id), invoiceId: String(r.invoice_id), number: r.number, customer: r.display_name, stageDays: r.stage_days,

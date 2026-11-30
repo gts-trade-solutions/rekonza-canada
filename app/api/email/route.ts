@@ -7,6 +7,21 @@ import { documentRecipients, mailStatus, siteUrl } from '@/lib/server/mail/maile
 import { cancelScheduledEmail, scheduleInvoiceEmail, scheduledInvoiceEmails } from '@/lib/server/services/scheduled-email';
 import { emailDocument, emailInvoice, emailStatement } from '@/lib/server/mail/documents';
 import { PRINT_KINDS, PRINT_NOUN, PRINT_SIDE, type PrintKind } from '@/lib/print-doc';
+import { ownedBy } from '@/lib/server/own-records';
+import { assertOwnedDocument, assertOwnedRow, PRINT_TABLE } from '@/lib/server/own-rows';
+
+/**
+ * Someone who sees only their own records sees what was sent about their own
+ * documents, and sends only those (own-rows.ts). True when the document is
+ * theirs (or they see all); false when the type is not a document of theirs
+ * to check (a statement), in which case the log is narrowed to what they sent.
+ */
+async function ownDocument(orgId: number, docType: string | undefined, docId: number | undefined): Promise<boolean> {
+  if (!docType || !docId) return false;
+  if (docType === 'invoice') { await assertOwnedRow(db, 'invoices', orgId, docId, 'invoice'); return true; }
+  if (docType in PRINT_TABLE) { await assertOwnedDocument(db, orgId, docType as keyof typeof PRINT_TABLE, docId); return true; }
+  return false;
+}
 
 // Emailing documents (lib/server/mail): whether mail is set up, what was sent
 // about a document, and sending an invoice, any other document (a quote, an
@@ -19,6 +34,7 @@ export const GET = route(async ({ orgId, req }) => {
     .where('org_id', '=', orgId);
   if (q.docType) log = log.where('doc_type', '=', q.docType);
   if (q.docId) log = log.where('doc_id', '=', q.docId);
+  if (!(await ownDocument(orgId, q.docType, q.docId))) log = ownedBy(log, 'sent_by_user_id');
   const rows = await log.orderBy('id', 'desc').limit(q.docId ? 50 : 200).execute();
   // For an invoice's Send Email window: who it goes to by default, and what is waiting to go.
   let recipients: string[] | undefined;
@@ -64,6 +80,7 @@ export const POST = route(async ({ orgId, user, role, req }) => {
   const baseUrl = siteUrl(req);
   if (input.kind === 'invoice') {
     if (!hasPermission(role, 'sales', 'create')) throw forbidden('You cannot send invoices.');
+    await assertOwnedRow(db, 'invoices', orgId, Number(input.invoiceId), 'invoice');
     if (input.at) {
       const s = await scheduleInvoiceEmail(db, orgId, user.userId, Number(input.invoiceId), new Date(input.at), { to: input.to, cc: input.cc, message: input.message, baseUrl });
       await logAudit({ orgId, actorUserId: user.userId, actorName: user.name, action: 'send', targetType: 'invoice', targetId: Number(input.invoiceId), detail: `Email scheduled for ${s.at}${s.to.length ? ` to ${s.to.join(', ')}` : ''}`, ...auditMeta(req) });
@@ -91,7 +108,12 @@ export const POST = route(async ({ orgId, user, role, req }) => {
 export const DELETE = route(async ({ orgId, user, role, req }) => {
   if (!hasPermission(role, 'sales', 'create')) throw forbidden('You cannot change what is sent.');
   const q = query(req, z.object({ scheduledId: z.coerce.number().int().positive() }));
-  const r = await cancelScheduledEmail(db, orgId, q.scheduledId);
+  // Called off only on one's own invoice: the check runs inside the change, so another person's stays queued.
+  const r = await db.transaction().execute(async (trx) => {
+    const out = await cancelScheduledEmail(trx, orgId, q.scheduledId);
+    await assertOwnedRow(trx, 'invoices', orgId, out.invoiceId, 'scheduled email');
+    return out;
+  });
   await logAudit({ orgId, actorUserId: user.userId, actorName: user.name, action: 'update', targetType: 'invoice', targetId: r.invoiceId, detail: 'Scheduled email called off', ...auditMeta(req) });
   return { cancelled: true };
 });
