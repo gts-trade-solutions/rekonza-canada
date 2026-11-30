@@ -154,6 +154,13 @@ test("the vendor's page lists only the clerk's own bills, orders, credits, payme
 
     // Opening bills and journals have no creator: a restricted person's totals leave them out.
     assert.equal((await withOwnerScope(f.alice, () => outstandingBeyondDocuments(f.trx, f.orgId, [f.vendorId]))).size, 0);
+
+    // The item is shared; its Transactions tab lists only Alice's documents for her.
+    const { itemTransactions } = await import('../../lib/server/services/item-activity');
+    const onItem = (rows: { kind: string; id: string }[]) => rows.map((r) => `${r.kind}:${r.id}`).sort();
+    const itemAlice = onItem(await withOwnerScope(f.alice, () => itemTransactions(f.trx, f.orgId, f.partId, { sales: true, purchases: true })));
+    assert.deepEqual(itemAlice, [`bill:${f.docs.alice.bill}`, `purchase_order:${f.docs.alice.po}`].sort());
+    assert.equal((await withOwnerScope(null, () => itemTransactions(f.trx, f.orgId, f.partId, { sales: true, purchases: true }))).length, 4);
   });
 });
 
