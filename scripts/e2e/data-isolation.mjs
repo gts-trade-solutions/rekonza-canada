@@ -58,7 +58,7 @@ try {
   const branchId = String(((await api('GET', '/api/settings')).body?.branches ?? [])[0]?.id ?? '');
   const custA = (await api('POST', '/api/contacts', { kind: 'customer', displayName: `Alpha Secret Buyer ${tag}`, gstTreatment: 'unregistered', stateCode: '33' })).body;
   const invA = (await api('POST', '/api/invoices', { branchId, customerId: String(custA.id), date: today(), dueDate: today(), status: 'approved', lines: [{ description: 'Alpha work', qty: 1, ratePaise: 123_400, gstRatePct: 0 }] })).body;
-  const fileA = (await uploadOn(page)('invoice', invA.id, `alpha-secret-${tag}.txt`)).body;
+  const fileA = (await uploadOn(page)('invoice', invA.id, `alpha-secret-${tag}.txt`)).body?.attachment;
   check('set-up: company A has a customer, an invoice and an uploaded file', !!custA?.id && !!invA?.id && !!fileA?.id, `${invA?.number} file ${fileA?.id}`);
   const orgA = (await api('GET', '/api/companies')).body?.current;
 
@@ -109,7 +109,7 @@ try {
   const me = (await s('GET', '/api/auth/me')).body;
   check('the salesperson is told they see only their own records', me?.user?.seesAll === false, JSON.stringify(me?.user?.seesAll));
   const invS = (await s('POST', '/api/invoices', { branchId, customerId: String(custA.id), date: today(), dueDate: today(), status: 'approved', lines: [{ description: 'Siva work', qty: 1, ratePaise: 55_500, gstRatePct: 0 }] })).body;
-  const fileS = (await uploadOn(spage)('invoice', invS?.id, `siva-own-${tag}.txt`)).body;
+  const fileS = (await uploadOn(spage)('invoice', invS?.id, `siva-own-${tag}.txt`)).body?.attachment;
   check('the salesperson raises their own invoice (shared customer) and attaches a file', !!invS?.id && !!fileS?.id, `${invS?.number}`);
 
   const sList = await s('GET', '/api/invoices?limit=200');
@@ -135,7 +135,8 @@ try {
     ['the audit trail', '/api/audit'],
   ]) {
     const r = await s('GET', url);
-    check(`${label} is refused to the salesperson (company-wide)`, r.status === 403 && r.body?.code === 'company_wide', `${r.status} ${r.body?.code ?? ''}`);
+    // Refused either way: by the own-records rule (company_wide), or already by the role (a salesperson has no GST or audit rights).
+    check(`${label} is refused to the salesperson`, r.status === 403 && ['company_wide', 'forbidden'].includes(r.body?.code), `${r.status} ${r.body?.code ?? ''}`);
   }
   await spage.goto(`${BASE}/reports/balance-sheet`, { waitUntil: 'domcontentloaded' });
   await spage.waitForLoadState('networkidle', { timeout: 30000 }).catch(() => {});
