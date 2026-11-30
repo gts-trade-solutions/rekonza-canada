@@ -14,6 +14,8 @@ import { sql } from 'kysely';
 import type { Executor } from '../db';
 import type { Paise } from '../../types';
 import { toPaiseFromSql } from '../money-sql';
+// A restricted person's backlog is their own orders (own-filter.ts).
+import { ownAnd } from './own-filter';
 
 export interface PendingLine {
   lineId: string;
@@ -82,7 +84,7 @@ export async function pendingSalesOrders(ex: Executor, orgId: number, asOf: stri
       JOIN sales_orders o ON o.id = l.sales_order_id
       JOIN contacts c ON c.id = o.customer_id
      WHERE o.org_id = ${orgId} AND o.status NOT IN ('cancelled', 'closed', 'invoiced')
-       AND o.order_date <= ${asOf} ${branchId ? sql`AND o.branch_id = ${branchId}` : sql``}
+       AND o.order_date <= ${asOf} ${ownAnd('o.created_by_user_id')} ${branchId ? sql`AND o.branch_id = ${branchId}` : sql``}
      ORDER BY o.order_date, o.id, l.line_no
   `.execute(ex);
   const orders = group(rows, asOf);
@@ -102,7 +104,7 @@ export async function pendingPurchaseOrders(ex: Executor, orgId: number, asOf: s
       JOIN purchase_orders o ON o.id = l.purchase_order_id
       JOIN contacts c ON c.id = o.vendor_id
      WHERE o.org_id = ${orgId} AND o.status NOT IN ('draft', 'cancelled', 'closed', 'billed')
-       AND o.order_date <= ${asOf} ${branchId ? sql`AND o.branch_id = ${branchId}` : sql``}
+       AND o.order_date <= ${asOf} ${ownAnd('o.created_by_user_id')} ${branchId ? sql`AND o.branch_id = ${branchId}` : sql``}
      ORDER BY o.order_date, o.id, l.line_no
   `.execute(ex);
   const orders = group(rows, asOf);

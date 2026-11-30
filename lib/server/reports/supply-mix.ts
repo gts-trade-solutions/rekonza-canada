@@ -13,6 +13,8 @@ import 'server-only';
 import { sql } from 'kysely';
 import type { Executor } from '../db';
 import { toPaiseFromSql } from '../money-sql';
+// A restricted person's sales by supply adds up only their own invoices and credit notes (own-filter.ts).
+import { ownAnd } from './own-filter';
 
 export interface SupplyMixRow {
   key: string;
@@ -56,7 +58,7 @@ export async function supplyMix(ex: Executor, orgId: number, w: { from: string; 
         JOIN invoice_lines l ON l.invoice_id = i.id
         LEFT JOIN items it ON it.id = l.item_id
        WHERE i.org_id = ${orgId} AND i.status NOT IN ('draft', 'void')
-         AND i.invoice_date BETWEEN ${w.from} AND ${w.to}
+         AND i.invoice_date BETWEEN ${w.from} AND ${w.to} ${ownAnd('i.created_by_user_id')}
        GROUP BY 1
       UNION ALL
       SELECT ${slot('n')}, 0,
@@ -65,7 +67,7 @@ export async function supplyMix(ex: Executor, orgId: number, w: { from: string; 
         JOIN credit_note_lines l ON l.credit_note_id = n.id
         LEFT JOIN items it ON it.id = l.item_id
        WHERE n.org_id = ${orgId} AND n.status NOT IN ('void', 'draft')
-         AND n.note_date BETWEEN ${w.from} AND ${w.to}
+         AND n.note_date BETWEEN ${w.from} AND ${w.to} ${ownAnd('n.created_by_user_id')}
        GROUP BY 1
     ) x GROUP BY slot`.execute(ex);
   const got = new Map(rows.map((r) => [r.slot, r]));

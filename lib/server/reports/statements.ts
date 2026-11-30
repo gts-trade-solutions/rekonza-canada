@@ -24,6 +24,7 @@ import { toPaiseFromSql } from '../money-sql';
 import { CODE } from '../ledger/chart-of-accounts';
 import { dayBefore, fiscalStartMonth, fyStartFor, stockPosition } from './stock';
 import { accountFilterSql, cutsByAccount, cutsByDimension, isEmptyFilter, lineFilterSql, type LineFilter } from './line-filters';
+import { ownerScope } from '../own-records';
 
 export type AccountType = 'asset' | 'liability' | 'equity' | 'income' | 'expense';
 
@@ -664,6 +665,15 @@ export async function ageing(
   side: 'receivable' | 'payable',
   asOf: string,
 ): Promise<{ rows: AgeingRow[]; totals: Record<string, Paise>; grandTotalPaise: Paise }> {
+  // Someone who sees only their own records (own-records.ts) is shown the
+  // ageing of their own documents. The control account's journal cannot be
+  // split by who raised what (receipts, credit notes, journals and openings
+  // all move it), so for them it is read off their own invoices or bills: each
+  // one's balance as it stands, aged from its due date (Zoho's document
+  // ageing). Admins and those who see all keep the ledger-tied version below.
+  const me = ownerScope();
+  if (me !== null) return ownAgeing(ex, orgId, side, asOf, me);
+
   // The ageing is the subsidiary ledger behind the control account, so it has
   // to equal it — at every date, not only today.
   //
@@ -792,4 +802,46 @@ export async function ageing(
     totals,
     grandTotalPaise: out.reduce((t, r) => t + r.totalPaise, 0),
   };
+}
+
+/** The ageing of one person's own invoices or bills (see ageing() above for why). */
+async function ownAgeing(
+  ex: Executor,
+  orgId: number,
+  side: 'receivable' | 'payable',
+  asOf: string,
+  me: number,
+): Promise<{ rows: AgeingRow[]; totals: Record<string, Paise>; grandTotalPaise: Paise }> {
+  const { rows: docs } = side === 'receivable'
+    ? await sql<{ contact_id: number; name: string; due_date: string; balance: string }>`
+        SELECT i.customer_id AS contact_id, c.display_name AS name, i.due_date, i.total - i.amount_paid AS balance
+          FROM invoices i JOIN contacts c ON c.id = i.customer_id
+         WHERE i.org_id = ${orgId} AND i.status NOT IN ('void', 'draft') AND i.invoice_date <= ${asOf}
+           AND i.created_by_user_id = ${me} AND i.total > i.amount_paid
+      `.execute(ex)
+    : await sql<{ contact_id: number; name: string; due_date: string; balance: string }>`
+        SELECT b.vendor_id AS contact_id, c.display_name AS name, b.due_date, b.total - b.amount_paid AS balance
+          FROM bills b JOIN contacts c ON c.id = b.vendor_id
+         WHERE b.org_id = ${orgId} AND b.status NOT IN ('void', 'draft') AND b.bill_date <= ${asOf}
+           AND b.created_by_user_id = ${me} AND b.total > b.amount_paid
+      `.execute(ex);
+  const bucketFor = (dueDate: string) => {
+    const days = Math.floor((new Date(asOf).getTime() - new Date(String(dueDate).slice(0, 10)).getTime()) / 86_400_000);
+    return days <= 0 ? 'Current' : days <= 15 ? '1–15' : days <= 30 ? '16–30' : days <= 45 ? '31–45' : days <= 60 ? '46–60' : '60+';
+  };
+  const totals: Record<string, Paise> = Object.fromEntries(AGEING_BUCKETS.map((b) => [b, 0]));
+  const byContact = new Map<number, AgeingRow>();
+  for (const d of docs) {
+    const amount = toPaiseFromSql(d.balance);
+    const row = byContact.get(d.contact_id) ?? {
+      contactId: String(d.contact_id), name: d.name, buckets: Object.fromEntries(AGEING_BUCKETS.map((x) => [x, 0])), totalPaise: 0,
+    };
+    const bucket = bucketFor(d.due_date);
+    row.buckets[bucket] += amount;
+    row.totalPaise += amount;
+    totals[bucket] += amount;
+    byContact.set(d.contact_id, row);
+  }
+  const out = [...byContact.values()].sort((a, b) => b.totalPaise - a.totalPaise);
+  return { rows: out, totals, grandTotalPaise: out.reduce((t, r) => t + r.totalPaise, 0) };
 }

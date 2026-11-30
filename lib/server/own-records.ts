@@ -125,9 +125,25 @@ export function canSee(createdBy: number | string | null | undefined): boolean {
 
 /** Report types of /api/reports that a restricted user may open, because they are filtered to their own documents. */
 export const OWN_REPORTS = new Set<string>([
-  // Filled as each report learns to read only the person's own documents
-  // (sales by customer, receivable details…). Until a report is listed here it
-  // is company-wide and refused, so nothing leaks while the work is done.
+  // Each of these reads only the person's own documents when the request is
+  // restricted (lib/server/reports/own-filter.ts). A report not listed here is
+  // company-wide and refused, so nothing leaks: the statements, ledgers,
+  // ratios, cash and fund flow, inventory, banking, exchange and portal ones.
+  //
+  // Sales: their own invoices, credit notes and retainers.
+  'sales-by-customer', 'sales-by-item', 'sales-by-salesperson', 'sales-summary', 'sales-by-supply',
+  'customer-balances', 'receivable-details', 'time-to-get-paid', 'pending-sales-orders',
+  // Ageing: for them read off their own open documents rather than the control
+  // account's journal, which everyone's receipts and journals move (statements.ts).
+  'ar-ageing', 'ap-ageing',
+  // Purchases: their own bills, orders and vendor credits.
+  'purchases-by-vendor', 'purchases-by-item', 'vendor-balances', 'payable-details',
+  'purchase-order-details', 'vendor-credit-details', 'pending-purchase-orders',
+  // Expenses: their own expense records; by category, the expense lines of the
+  // entries they posted themselves.
+  'expenses-by-category', 'expenses-by-customer', 'expenses-by-project', 'billable-expense-details',
+  // Refunds they recorded; their own time; the projects they set up or work on.
+  'refund-history', 'timesheet-details', 'project-summary',
 ]);
 
 /**

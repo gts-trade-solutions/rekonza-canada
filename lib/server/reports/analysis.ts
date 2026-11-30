@@ -17,6 +17,8 @@ import type { Paise } from '../../types';
 import { lineFilterSql, type LineFilter } from './line-filters';
 import { toPaiseFromSql } from '../money-sql';
 import { balanceSheet, profitAndLoss, ageing } from './statements';
+// A restricted person's sales, purchase and expense reports add up only their own documents (own-filter.ts).
+import { ownAnd, ownEntryAnd } from './own-filter';
 
 interface Window {
   from: string;
@@ -57,7 +59,7 @@ export async function partyBalances(
                COUNT(*) AS n
           FROM invoices i JOIN contacts c ON c.id = i.customer_id
          WHERE i.org_id = ${orgId} AND i.status NOT IN ('draft', 'void')
-           AND i.invoice_date BETWEEN ${w.from} AND ${w.to}
+           AND i.invoice_date BETWEEN ${w.from} AND ${w.to} ${ownAnd('i.created_by_user_id')}
          GROUP BY c.id, c.display_name, c.gstin, c.is_msme
          ORDER BY billed DESC
       `.execute(ex)
@@ -68,7 +70,7 @@ export async function partyBalances(
                COUNT(*) AS n
           FROM bills b JOIN contacts c ON c.id = b.vendor_id
          WHERE b.org_id = ${orgId} AND b.status NOT IN ('draft', 'void')
-           AND b.bill_date BETWEEN ${w.from} AND ${w.to}
+           AND b.bill_date BETWEEN ${w.from} AND ${w.to} ${ownAnd('b.created_by_user_id')}
          GROUP BY c.id, c.display_name, c.gstin, c.is_msme
          ORDER BY billed DESC
       `.execute(ex);
@@ -126,7 +128,7 @@ export async function salesBy(
             JOIN invoices i ON i.id = l.invoice_id
             LEFT JOIN items it ON it.id = l.item_id
            WHERE i.org_id = ${orgId} AND i.status NOT IN ('draft', 'void')
-             AND i.invoice_date BETWEEN ${w.from} AND ${w.to}
+             AND i.invoice_date BETWEEN ${w.from} AND ${w.to} ${ownAnd('i.created_by_user_id')}
         ) x
        GROUP BY id, name, sku
        ORDER BY taxable DESC
@@ -152,7 +154,7 @@ export async function salesBy(
                COUNT(*) AS n
           FROM invoices i JOIN contacts c ON c.id = i.customer_id
          WHERE i.org_id = ${orgId} AND i.status NOT IN ('draft', 'void')
-           AND i.invoice_date BETWEEN ${w.from} AND ${w.to}
+           AND i.invoice_date BETWEEN ${w.from} AND ${w.to} ${ownAnd('i.created_by_user_id')}
          GROUP BY c.id, c.display_name, c.gstin ORDER BY taxable DESC
       `.execute(ex)
     : await sql<{ id: number; name: string; detail: string | null; taxable: string; tax: string; n: string }>`
@@ -162,7 +164,7 @@ export async function salesBy(
                COUNT(*) AS n
           FROM invoices i JOIN users u ON u.id = i.salesperson_id
          WHERE i.org_id = ${orgId} AND i.status NOT IN ('draft', 'void')
-           AND i.invoice_date BETWEEN ${w.from} AND ${w.to}
+           AND i.invoice_date BETWEEN ${w.from} AND ${w.to} ${ownAnd('i.created_by_user_id')}
          GROUP BY u.id, u.name, u.email ORDER BY taxable DESC
       `.execute(ex);
 
@@ -193,7 +195,7 @@ export async function purchasesByVendor(
            COUNT(*) AS n
       FROM bills b JOIN contacts c ON c.id = b.vendor_id
      WHERE b.org_id = ${orgId} AND b.status NOT IN ('draft', 'void')
-       AND b.bill_date BETWEEN ${w.from} AND ${w.to}
+       AND b.bill_date BETWEEN ${w.from} AND ${w.to} ${ownAnd('b.created_by_user_id')}
      GROUP BY c.id, c.display_name, c.gstin ORDER BY taxable DESC
   `.execute(ex);
 
@@ -228,7 +230,7 @@ export async function expensesByCategory(
       FROM journal_lines jl
       JOIN accounts a ON a.id = jl.account_id
      WHERE jl.org_id = ${orgId} AND a.type = 'expense'
-       AND jl.entry_date BETWEEN ${w.from} AND ${w.to}
+       AND jl.entry_date BETWEEN ${w.from} AND ${w.to} ${ownEntryAnd('jl.entry_id')}
      GROUP BY a.id, a.code, a.name
     HAVING amount <> 0
      ORDER BY amount DESC
@@ -492,7 +494,7 @@ export async function timeToGetPaid(
       JOIN payments p ON p.id = pa.payment_id AND p.status <> 'void'
      WHERE i.org_id = ${orgId} AND i.status NOT IN ('draft', 'void')
        AND i.amount_paid >= i.total
-       AND i.invoice_date BETWEEN ${w.from} AND ${w.to}
+       AND i.invoice_date BETWEEN ${w.from} AND ${w.to} ${ownAnd('i.created_by_user_id')}
      GROUP BY i.id, i.number, c.display_name, i.invoice_date, i.due_date, i.total
      ORDER BY settled DESC
   `.execute(ex);
@@ -571,7 +573,7 @@ export async function refundHistory(
       LEFT JOIN contacts c ON c.id = cn.customer_id
      WHERE je.org_id = ${orgId}
        AND je.source_type IN ('credit_note_refund', 'vendor_credit_refund')
-       AND je.entry_date BETWEEN ${w.from} AND ${w.to}
+       AND je.entry_date BETWEEN ${w.from} AND ${w.to} ${ownAnd('je.posted_by_user_id')}
        AND ba.id IS NOT NULL
      GROUP BY je.id, je.source_type, je.entry_date, je.memo,
               c.display_name, cn.number, cn.reason, ba.name

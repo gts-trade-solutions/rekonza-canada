@@ -19,6 +19,9 @@ import { toPaiseFromSql } from '../money-sql';
 import { CODE, accountIds } from '../ledger/chart-of-accounts';
 import { exposure } from '../services/fx';
 import { stockPosition } from './stock';
+// A restricted person's document reports add up only their own documents (own-filter.ts);
+// the inventory, banking and exchange reports here stay company-wide (refused to them).
+import { ownAnd, ownProjectAnd } from './own-filter';
 
 export interface Window { from: string; to: string }
 
@@ -33,7 +36,7 @@ export async function purchasesByItem(ex: Executor, orgId: number, w: Window) {
     SELECT l.item_id, COALESCE(i.name, l.description) AS name, COALESCE(i.uqc, l.uqc) AS uqc,
            SUM(l.qty) AS qty, SUM(l.taxable) AS amount, COUNT(DISTINCT b.id) AS bills
       FROM bill_lines l JOIN bills b ON b.id = l.bill_id LEFT JOIN items i ON i.id = l.item_id
-     WHERE b.org_id = ${orgId} AND b.status NOT IN ('draft', 'void') AND b.bill_date BETWEEN ${w.from} AND ${w.to}
+     WHERE b.org_id = ${orgId} AND b.status NOT IN ('draft', 'void') AND b.bill_date BETWEEN ${w.from} AND ${w.to} ${ownAnd('b.created_by_user_id')}
      GROUP BY l.item_id, COALESCE(i.name, l.description), COALESCE(i.uqc, l.uqc)
      ORDER BY amount DESC`.execute(ex);
   return rows.map((r) => {
@@ -49,7 +52,7 @@ export async function purchaseOrderDetails(ex: Executor, orgId: number, w: Windo
     SELECT o.id, o.number, o.order_date, o.expected_date, o.status, c.display_name AS vendor, o.vendor_id, o.total, o.billed_amount, o.vendor_response,
            COALESCE(SUM(l.qty), 0) AS ordered, COALESCE(SUM(l.qty_received), 0) AS received, COALESCE(SUM(l.qty_billed), 0) AS billed
       FROM purchase_orders o JOIN contacts c ON c.id = o.vendor_id LEFT JOIN purchase_order_lines l ON l.purchase_order_id = o.id
-     WHERE o.org_id = ${orgId} AND o.order_date BETWEEN ${w.from} AND ${w.to}
+     WHERE o.org_id = ${orgId} AND o.order_date BETWEEN ${w.from} AND ${w.to} ${ownAnd('o.created_by_user_id')}
      GROUP BY o.id ORDER BY o.order_date DESC, o.id DESC`.execute(ex);
   return rows.map((r) => ({
     id: String(r.id), number: r.number, date: day(r.order_date), expected: r.expected_date ? day(r.expected_date) : null, status: r.status,
@@ -63,7 +66,7 @@ export async function vendorCreditDetails(ex: Executor, orgId: number, w: Window
   const { rows } = await sql<{ id: number; number: string; credit_date: string; status: string; reason: string | null; vendor: string; vendor_id: number; total: string; applied_amount: string; against: string | null }>`
     SELECT v.id, v.number, v.credit_date, v.status, v.reason, c.display_name AS vendor, v.vendor_id, v.total, v.applied_amount, b.internal_no AS against
       FROM vendor_credits v JOIN contacts c ON c.id = v.vendor_id LEFT JOIN bills b ON b.id = v.against_bill_id
-     WHERE v.org_id = ${orgId} AND v.credit_date BETWEEN ${w.from} AND ${w.to}
+     WHERE v.org_id = ${orgId} AND v.credit_date BETWEEN ${w.from} AND ${w.to} ${ownAnd('v.created_by_user_id')}
      ORDER BY v.credit_date DESC, v.id DESC`.execute(ex);
   return rows.map((r) => ({
     id: String(r.id), number: r.number, date: day(r.credit_date), status: r.status, reason: r.reason, vendorId: String(r.vendor_id), vendor: r.vendor,
@@ -83,7 +86,7 @@ export async function expensesBy(ex: Executor, orgId: number, by: 'customer' | '
            SUM(CASE WHEN e.is_billable = 1 THEN e.total ELSE 0 END) AS billable,
            SUM(CASE WHEN e.billed_invoice_id IS NOT NULL THEN e.total ELSE 0 END) AS billed
       FROM expenses e ${join}
-     WHERE e.org_id = ${orgId} AND e.status <> 'void' AND e.expense_date BETWEEN ${w.from} AND ${w.to}
+     WHERE e.org_id = ${orgId} AND e.status <> 'void' AND e.expense_date BETWEEN ${w.from} AND ${w.to} ${ownAnd('e.created_by_user_id')}
      GROUP BY ${key}, ${name} ORDER BY amount DESC`.execute(ex);
   return rows.map((r) => ({
     id: r.id ? String(r.id) : null, name: r.name ?? (by === 'customer' ? 'No customer' : 'No project'), count: Number(r.n),
@@ -98,7 +101,7 @@ export async function billableExpenseDetails(ex: Executor, orgId: number, w: Win
            e.total, i.number AS invoice, e.billed_invoice_id AS invoice_id, e.notes
       FROM expenses e JOIN accounts a ON a.id = e.account_id
       LEFT JOIN contacts c ON c.id = e.billable_customer_id LEFT JOIN projects pr ON pr.id = e.project_id LEFT JOIN invoices i ON i.id = e.billed_invoice_id
-     WHERE e.org_id = ${orgId} AND e.is_billable = 1 AND e.status <> 'void' AND e.expense_date BETWEEN ${w.from} AND ${w.to}
+     WHERE e.org_id = ${orgId} AND e.is_billable = 1 AND e.status <> 'void' AND e.expense_date BETWEEN ${w.from} AND ${w.to} ${ownAnd('e.created_by_user_id')}
      ORDER BY e.expense_date DESC, e.id DESC`.execute(ex);
   return rows.map((r) => ({
     id: String(r.id), number: r.number, date: day(r.expense_date), account: r.account, customer: r.customer, customerId: r.customer_id ? String(r.customer_id) : null,
@@ -114,7 +117,7 @@ export async function timesheetDetails(ex: Executor, orgId: number, w: Window) {
            tk.name AS task, u.name AS user, i.number AS invoice
       FROM time_entries t JOIN projects pr ON pr.id = t.project_id LEFT JOIN contacts c ON c.id = pr.customer_id
       LEFT JOIN project_tasks tk ON tk.id = t.task_id LEFT JOIN users u ON u.id = t.user_id LEFT JOIN invoices i ON i.id = t.invoice_id
-     WHERE t.org_id = ${orgId} AND t.entry_date BETWEEN ${w.from} AND ${w.to}
+     WHERE t.org_id = ${orgId} AND t.entry_date BETWEEN ${w.from} AND ${w.to} ${ownAnd('t.user_id')}
      ORDER BY t.entry_date DESC, t.id DESC`.execute(ex);
   return rows.map((r) => ({
     id: String(r.id), date: day(r.entry_date), hours: Number(r.minutes) / 60, billable: !!r.billable, notes: r.notes,
@@ -126,13 +129,13 @@ export async function timesheetDetails(ex: Executor, orgId: number, w: Window) {
 export async function projectSummary(ex: Executor, orgId: number, w: Window) {
   const { rows } = await sql<{ id: number; name: string; status: string; billing_method: string; customer: string | null; minutes: string; billable: string; billed: string; invoiced: string; expenses: string; budget: string | null }>`
     SELECT pr.id, pr.name, pr.status, pr.billing_method, c.display_name AS customer, pr.budget_amount AS budget,
-           (SELECT COALESCE(SUM(t.minutes), 0) FROM time_entries t WHERE t.project_id = pr.id AND t.entry_date BETWEEN ${w.from} AND ${w.to}) AS minutes,
-           (SELECT COALESCE(SUM(t.minutes), 0) FROM time_entries t WHERE t.project_id = pr.id AND t.billable = 1 AND t.entry_date BETWEEN ${w.from} AND ${w.to}) AS billable,
-           (SELECT COALESCE(SUM(t.minutes), 0) FROM time_entries t WHERE t.project_id = pr.id AND t.invoice_id IS NOT NULL AND t.entry_date BETWEEN ${w.from} AND ${w.to}) AS billed,
-           (SELECT COALESCE(SUM(i.subtotal), 0) FROM invoices i WHERE i.project_id = pr.id AND i.status NOT IN ('draft', 'void') AND i.invoice_date BETWEEN ${w.from} AND ${w.to}) AS invoiced,
-           (SELECT COALESCE(SUM(e.amount), 0) FROM expenses e WHERE e.project_id = pr.id AND e.status <> 'void' AND e.expense_date BETWEEN ${w.from} AND ${w.to}) AS expenses
+           (SELECT COALESCE(SUM(t.minutes), 0) FROM time_entries t WHERE t.project_id = pr.id AND t.entry_date BETWEEN ${w.from} AND ${w.to} ${ownAnd('t.user_id')}) AS minutes,
+           (SELECT COALESCE(SUM(t.minutes), 0) FROM time_entries t WHERE t.project_id = pr.id AND t.billable = 1 AND t.entry_date BETWEEN ${w.from} AND ${w.to} ${ownAnd('t.user_id')}) AS billable,
+           (SELECT COALESCE(SUM(t.minutes), 0) FROM time_entries t WHERE t.project_id = pr.id AND t.invoice_id IS NOT NULL AND t.entry_date BETWEEN ${w.from} AND ${w.to} ${ownAnd('t.user_id')}) AS billed,
+           (SELECT COALESCE(SUM(i.subtotal), 0) FROM invoices i WHERE i.project_id = pr.id AND i.status NOT IN ('draft', 'void') AND i.invoice_date BETWEEN ${w.from} AND ${w.to} ${ownAnd('i.created_by_user_id')}) AS invoiced,
+           (SELECT COALESCE(SUM(e.amount), 0) FROM expenses e WHERE e.project_id = pr.id AND e.status <> 'void' AND e.expense_date BETWEEN ${w.from} AND ${w.to} ${ownAnd('e.created_by_user_id')}) AS expenses
       FROM projects pr LEFT JOIN contacts c ON c.id = pr.customer_id
-     WHERE pr.org_id = ${orgId}
+     WHERE pr.org_id = ${orgId} ${ownProjectAnd('pr.id', 'pr.created_by_user_id')}
      ORDER BY pr.name`.execute(ex);
   return rows.map((r) => {
     const invoiced = p(r.invoiced);
@@ -158,25 +161,25 @@ export async function partyRegister(ex: Executor, orgId: number, side: 'customer
         SELECT IF(i.doc_kind = 'debit_note', 'Debit note', 'Invoice') AS kind, i.id, i.number, i.invoice_date AS dt, i.due_date AS due, c.display_name AS party, i.customer_id AS party_id,
                i.status, i.total, i.total - i.amount_paid AS balance
           FROM invoices i JOIN contacts c ON c.id = i.customer_id
-         WHERE i.org_id = ${orgId} AND i.status NOT IN ('draft', 'void') AND i.invoice_date BETWEEN ${w.from} AND ${w.to}
+         WHERE i.org_id = ${orgId} AND i.status NOT IN ('draft', 'void') AND i.invoice_date BETWEEN ${w.from} AND ${w.to} ${ownAnd('i.created_by_user_id')}
         UNION ALL
         SELECT 'Credit note', n.id, n.number, n.note_date, NULL, c.display_name, n.customer_id, n.status, -n.total, -(n.total - n.applied_amount)
           FROM credit_notes n JOIN contacts c ON c.id = n.customer_id
-         WHERE n.org_id = ${orgId} AND n.status NOT IN ('void', 'draft') AND n.note_date BETWEEN ${w.from} AND ${w.to}
+         WHERE n.org_id = ${orgId} AND n.status NOT IN ('void', 'draft') AND n.note_date BETWEEN ${w.from} AND ${w.to} ${ownAnd('n.created_by_user_id')}
         UNION ALL
         SELECT 'Service invoice', r.id, r.number, r.retainer_date, NULL, c.display_name, r.customer_id, r.status, r.amount, r.amount - r.amount_paid
           FROM retainer_invoices r JOIN contacts c ON c.id = r.customer_id
-         WHERE r.org_id = ${orgId} AND r.status NOT IN ('draft', 'void') AND r.retainer_date BETWEEN ${w.from} AND ${w.to}
+         WHERE r.org_id = ${orgId} AND r.status NOT IN ('draft', 'void') AND r.retainer_date BETWEEN ${w.from} AND ${w.to} ${ownAnd('r.created_by_user_id')}
          ORDER BY dt DESC, number DESC`
     : sql<{ kind: string; id: number; number: string; dt: string; due: string | null; party: string; party_id: number; status: string; total: string; balance: string }>`
         SELECT 'Bill' AS kind, b.id, b.internal_no AS number, b.bill_date AS dt, b.due_date AS due, c.display_name AS party, b.vendor_id AS party_id,
                b.status, b.total, b.total - b.amount_paid AS balance
           FROM bills b JOIN contacts c ON c.id = b.vendor_id
-         WHERE b.org_id = ${orgId} AND b.status NOT IN ('draft', 'void') AND b.bill_date BETWEEN ${w.from} AND ${w.to}
+         WHERE b.org_id = ${orgId} AND b.status NOT IN ('draft', 'void') AND b.bill_date BETWEEN ${w.from} AND ${w.to} ${ownAnd('b.created_by_user_id')}
         UNION ALL
         SELECT 'Vendor credit', v.id, v.number, v.credit_date, NULL, c.display_name, v.vendor_id, v.status, -v.total, -(v.total - v.applied_amount)
           FROM vendor_credits v JOIN contacts c ON c.id = v.vendor_id
-         WHERE v.org_id = ${orgId} AND v.status <> 'void' AND v.credit_date BETWEEN ${w.from} AND ${w.to}
+         WHERE v.org_id = ${orgId} AND v.status <> 'void' AND v.credit_date BETWEEN ${w.from} AND ${w.to} ${ownAnd('v.created_by_user_id')}
          ORDER BY dt DESC, number DESC`;
   const { rows } = await q.execute(ex);
   return rows.map((r) => ({
@@ -250,11 +253,11 @@ export async function salesSummary(ex: Executor, orgId: number, w: Window) {
     SELECT m, SUM(invoices) AS invoices, SUM(taxable) AS taxable, SUM(tax) AS tax, SUM(total) AS total, SUM(credits) AS credits, SUM(credit_taxable) AS credit_taxable FROM (
       SELECT DATE_FORMAT(i.invoice_date, '%Y-%m') AS m, COUNT(*) AS invoices, SUM(i.subtotal) AS taxable,
              SUM(i.cgst + i.sgst + i.igst + i.cess) AS tax, SUM(i.total) AS total, 0 AS credits, 0 AS credit_taxable
-        FROM invoices i WHERE i.org_id = ${orgId} AND i.status NOT IN ('draft', 'void') AND i.invoice_date BETWEEN ${w.from} AND ${w.to}
+        FROM invoices i WHERE i.org_id = ${orgId} AND i.status NOT IN ('draft', 'void') AND i.invoice_date BETWEEN ${w.from} AND ${w.to} ${ownAnd('i.created_by_user_id')}
        GROUP BY m
       UNION ALL
       SELECT DATE_FORMAT(n.note_date, '%Y-%m'), 0, 0, 0, 0, COUNT(*), SUM(n.subtotal)
-        FROM credit_notes n WHERE n.org_id = ${orgId} AND n.status NOT IN ('void', 'draft') AND n.note_date BETWEEN ${w.from} AND ${w.to}
+        FROM credit_notes n WHERE n.org_id = ${orgId} AND n.status NOT IN ('void', 'draft') AND n.note_date BETWEEN ${w.from} AND ${w.to} ${ownAnd('n.created_by_user_id')}
        GROUP BY 1
     ) x GROUP BY m ORDER BY m`.execute(ex);
   return rows.map((r) => ({
