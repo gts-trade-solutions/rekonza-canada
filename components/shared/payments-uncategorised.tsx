@@ -39,6 +39,9 @@ interface Line {
 }
 interface LinesResponse { lines: Line[]; count: number; totalPaise: number }
 
+/** Said by the panel when a line is matched, so the tab's count follows. */
+const CHANGED = 'payments-uncategorised-changed';
+
 const TYPE_LABEL: Record<string, string> = { invoice: 'Invoice', bill: 'Bill', payment: 'Payment', expense: 'Expense', transfer: 'Transfer', journal: 'Journal' };
 const fmtDate = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
 
@@ -72,6 +75,13 @@ export function PaymentsUncategorisedTabs({ kind, view, onView }: { kind: Kind; 
     () => (sees ? api.get<LinesResponse>('/api/banking/uncategorised', { direction: kind === 'received' ? 'in' : 'out', limit: 1 }) : Promise.resolve(null)),
     [sees, kind, view],
   );
+  // A line matched from the panel takes one off the count at once.
+  const refetch = counts.refetch;
+  useEffect(() => {
+    const on = () => void refetch();
+    window.addEventListener(CHANGED, on);
+    return () => window.removeEventListener(CHANGED, on);
+  }, [refetch]);
   if (!sees) return null;
   const count = counts.data?.count;
   const tab = (v: PaymentsView, label: React.ReactNode, slot?: string) => (
@@ -179,7 +189,7 @@ export function PaymentsUncategorisedPanel({ kind, onChanged }: { kind: Kind; on
         </table>
       </div>
       <MatchDialog line={matching} kind={kind} onClose={() => setMatching(null)}
-        onMatched={() => { setMatching(null); void state.refetch(); onChanged?.(); }} />
+        onMatched={() => { setMatching(null); void state.refetch(); window.dispatchEvent(new Event(CHANGED)); onChanged?.(); }} />
     </div>
   );
 }

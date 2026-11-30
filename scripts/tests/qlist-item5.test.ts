@@ -19,6 +19,7 @@ import { setExcluded } from '../../lib/server/services/bank-bulk';
 import { assertLineFitsPayment, matchLineToNewPayment, uncategorisedLines } from '../../lib/server/services/uncategorised-payments';
 import { ApiError } from '../../lib/server/http';
 import { toPaiseFromSql } from '../../lib/server/money-sql';
+import { isCompanyWide, seesAllRecords } from '../../lib/server/own-records';
 
 test.after(() => db.destroy());
 
@@ -171,4 +172,11 @@ test('a payment of another amount is not matched: the save is refused in plain w
       (e: unknown) => e instanceof ApiError && e.code === 'amount_mismatch' && /bank line is 2500\.00/.test(e.message));
     assert.equal((await byNarration(f, 'NEFT DR SEOULFUL SUPPLIES')).status, 'unmatched');
   });
+});
+
+test('the lines are banking’s, so someone who sees only their own records is refused them', () => {
+  assert.equal(isCompanyWide('/api/banking/uncategorised', new URLSearchParams('direction=out')), true);
+  assert.equal(seesAllRecords({ role: 'sales', seesAll: false }), false, 'a salesperson does not get the tab');
+  assert.equal(seesAllRecords({ role: 'accountant', seesAll: true }), true, 'an accountant who sees all does');
+  assert.equal(seesAllRecords({ role: 'admin' }), true);
 });
