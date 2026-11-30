@@ -124,6 +124,18 @@ test("purchases and stock documents: someone else's is 'not found' on every by-i
         await assert.doesNotReject(assertOwnedRow(f.trx, table, f.orgId, f.docs.bob[k], k), `an admin opens Bob's ${k}`);
       }
     });
+    // Paying or crediting someone else's bill by its number is refused too.
+    const { makePayment } = await import('../../lib/server/services/payments');
+    const { createVendorCredit } = await import('../../lib/server/services/purchase-documents');
+    await withOwnerScope(f.alice, async () => {
+      await assert.rejects(makePayment(f.trx, f.orgId, f.alice, {
+        branchId: f.branchId, contactId: f.vendorId, date: '2026-10-20', mode: 'neft', amountPaise: 10_00, bankAccountId: f.bankId,
+        allocations: [{ targetType: 'bill', targetId: f.docs.bob.bill, amountPaise: 10_00 }],
+      }), notFound404, "Alice cannot pay Bob's bill");
+      await assert.rejects(createVendorCredit(f.trx, f.orgId, f.alice, {
+        branchId: f.branchId, vendorId: f.vendorId, date: '2026-10-20', reason: 'Return', againstBillId: f.docs.bob.bill, amountPaise: 10_00, gstRatePct: 18,
+      }), notFound404, "nor credit it");
+    });
     // A record with no creator (old or seeded) is not a restricted person's.
     await f.trx.updateTable('bills').set({ created_by_user_id: null }).where('id', '=', f.docs.alice.bill).execute();
     await withOwnerScope(f.alice, () => assert.rejects(assertOwnedRow(f.trx, 'bills', f.orgId, f.docs.alice.bill, 'bill'), notFound404));
@@ -377,4 +389,32 @@ test('every report open to a restricted person reads their own documents; the le
     'realised-fx', 'unrealised-fx', 'abc-classification', 'system-mails', 'portal-activities']) {
     assert.equal(isCompanyWide('/api/reports', q(r)), true, r);
   }
+});
+
+test("admin requests: a restricted person's request naming someone else's entry is not kept (it would tell its number); their own is", async () => {
+  const { requireAdminApproval } = await import('../../lib/server/services/admin-requests');
+  const orgId = Number((await db.insertInto('organizations').values({ name: `Own Requests ${Date.now()}`, fiscal_year_start_month: 4, base_currency: 'INR' } as never).executeTakeFirstOrThrow()).insertId);
+  orgs.push(orgId);
+  const branchId = Number((await db.insertInto('branches').values({ org_id: orgId, name: 'HQ', state_code: '33', is_primary: 1 } as never).executeTakeFirstOrThrow()).insertId);
+  const mk = async (name: string, role: 'admin' | 'accountant') => {
+    const id = Number((await db.insertInto('users').values({ org_id: orgId, name, email: `${name}-${orgId}@own-req.test`, password_hash: 'x', role, is_active: 1, home_branch_id: branchId } as never).executeTakeFirstOrThrow()).insertId);
+    return { userId: id, orgId, name, email: `${name}-${orgId}@own-req.test`, role, homeBranchId: branchId, activeBranchId: branchId, seesAll: role === 'admin' } as import('../../lib/server/auth/session').SessionUser;
+  };
+  await mk('Asha', 'admin');
+  const kumar = await mk('Kumar', 'accountant');
+  const ravi = await mk('Ravi', 'accountant');
+  const entry = async (no: number, by: number) => Number((await db.insertInto('journal_entries').values({
+    org_id: orgId, branch_id: branchId, entry_no: no, entry_date: '2026-11-01', memo: `Entry ${no}`, source_type: 'manual', total_debit: '1.0000', total_credit: '1.0000', posted_by_user_id: by,
+  } as never).executeTakeFirstOrThrow()).insertId);
+  const ravis = await entry(9001, ravi.userId);
+  const kumars = await entry(9002, kumar.userId);
+  const ask = (entryId: number) => {
+    const r = new Request('http://localhost/api/journal', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ entryId, date: '2026-11-28', reason: 'Wrong account' }) });
+    return requireAdminApproval(r, '/api/journal', kumar).then(() => null, (e: { code?: string; message: string }) => e);
+  };
+  assert.equal(await ask(ravis), null, "Ravi's entry: no request is kept; the route will answer 'not found'");
+  const own = await ask(kumars);
+  assert.equal(own?.code, 'sent_for_approval', 'his own entry goes to the admin');
+  const kept = await db.selectFrom('admin_requests').select('label').where('org_id', '=', orgId).execute();
+  assert.deepEqual(kept.map((k) => k.label), ['reverse journal entry #9002'], "only his own; Ravi's number is nowhere");
 });

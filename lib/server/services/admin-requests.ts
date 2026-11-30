@@ -94,7 +94,8 @@ async function ownsTarget(orgId: number, userId: number, resource: string, id: n
   if (!table || !id) return true;
   const column = CREATOR_COLUMN[table];
   const row = (await sql<{ creator: number | null }>`SELECT ${sql.ref(column)} AS creator FROM ${sql.table(table)} WHERE org_id = ${orgId} AND id = ${id}`.execute(db)).rows[0];
-  return !!row && Number(row.creator) === userId;
+  // No such record: nothing to give away; the route answers "not found" when the request is carried out.
+  return !row || (row.creator != null && Number(row.creator) === userId);
 }
 
 /** What this request is, if it is one an admin has to agree to. */
