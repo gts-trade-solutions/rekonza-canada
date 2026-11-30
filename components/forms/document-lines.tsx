@@ -18,7 +18,8 @@ import {
 import { useAppStore } from '@/lib/store';
 import { api } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
-import { hsnOptions, itemOptionsFor, typedCode, withTypedCode } from '@/lib/options';
+import { hsnOptions, itemOptionsFor } from '@/lib/options';
+import { HsnCodePicker } from '@/components/forms/hsn-code-picker';
 import { computeLineTax, GST_RATES, hsnRateOn } from '@/lib/tax/gst';
 import { formatINR, toRupees } from '@/lib/money';
 import { cn } from '@/lib/utils';
@@ -335,31 +336,29 @@ export function LineItemsEditor({
                   </td>
 
                   <td className="px-2 py-2">
-                    <Combobox
-                      options={withTypedCode(codes, line.hsnSac)}
+                    <HsnCodePicker
+                      slot="line-hsn-picker"
+                      kind={supplyKind}
+                      savedOptions={codes}
                       value={line.hsnSac}
-                      onChange={(v) => {
+                      onPick={(v, hit) => {
                         // Picking a code with no item behind it also sets the
                         // rate, because the code is what determines the rate —
                         // the one in force on the document's date. Cess follows
-                        // the code whether or not there is an item.
+                        // the code whether or not there is an item. A code from
+                        // the GST master lends its rate where the notification
+                        // fixes one; otherwise the line keeps the rate it has.
                         const r = codeRates(v);
+                        const masterRate = r.gstRatePct === null && hit?.source === 'master' ? hit.ratePct : null;
                         update(line.key, {
                           hsnSac: v,
                           cessRatePct: r.cessRatePct,
                           ...(r.gstRatePct !== null && (!line.itemId || r.dated) ? { gstRatePct: r.gstRatePct } : {}),
+                          ...(masterRate !== null && !line.itemId ? { gstRatePct: masterRate } : {}),
                         });
                       }}
-                      placeholder="Code"
-                      searchPlaceholder="Type the code"
-                      emptyMessage="Not in your saved codes. Use it as typed below."
-                      createLabel="Use this code"
-                      onCreate={(q) => { const c = typedCode(q); if (c) update(line.key, { hsnSac: c }); }}
-                      matchMode="prefix"
-                      showAvatar={false}
-                      clearable
                       className="h-8 text-xs"
-                      contentClassName="w-80"
+                      contentClassName="w-96"
                     />
                   </td>
 

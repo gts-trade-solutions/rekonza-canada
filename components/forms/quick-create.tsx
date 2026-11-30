@@ -39,7 +39,8 @@ import { Field, MoneyInput } from '@/components/shared/form-bits';
 import { contacts as contactsApi, items as itemsApi } from '@/lib/api/client';
 import { useApiAction } from '@/lib/api/use-api';
 import { useAppStore } from '@/lib/store';
-import { stateOptions, typedCode, withTypedCode } from '@/lib/options';
+import { stateOptions } from '@/lib/options';
+import { HsnCodePicker } from '@/components/forms/hsn-code-picker';
 import { GST_RATES, isValidGstin, stateName } from '@/lib/tax/gst';
 import { TDS_SECTIONS } from '@/lib/tax/tds';
 import type { Contact, GstTreatment, Item, TaxPref } from '@/lib/types';
@@ -553,20 +554,19 @@ export function QuickItemDialog({
           <div className="grid gap-4 sm:grid-cols-2">
             <Field
               label={kind === 'service' ? 'SAC code' : 'HSN code'}
-              hint={codeOptions.length === 0 ? 'Type the code: any HSN or SAC is accepted' : 'A saved code sets the GST rate'}
+              hint="Type the code or what it is; a saved code sets the GST rate"
             >
-              <Combobox
-                options={withTypedCode(codeOptions, hsnSac)}
+              <HsnCodePicker
+                slot="quick-item-hsn-picker"
+                kind={kind}
+                savedOptions={codeOptions}
                 value={hsnSac}
-                onChange={pickCode}
+                onPick={(code, hit) => {
+                  pickCode(code);
+                  // A code from the GST master lends its rate where the notification fixes one.
+                  if (code && hit?.source === 'master' && hit.ratePct !== null && !hsnCodes.some((h) => h.code === code)) setGstRatePct(hit.ratePct);
+                }}
                 placeholder="Type or pick a code"
-                searchPlaceholder="Type the code"
-                emptyMessage="Not in your saved codes. Use it as typed below."
-                createLabel="Use this code"
-                onCreate={(q) => { const c = typedCode(q); if (c) pickCode(c); }}
-                matchMode="prefix"
-                showAvatar={false}
-                clearable
               />
             </Field>
             <Field label="GST rate" required>

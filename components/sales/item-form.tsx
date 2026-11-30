@@ -40,7 +40,7 @@ import { ItemImageField } from '@/components/sales/item-image';
 import { ContactPicker } from '@/components/forms/quick-create';
 import { api, hsnCodes, items, type HsnCodeRow, type ItemRow } from '@/lib/api/client';
 import { checkHsnCode, hsnHeadingLabel, isHsnDigits, type HsnDigits } from '@/lib/tax/hsn';
-import { typedCode, withTypedCode } from '@/lib/options';
+import { HsnCodePicker } from '@/components/forms/hsn-code-picker';
 import { useApi, useApiAction } from '@/lib/api/use-api';
 import { useCanSeeCosts, usePermission } from '@/lib/store/hooks';
 import { useAppStore } from '@/lib/store';
@@ -200,6 +200,8 @@ export function ItemForm({ editing, clone }: { editing?: ItemRow | null; clone?:
   }, [accounts.length, editing]);
 
   const codes = useApi<{ hsnCodes: HsnCodeRow[] }>(() => hsnCodes.list({ activeOnly: true }), []);
+  // Said under the box when a code from the GST master leaves the rate to the person.
+  const [pickedNote, setPickedNote] = useState<string | null>(null);
   const groups = useApi(() => api.get<{ groups: { id: string; name: string; parentId: string | null }[] }>('/api/stock-groups'), []);
   // The goods a kit can be made of: kept in stock, not kits themselves.
   const catalogue = useApi(() => items.list(), []);
@@ -410,27 +412,33 @@ export function ItemForm({ editing, clone }: { editing?: ItemRow | null; clone?:
               </div>
             )}
             <FormRow label={goods ? 'HSN Code' : 'SAC'} hint="Fills the GST rate, unit and description" error={field.hsnSac}>
-              <Combobox
-                options={withTypedCode(codeOptions, form.hsnSac)}
+              <HsnCodePicker
+                slot="item-hsn-picker"
+                kind={goods ? 'goods' : 'service'}
+                savedOptions={codeOptions}
                 value={form.hsnSac}
-                onChange={(v) => {
+                onPick={(v, hit) => {
+                  // A saved code lends its rate, unit and description; a code from the
+                  // GST master lends its rate where the notification fixes one, and its
+                  // description when the item has none yet.
                   const picked = codes.data?.hsnCodes.find((h) => h.code === v);
+                  setPickedNote(v && !picked && hit && hit.ratePct === null ? hit.rateNote : null);
                   set({
                     hsnSac: v,
-                    gstRatePct: picked ? picked.gstRatePct : form.gstRatePct,
-                    uqc: picked?.uqc || form.uqc,
+                    gstRatePct: picked ? picked.gstRatePct : hit?.ratePct ?? form.gstRatePct,
+                    uqc: picked?.uqc || hit?.uqc || form.uqc,
                     description: form.description.trim() ? form.description : picked?.description ?? '',
                   });
                 }}
                 createLabel={goods ? 'Use this HSN code' : 'Use this SAC code'}
-                onCreate={(q) => { const c = typedCode(q); if (c) set({ hsnSac: c }); }}
                 placeholder={goods ? 'Type the HSN code' : 'Type the SAC (99…)'}
-                searchPlaceholder="Type the code"
-                matchMode="prefix"
-                showAvatar={false}
-                clearable
               />
             </FormRow>
+            {pickedNote && form.hsnSac && (
+              <p className="-mt-1 text-[12px] text-amber-700 sm:ml-[180px]" data-slot="hsn-rate-note">
+                {pickedNote}: the GST rate below was left as it was.
+              </p>
+            )}
             {hsnCheck && (
               <p
                 className={cn('-mt-1 text-[12px] sm:ml-[180px]', hsnCheck.ok ? 'text-emerald-700' : 'text-destructive')}
