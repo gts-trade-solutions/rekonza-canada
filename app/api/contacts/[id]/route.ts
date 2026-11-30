@@ -8,7 +8,7 @@ import { parseSections } from '@/lib/tax/tds';
 import { vendorFyTaxable } from '@/lib/server/services/purchases';
 import { outstandingBeyondDocuments } from '@/lib/server/services/party-outstanding';
 import { zohoFields } from '@/lib/server/services/contact-fields';
-import { ownedBy } from '@/lib/server/own-records';
+import { ownedBy, ownerScope } from '@/lib/server/own-records';
 
 /**
  * One party, with the running story of its account.
@@ -51,7 +51,8 @@ export const GET = route(
           .select(sql<string>`COALESCE(SUM(total - amount_paid), 0)`.as('v'))
           .where('org_id', '=', orgId).where('vendor_id', '=', id)
           .where('status', 'not in', ['draft', 'void']), 'created_by_user_id').executeTakeFirst(),
-        db.transaction().execute((trx) => vendorFyTaxable(trx, orgId, id, today)),
+        // The year's billing to date on the vendor's page: their own bills only, for someone who sees only their own.
+        db.transaction().execute((trx) => vendorFyTaxable(trx, orgId, id, today, undefined, ownerScope())),
         // Opening bills and journals (a Tally import's vouchers among them) owe too.
         outstandingBeyondDocuments(db, orgId, [id]).then((m) => m.get(id)),
       ]);

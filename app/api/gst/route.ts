@@ -21,6 +21,8 @@ import {
   assessEwayBill, canExtend, ewbCancelDeadline,
 } from '@/lib/tax/eway';
 import { logAudit, auditMeta } from '@/lib/server/audit';
+import { assertOwned, ownerScope } from '@/lib/server/own-records';
+import { assertOwnedRow } from '@/lib/server/own-guard';
 import { queuedRetries, retryAfterOutage } from '@/lib/server/jobs/queue';
 import '@/lib/server/jobs/boot';
 
@@ -173,6 +175,7 @@ export const GET = route(
       // rather than error codes — and it costs no attempt.
       case 'einvoice-preview': {
         if (!q.invoiceId) throw badRequest('Which invoice? Pass invoiceId.');
+        await assertOwnDoc(orgId, { kind: 'invoice', id: Number(q.invoiceId) });
         return { view: q.view, ...(await previewEinvoice(db, orgId, Number(q.invoiceId))) };
       }
 
@@ -185,6 +188,7 @@ export const GET = route(
               ? ({ kind: 'credit_note', id: Number(q.creditNoteId) } as const)
               : null;
         if (!doc) throw badRequest('Which document? Pass invoiceId, challanId or creditNoteId.');
+        await assertOwnDoc(orgId, doc);
         return { view: q.view, ...(await checkEwayBill(db, orgId, doc)) };
       }
 
@@ -347,6 +351,29 @@ export const GET = route(
   { permission: { module: 'gst', action: 'view' } },
 );
 
+// ── One document's IRN and e-way bill, for the person who raised it ─────────
+// The GST area is company-wide (lib/server/own-records.ts), but registering an
+// IRN or making an e-way bill is done to one document, and a salesperson does
+// it for their own invoice. So those actions pass the gate, and here the
+// document must be theirs (someone else's answers "not found"); for someone
+// who sees all records these checks read nothing.
+const DOC_TABLE = { invoice: 'invoices', challan: 'delivery_challans', credit_note: 'credit_notes' } as const;
+const DOC_WHAT = { invoice: 'invoice', challan: 'delivery challan', credit_note: 'credit note' } as const;
+async function assertOwnDoc(orgId: number, doc: { kind: keyof typeof DOC_TABLE; id: number }) {
+  await assertOwnedRow(db, DOC_TABLE[doc.kind], orgId, doc.id, DOC_WHAT[doc.kind]);
+}
+async function assertOwnEwayBill(orgId: number, billId: number) {
+  if (ownerScope() === null) return;
+  const b = await db.selectFrom('eway_bills').select(['invoice_id', 'challan_id', 'credit_note_id'])
+    .where('id', '=', billId).where('org_id', '=', orgId).executeTakeFirst();
+  if (!b) return; // the action answers its own "not found"
+  if (b.invoice_id) return assertOwnDoc(orgId, { kind: 'invoice', id: Number(b.invoice_id) });
+  if (b.challan_id) return assertOwnDoc(orgId, { kind: 'challan', id: Number(b.challan_id) });
+  if (b.credit_note_id) return assertOwnDoc(orgId, { kind: 'credit_note', id: Number(b.credit_note_id) });
+  // Moved for no document of theirs (a stock transfer, say): not theirs to change.
+  assertOwned(null, { what: 'e-way bill' });
+}
+
 const BILL_ID = z.union([z.string(), z.number()]);
 const PLACE = z.string().trim().min(1, 'Where are the goods now?').max(100);
 
@@ -414,6 +441,7 @@ export const POST = route(
 
     if (input.action === 'submit-einvoice') {
       const invoiceId = Number(input.invoiceId);
+      await assertOwnDoc(orgId, { kind: 'invoice', id: invoiceId });
       // A portal that did not answer is queued to try again, not left to a person.
       const result = await transaction((trx) => registerInvoice(trx, orgId, invoiceId)).catch((err: unknown) =>
         retryAfterOutage(err, {
@@ -435,6 +463,7 @@ export const POST = route(
 
     if (input.action === 'cancel-einvoice') {
       const invoiceId = Number(input.invoiceId);
+      await assertOwnDoc(orgId, { kind: 'invoice', id: invoiceId });
       const result = await transaction((trx) =>
         cancelEinvoice(trx, orgId, user.userId, invoiceId, { reason: input.reason, remark: input.remark ?? '' }),
       );
@@ -453,6 +482,7 @@ export const POST = route(
 
     if (input.action === 'update-eway-vehicle') {
       const billId = Number(input.ewayBillId);
+      await assertOwnEwayBill(orgId, billId);
       const result = await transaction((trx) =>
         changeEwayVehicle(trx, orgId, user.userId, billId, {
           vehicleNo: input.vehicleNo ?? null,
@@ -479,6 +509,7 @@ export const POST = route(
 
     if (input.action === 'extend-eway-bill') {
       const billId = Number(input.ewayBillId);
+      await assertOwnEwayBill(orgId, billId);
       const result = await transaction((trx) =>
         extendEwayBill(trx, orgId, user.userId, billId, {
           remainingDistanceKm: input.remainingDistanceKm,
@@ -506,6 +537,7 @@ export const POST = route(
 
     if (input.action === 'cancel-eway-bill') {
       const billId = Number(input.ewayBillId);
+      await assertOwnEwayBill(orgId, billId);
       const result = await transaction((trx) =>
         cancelEwayBill(trx, orgId, user.userId, billId, { reason: input.reason, remark: input.remark }),
       );
@@ -530,6 +562,7 @@ export const POST = route(
           ? ({ kind: 'credit_note', id: Number(input.creditNoteId) } as const)
           : null;
     if (!doc) throw badRequest('Which document is moving? Pass invoiceId, challanId or creditNoteId.');
+    await assertOwnDoc(orgId, doc);
 
     const transport = {
       vehicleNo: input.vehicleNo ?? null,

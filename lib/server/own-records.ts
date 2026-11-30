@@ -39,6 +39,8 @@ export const CREATOR_COLUMN = {
   delivery_challans: 'created_by_user_id',
   credit_notes: 'created_by_user_id',
   retainer_invoices: 'created_by_user_id',
+  // Migration 139 (builder A's branch) adds the column.
+  recurring_invoices: 'created_by_user_id',
   payments: 'created_by_user_id',
   bills: 'created_by_user_id',
   purchase_orders: 'created_by_user_id',
@@ -161,6 +163,9 @@ const COMPANY_WIDE: RegExp[] = [
   /^\/api\/custom-reports(\/|$)/,
 ];
 
+/** The GST views about one document (with its id), not the returns. */
+const PER_DOCUMENT_GST_VIEWS = new Set(['einvoice-preview', 'eway-check']);
+
 /** Paths inside a company-wide area that every signed-in person still uses. */
 const ALWAYS_OPEN = new Set<string>([
   // The output guard records each print and export in the audit trail.
@@ -176,8 +181,13 @@ const ALWAYS_OPEN = new Set<string>([
  * collections workbench of everyone's overdue invoices (without a contactId;
  * a customer page's follow-up notes stay open).
  */
-export function isCompanyWide(path: string, search: URLSearchParams): boolean {
+export function isCompanyWide(path: string, search: URLSearchParams, method = 'GET'): boolean {
   if (ALWAYS_OPEN.has(path)) return false;
+  // GST is company-wide (the returns and registers), except what is done to one
+  // document: registering or cancelling its IRN, its e-way bill (generate,
+  // Part B, extend, cancel), and checking either first. A salesperson does that
+  // for their own invoice; app/api/gst/route.ts checks the document is theirs.
+  if (path === '/api/gst' && (method !== 'GET' || PER_DOCUMENT_GST_VIEWS.has(search.get('view') ?? ''))) return false;
   if (COMPANY_WIDE.some((re) => re.test(path))) return true;
   if (path === '/api/reports') return !OWN_REPORTS.has(search.get('report') ?? '');
   if (path === '/api/export' && (search.get('module') ?? 'all') === 'all') return true;

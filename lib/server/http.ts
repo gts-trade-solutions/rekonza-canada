@@ -154,7 +154,7 @@ export function route(handler: Handler, options: RouteOptions = {}) {
         // unless an admin lets them see all (own-records.ts). The screens that add up
         // everyone's work are refused them outright.
         const own = await import('./own-records');
-        if (!own.seesAllRecords(user) && own.isCompanyWide(path, new URL(req.url).searchParams)) {
+        if (!own.seesAllRecords(user) && own.isCompanyWide(path, new URL(req.url).searchParams, req.method)) {
           throw new ApiError(403, own.COMPANY_WIDE_MESSAGE, 'company_wide');
         }
       }

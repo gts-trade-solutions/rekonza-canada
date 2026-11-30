@@ -117,6 +117,12 @@ export async function vendorFyTaxable(
   onDate: string,
   /** The bill being edited: its old figures are not part of "so far". */
   excludeBillId?: number,
+  /**
+   * Only the bills this user recorded: the figure a person who sees only their
+   * own records is shown on the vendor's page (own-records.ts). Never for the
+   * deduction itself, which the law works out on everything billed.
+   */
+  createdBy?: number | null,
 ): Promise<Paise> {
   const fyStartYear = Number(onDate.slice(0, 4)) - (Number(onDate.slice(5, 7)) < 4 ? 1 : 0);
   const from = `${fyStartYear}-04-01`;
@@ -128,6 +134,7 @@ export async function vendorFyTaxable(
     WHERE org_id = ${orgId} AND vendor_id = ${vendorId}
       AND status <> 'void' AND bill_date BETWEEN ${from} AND ${to}
       AND id <> ${excludeBillId ?? 0}
+      ${createdBy != null ? sql`AND created_by_user_id = ${createdBy}` : sql``}
   `.execute(trx);
 
   return toPaiseFromSql(rows[0]?.total ?? '0');
