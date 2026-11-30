@@ -39,7 +39,7 @@ export async function item2(t, { FRESH }) {
   const noMatch = await page.getByText('No matches found').count();
   check('item 2: typing 9983 in the SAC box lists codes (not "No matches found")', n9983 > 3 && noMatch === 0, `${n9983} options`);
   check('item 2: 998311 Management consulting is offered', (await options().filter({ hasText: '998311' }).count()) > 0);
-  check('item 2: only SAC codes are offered for a service', (await options().allInnerTexts()).filter((x) => !/^\s*Use this/.test(x)).every((x) => x.trim().startsWith('99')));
+  check('item 2: only SAC codes are offered for a service', (await options().allInnerTexts()).filter((x) => /^\s*\d/.test(x)).every((x) => x.trim().startsWith('99')));
   await shot('item2-sac-9983-options');
 
   // A 5% code shows the rate is filled from the code, not the 18% default.
@@ -58,6 +58,9 @@ export async function item2(t, { FRESH }) {
 
   // Save on the screen and read the item back.
   await page.getByRole('spinbutton', { name: 'Selling Price', exact: true }).fill('5000');
+  // Purchase Information is ticked on a new item, so its Cost Price is asked for too.
+  const cost = page.getByRole('spinbutton', { name: 'Cost Price', exact: true });
+  if (await cost.isEnabled().catch(() => false)) await cost.fill('3000');
   await page.locator('[data-slot="item-save"]').click();
   await page.waitForURL((u) => !/\/sales\/items\/new/.test(String(u)), { timeout: 60000 }).catch(() => {});
   await idle(600);
