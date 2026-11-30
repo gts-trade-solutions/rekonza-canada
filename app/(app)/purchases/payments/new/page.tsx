@@ -33,14 +33,18 @@ function PayInner() {
 
   // From a vendor's page, the vendor comes chosen.
   const [vendorId, setVendorId] = useState(params.get('vendor') ?? '');
-  const [date, setDate] = useState(today());
+  // Payments Made → Uncategorised → Record as payment (?bank_line=): the bank line's
+  // amount, date, reference and account come filled, and saving matches the line.
+  const bankLineId = params.get('bank_line');
+  const lineAmountPaise = bankLineId ? Math.max(0, Number(params.get('amount') ?? 0) || 0) : 0;
+  const [date, setDate] = useState(params.get('date') ?? today());
   const [mode, setMode] = useState<PaymentMode>('neft');
   // Opened from a bank account's Add Transaction (?bank=), the money goes through that account.
   const [bankAccountId, setBankAccountId] = useState(params.get('bank') ?? '');
-  const [reference, setReference] = useState('');
+  const [reference, setReference] = useState(params.get('ref') ?? '');
   const [selected, setSelected] = useState<Record<string, number>>({});
   // Paid ahead of the bill; it stays on account until a bill is set against it.
-  const [advancePaise, setAdvancePaise] = useState(0);
+  const [advancePaise, setAdvancePaise] = useState(lineAmountPaise);
   const [saving, setSaving] = useState(false);
   const session = useSession();
 
@@ -141,9 +145,14 @@ function PayInner() {
     setSelected((sel) => {
       const next = { ...sel };
       if (next[id] != null) delete next[id];
-      else next[id] = bal;
+      // From a bank line, a bill takes no more than what is left of the line.
+      else next[id] = lineAmountPaise ? Math.min(bal, Math.max(0, lineAmountPaise - Object.values(sel).reduce((t, v) => t + v, 0))) : bal;
       return next;
     });
+  // From a bank line the payment is the line: what the bills do not take stays on account.
+  useEffect(() => {
+    if (lineAmountPaise && !fxCurrency) setAdvancePaise(Math.max(0, lineAmountPaise - applied));
+  }, [lineAmountPaise, applied, fxCurrency]);
 
   const selectAll = () => {
     const all: Record<string, number> = {};
@@ -181,6 +190,7 @@ function PayInner() {
           ...(fxCurrency ? { amountPaise: 0, foreignAmountPaise: amountPaise } : { amountPaise }),
         })),
         fx: fxCurrency ? { currency: fxCurrency, rate: Number((rupeesPaid / total).toFixed(6)), foreignAmountPaise: total } : undefined,
+        ...(bankLineId && !editId ? { bankLineId } : {}),
       };
     const created = await (editId
       ? paymentsApi.update(editId, { ...payload, branchId: editing?.branchId ?? payload.branchId })
@@ -207,11 +217,11 @@ function PayInner() {
       return;
     }
     toast.success(`Payment ${created.number} recorded`, {
-      description: created.unappliedPaise > 0
+      description: (bankLineId ? 'The bank line is matched to it. ' : '') + (created.unappliedPaise > 0
         ? `${(created.unappliedPaise / 100).toFixed(2)} kept on account as an advance to the vendor.`
-        : `${Object.keys(selected).length} bill(s) settled and a balanced entry posted.`,
+        : `${Object.keys(selected).length} bill(s) settled and a balanced entry posted.`),
     });
-    router.push('/purchases/payments');
+    router.push(bankLineId ? '/purchases/payments?tab=uncategorised' : '/purchases/payments');
   };
 
   return (
@@ -229,6 +239,13 @@ function PayInner() {
         }
       />
 
+      {bankLineId && !editId && (
+        <div className="mb-4 rounded-md border border-primary/30 bg-primary/5 px-4 py-3 text-xs leading-relaxed" data-slot="payment-from-bank-line">
+          <span className="font-medium text-foreground">Recording a bank line:</span>{' '}
+          <Money value={lineAmountPaise} /> on {new Date(`${date}T00:00:00`).toLocaleDateString('en-IN')}{reference ? ` (${reference})` : ''}.
+          Choose the vendor and the bills it paid; what the bills do not take stays on account as an advance. Saving matches the bank line to this payment.
+        </div>
+      )}
       <div className="grid gap-6 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-2">
           <Card className="p-5">

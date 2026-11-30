@@ -7,6 +7,8 @@ import { hasPermission } from '@/lib/rbac';
 import { toPaiseFromSql } from '@/lib/server/money-sql';
 import { receivePayment, makePayment, applyPayment, unapplyAllocation, voidPayment } from '@/lib/server/services/payments';
 import { logAudit, auditMeta } from '@/lib/server/audit';
+import { seesAllRecords } from '@/lib/server/own-records';
+import { assertLineFitsPayment, matchLineToNewPayment } from '@/lib/server/services/uncategorised-payments';
 
 const ListQuery = z.object({
   kind: z.enum(['received', 'made']).optional(),
@@ -135,23 +137,41 @@ function allowKind(role: Parameters<typeof hasPermission>[0], kind: 'received' |
   }
 }
 
+/**
+ * A payment recorded from a bank line (Payments Made / Received → Uncategorised
+ * → Record as payment) names the line; it is matched to the payment as it is
+ * saved (uncategorised-payments.ts).
+ */
+const PaymentWithBankLine = z.intersection(PaymentInput, z.object({ bankLineId: z.string().regex(/^\d+$/).nullish() }));
+
 export const POST = route(
   async ({ orgId, user, role, req }) => {
-    const input = await body(req, PaymentInput);
+    const input = await body(req, PaymentWithBankLine);
     allowKind(role, input.kind, 'create');
     if (input.advanceGst && input.kind !== 'received') {
       throw badRequest('GST on an advance applies to money received for services, not to payments made.');
+    }
+    // Bank lines are company-wide (banking): only those who may match them may name one.
+    const bankLineId = input.bankLineId ? Number(input.bankLineId) : null;
+    if (bankLineId) {
+      if (!seesAllRecords(user) || !hasPermission(role, 'banking', 'edit', user.permissions ?? null)) {
+        throw forbidden('Matching a bank line is banking work: it needs an admin, or someone who sees all records and may edit banking.');
+      }
+      await assertLineFitsPayment(db, orgId, bankLineId, { kind: input.kind, bankAccountId: input.bankAccountId });
     }
 
     // Which documents each kind of payment may settle, and that they belong to
     // the same party, is checked by the service, for every caller.
     const payload = toPaymentInput(input);
 
-    const created = await transaction(async (trx) =>
-      input.kind === 'received'
-        ? receivePayment(trx, orgId, user.userId, payload)
-        : makePayment(trx, orgId, user.userId, payload),
-    );
+    const created = await transaction(async (trx) => {
+      const pay = input.kind === 'received'
+        ? await receivePayment(trx, orgId, user.userId, payload)
+        : await makePayment(trx, orgId, user.userId, payload);
+      // Banking's own match, in the same transaction: the payment posted its entry, the match posts none.
+      if (bankLineId) await matchLineToNewPayment(trx, orgId, user.userId, bankLineId, pay.id, pay.number);
+      return pay;
+    });
 
     await logAudit({
       orgId,
@@ -161,11 +181,12 @@ export const POST = route(
       targetType: input.kind === 'received' ? 'payment_received' : 'payment_made',
       targetId: created.id,
       targetLabel: created.number,
-      detail: `${input.kind === 'received' ? 'Received' : 'Paid'} ${(input.amountPaise / 100).toFixed(2)}`,
+      detail: `${input.kind === 'received' ? 'Received' : 'Paid'} ${(input.amountPaise / 100).toFixed(2)}${bankLineId ? ` (matched to bank line ${bankLineId})` : ''}`,
       ...auditMeta(req),
     });
 
     return {
+      ...(bankLineId ? { bankLineId: asId(bankLineId) } : {}),
       id: asId(created.id),
       number: created.number,
       unappliedPaise: created.unappliedPaise,
