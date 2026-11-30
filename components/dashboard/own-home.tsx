@@ -19,6 +19,7 @@ import { StatTile } from '@/components/shared/stat-tile';
 import { AsyncPage, LoadingRows } from '@/components/shared/async-state';
 import { PageHeader } from '@/components/shared/page-header';
 import { useSession } from '@/components/layout/session-provider';
+import { usePermission } from '@/lib/store/hooks';
 import { api } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
 import { formatINR } from '@/lib/money';
@@ -40,6 +41,9 @@ const status = (s: string) => s.replace(/_/g, ' ');
 
 export function OwnHome() {
   const session = useSession();
+  // A salesperson's Home is about sales; the bills side shows for whoever may record bills.
+  const purchases = usePermission('purchases', 'view');
+  const sales = usePermission('sales', 'view');
   const [range] = useState<RangeValue>(() => fromPreset('last_90', today()));
   const fyStart = useMemo(() => {
     const t = today();
@@ -58,13 +62,13 @@ export function OwnHome() {
         {(d) => (
           <div className="space-y-5" data-slot="own-home">
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-              <StatTile label="Your customers owe" value={formatINR(d.receivables.outstandingPaise)} sub={`${d.receivables.openCount} open invoice${d.receivables.openCount === 1 ? '' : 's'}; ${formatINR(d.receivables.overduePaise)} overdue`} icon={Wallet} href="/sales/invoices" />
-              <StatTile label="You owe on your bills" value={formatINR(d.payables.outstandingPaise)} sub={`${d.payables.openCount} open bill${d.payables.openCount === 1 ? '' : 's'}; ${formatINR(d.payables.overduePaise)} overdue`} icon={Banknote} href="/purchases/bills" />
-              <StatTile label={`Invoiced, ${describeRange(range).toLowerCase()}`} value={formatINR(d.raised.invoicedPaise)} sub={`${d.raised.invoiceCount} invoice${d.raised.invoiceCount === 1 ? '' : 's'}${d.drafts.invoices ? `; ${d.drafts.invoices} draft${d.drafts.invoices === 1 ? '' : 's'}` : ''}`} icon={Receipt} />
-              <StatTile label={`Bills and expenses, ${describeRange(range).toLowerCase()}`} value={formatINR(d.raised.billedPaise + d.raised.expensesPaise)} sub={`${d.raised.billCount} bill${d.raised.billCount === 1 ? '' : 's'}, ${d.raised.expenseCount} expense${d.raised.expenseCount === 1 ? '' : 's'}`} icon={FileText} />
+              {sales && <StatTile label="Your customers owe" value={formatINR(d.receivables.outstandingPaise)} sub={`${d.receivables.openCount} open invoice${d.receivables.openCount === 1 ? '' : 's'}; ${formatINR(d.receivables.overduePaise)} overdue`} icon={Wallet} href="/sales/invoices" />}
+              {purchases && <StatTile label="You owe on your bills" value={formatINR(d.payables.outstandingPaise)} sub={`${d.payables.openCount} open bill${d.payables.openCount === 1 ? '' : 's'}; ${formatINR(d.payables.overduePaise)} overdue`} icon={Banknote} href="/purchases/bills" />}
+              {sales && <StatTile label={`Invoiced, ${describeRange(range).toLowerCase()}`} value={formatINR(d.raised.invoicedPaise)} sub={`${d.raised.invoiceCount} invoice${d.raised.invoiceCount === 1 ? '' : 's'}${d.drafts.invoices ? `; ${d.drafts.invoices} draft${d.drafts.invoices === 1 ? '' : 's'}` : ''}`} icon={Receipt} />}
+              {purchases && <StatTile label={`Bills and expenses, ${describeRange(range).toLowerCase()}`} value={formatINR(d.raised.billedPaise + d.raised.expensesPaise)} sub={`${d.raised.billCount} bill${d.raised.billCount === 1 ? '' : 's'}, ${d.raised.expenseCount} expense${d.raised.expenseCount === 1 ? '' : 's'}`} icon={FileText} />}
             </div>
             <div className="grid gap-5 lg:grid-cols-2">
-              <Card className="gap-0 p-0" data-slot="own-home-invoices">
+              {sales && <Card className="gap-0 p-0" data-slot="own-home-invoices">
                 <div className="flex items-center justify-between border-b px-4 py-2.5 text-sm font-semibold">Your latest invoices <Link href="/sales/invoices" className="text-xs font-normal text-primary">All your invoices</Link></div>
                 {d.recentInvoices.length === 0 ? <p className="px-4 py-6 text-sm text-muted-foreground">You have not raised an invoice yet.</p> : (
                   <table className="w-full text-sm">
@@ -79,8 +83,8 @@ export function OwnHome() {
                     </tbody>
                   </table>
                 )}
-              </Card>
-              <Card className="gap-0 p-0" data-slot="own-home-bills">
+              </Card>}
+              {purchases && <Card className="gap-0 p-0" data-slot="own-home-bills">
                 <div className="flex items-center justify-between border-b px-4 py-2.5 text-sm font-semibold">Your latest bills <Link href="/purchases/bills" className="text-xs font-normal text-primary">All your bills</Link></div>
                 {d.recentBills.length === 0 ? <p className="px-4 py-6 text-sm text-muted-foreground">You have not recorded a bill yet.</p> : (
                   <table className="w-full text-sm">
@@ -95,7 +99,7 @@ export function OwnHome() {
                     </tbody>
                   </table>
                 )}
-              </Card>
+              </Card>}
             </div>
           </div>
         )}

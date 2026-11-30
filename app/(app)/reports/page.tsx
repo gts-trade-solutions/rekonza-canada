@@ -205,15 +205,16 @@ const FAV_KEY = 'rekonza-report-favourites';
 export default function ReportsPage() {
   // Only the count is needed, so one row comes back and the summary carries the
   // total — the gallery does not need the journal itself.
-  const ledger = useApi<JournalResponse>(() => journal.list({ limit: 1 }), []);
+  // Someone who sees only their own records is offered the reports of their own
+  // documents; the ones that add up the whole company are an admin's (lib/own-reports.ts).
+  const restricted = useSession().user?.seesAll === false;
+  // Not for them: the journal's count is the whole company's.
+  const ledger = useApi<JournalResponse | null>(() => (restricted ? Promise.resolve(null) : journal.list({ limit: 1 })), [restricted]);
   const entryCount = ledger.data?.summary.count ?? 0;
   const [query, setQuery] = useState('');
   const [favourites, setFavourites] = useState<string[]>([]);
   // Report-level rights: a custom role may see some groups of reports and not others.
   const role = useAppStore((s) => s.session?.role);
-  // Someone who sees only their own records is offered the reports of their own
-  // documents; the ones that add up the whole company are an admin's (lib/own-reports.ts).
-  const restricted = useSession().user?.seesAll === false;
   const catalogue = useMemo(() => CATALOGUE
     .map((g) => ({ ...g, reports: g.reports.filter((r) => hasPermission(role, needs(r.href), 'view') && (!restricted || !isCompanyWideScreen(r.href))) }))
     .filter((g) => g.reports.length), [role, restricted]);
