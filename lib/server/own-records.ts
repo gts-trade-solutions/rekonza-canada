@@ -141,7 +141,8 @@ import { OWN_REPORTS } from '../own-reports';
  * scheduled report files (whole-company reports the scheduler made outside
  * any request), the stock reports and valuation, job work and ITC-04 (a GST
  * return), the payment-reminder queue, inbound bank statements, and the
- * settings backups (the whole book in one file).
+ * settings backups (the whole book in one file), and the Home's account
+ * watchlist (ledger balances; their Home is built from their own documents).
  *
  * Deliberately NOT here, because a restricted person needs them to raise
  * their own documents: the masters (/api/masters, contacts, items, item
@@ -155,7 +156,7 @@ import { OWN_REPORTS } from '../own-reports';
  */
 const COMPANY_WIDE: RegExp[] = [
   /^\/api\/(gst|banking|bank-statement|cash-book|cash-forecast|payroll|audit|integration-check|odata|bi|tally|period-close|year-end|opening-balances|fixed-assets|budgets|budget-plans|consolidated|insights|analytics|doubtful-debts|overdue-interest|msme-tracker|tds-returns|tds-certificates|itc-reversals|composition|compliance-calendar|status-review|checklist|controls|balance-confirmations|recurring-journals|transaction-locks|fx|webhooks|integrations|api-keys|billing|privacy|workflows|bulk-update)(\/|$)/,
-  /^\/api\/(payment-batches|payments\/bulk|duplicate-reviews|exceptions|report-schedules|report-files|job-work|reminders|inbound|inventory\/reports|settings\/backups)(\/|$)/,
+  /^\/api\/(dashboard\/extras|payment-batches|payments\/bulk|duplicate-reviews|exceptions|report-schedules|report-files|job-work|reminders|inbound|inventory\/reports|settings\/backups)(\/|$)/,
   /^\/api\/reports\/(consolidated|custom|stock-reconciliation)(\/|$)/,
   /^\/api\/custom-reports(\/|$)/,
 ];

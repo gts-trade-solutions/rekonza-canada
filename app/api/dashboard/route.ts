@@ -9,6 +9,9 @@ import {
   monthlySeries, msmeRisk, previousWindow, salesPerformance, topCustomers, topParties, workingCapitalDays,
 } from '@/lib/server/reports/analytics';
 import { homeFigures } from '@/lib/server/reports/home';
+import { ownHome } from '@/lib/server/reports/own-home';
+import { ownerScope } from '@/lib/server/own-records';
+import { indiaToday } from '@/lib/server/services/held-journals';
 
 const Q = z.object({
   from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -26,6 +29,10 @@ const Q = z.object({
 export const GET = route(
   async ({ orgId, req }) => {
     const q = query(req, Q);
+    // Someone who sees only their own records gets a Home built from the
+    // documents they raised (reports/own-home.ts), never the company's totals.
+    const own = ownerScope();
+    if (own !== null) return ownHome(db, orgId, own, { from: q.from, to: q.to }, indiaToday());
     // Kept until the book changes (cache.ts): opening the app again recomputes nothing.
     const version = await booksVersion(db, orgId);
     return cachedFor(`dashboard:${orgId}:${q.from}:${q.to}:${q.fyStart}`, version, () => dashboard(orgId, q));

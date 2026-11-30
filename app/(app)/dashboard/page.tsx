@@ -36,6 +36,7 @@ import {
 import { useAppStore } from '@/lib/store';
 import { useCanSeeCosts } from '@/lib/store/hooks';
 import { useSession } from '@/components/layout/session-provider';
+import { OwnHome } from '@/components/dashboard/own-home';
 import { today } from '@/lib/selectors';
 import { describeRange, fromPreset, type RangeValue } from '@/lib/date-range';
 import { formatINR, formatINRCompact } from '@/lib/money';
@@ -88,7 +89,17 @@ function pctChange(current: number, previous: number): number | null {
   return ((current - previous) / Math.abs(previous)) * 100;
 }
 
+/**
+ * Someone who sees only their own records gets a Home of their own documents
+ * (components/dashboard/own-home.tsx); the company's figures are an admin's.
+ */
 export default function DashboardPage() {
+  const session = useSession();
+  if (session.user.seesAll === false) return <OwnHome />;
+  return <CompanyHome />;
+}
+
+function CompanyHome() {
   const session = useSession();
   const canSeeCosts = useCanSeeCosts();
   const [range, setRange] = useState<RangeValue>(() => fromPreset('last_90', today()));
