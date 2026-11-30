@@ -480,6 +480,8 @@ test('the company-wide gate: reviewed areas are refused; what a restricted perso
     assert.ok(at > 0 && /assertOwn(Doc|EwayBill)\(/.test(src.slice(at, at + 260)), a);
   }
   assert.match(src.slice(src.indexOf("case 'einvoice-preview'"), src.indexOf("case 'eway-bills'")), /assertOwnDoc[\s\S]*assertOwnDoc/);
+  // The duplicate-bill warning stands for them, without another person's number, link or amount.
+  assert.match(readFileSync('app/api/bills/duplicates/route.ts', 'utf8'), /if \(canSee\(row\?\.created_by_user_id\)\) return t;[\s\S]*another person's entry/);
   // The chart of accounts and the bank accounts reach them without figures.
   assert.match(readFileSync('app/api/accounts/route.ts', 'utf8'), /hideFigures = ownerScope\(\) !== null/);
   assert.match(readFileSync('app/api/masters/route.ts', 'utf8'), /openingBalancePaise: ownerScope\(\) === null/);
