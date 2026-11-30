@@ -2,6 +2,7 @@ import { sql } from 'kysely';
 import type { Executor } from '@/lib/server/db';
 import { asId } from '@/lib/server/http';
 import { toPaiseFromSql } from '@/lib/server/money-sql';
+import { ownerScope } from '@/lib/server/own-records';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // One item's place in the books: the documents it is on (Zoho's Transactions
@@ -66,6 +67,11 @@ export async function itemTransactions(
   ex: Executor, orgId: number, itemId: number, sides: { sales: boolean; purchases: boolean },
 ): Promise<ItemTxRow[]> {
   const specs = SPECS.filter((s) => sides[s.side]);
+  // The item is shared; the documents it is on follow their creator, so
+  // someone who sees only their own records sees the ones they raised
+  // (own-records.ts). Every kind here records its creator in created_by_user_id.
+  const scope = ownerScope();
+  const own = scope === null ? sql`` : sql`AND d.created_by_user_id = ${scope}`;
   const sets = await Promise.all(specs.map(async (s) => {
     const { rows } = await sql<{ id: number; date: string; number: string; party: string | null; qty: string; rate: string; amount: string; status: string }>`
       SELECT d.id, d.${sql.ref(s.date)} AS date, ${s.number ?? sql`d.number`} AS number, c.display_name AS party,
@@ -73,7 +79,7 @@ export async function itemTransactions(
         FROM ${sql.table(s.lines)} l
         JOIN ${sql.table(s.docs)} d ON d.id = l.${sql.ref(s.fk)}
         LEFT JOIN contacts c ON c.id = d.${sql.ref(s.party)}
-       WHERE d.org_id = ${orgId} AND l.item_id = ${itemId} ${s.where ?? sql``}
+       WHERE d.org_id = ${orgId} AND l.item_id = ${itemId} ${s.where ?? sql``} ${own}
        ORDER BY d.${sql.ref(s.date)} DESC, d.id DESC
        LIMIT ${PER_KIND}`.execute(ex);
     return rows.map((r): ItemTxRow => ({
