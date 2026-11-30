@@ -5,6 +5,8 @@ import {
   CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList,
 } from '@/components/ui/command';
 import { ALL_NAV_ITEMS } from './nav-config';
+import { useSession } from './session-provider';
+import { isCompanyWideScreen } from '@/lib/own-reports';
 import {
   Banknote, FileText, Receipt, Wallet, CreditCard, Users, Building2, Split, BookOpen,
 } from 'lucide-react';
@@ -40,7 +42,11 @@ export function QuickCreate({
     router.push(href);
   };
 
-  const allPages = ALL_NAV_ITEMS.map((i) => (i.group ? { ...i, label: `${i.group} › ${i.label}` } : i));
+  // Someone who sees only their own records is not offered the company-wide
+  // screens (lib/own-reports.ts), as the sidebar does not offer them.
+  const restricted = useSession().user?.seesAll === false;
+  const allPages = ALL_NAV_ITEMS.filter((i) => !restricted || !isCompanyWideScreen(i.href)).map((i) => (i.group ? { ...i, label: `${i.group} › ${i.label}` } : i));
+  const actions = CREATE_ACTIONS.filter((a) => !restricted || !isCompanyWideScreen(a.href));
 
   return (
     <CommandDialog open={open} onOpenChange={onOpenChange}>
@@ -48,7 +54,7 @@ export function QuickCreate({
       <CommandList>
         <CommandEmpty>No matches.</CommandEmpty>
         <CommandGroup heading="Create">
-          {CREATE_ACTIONS.map((a) => (
+          {actions.map((a) => (
             <CommandItem key={a.href} onSelect={() => go(a.href)}>
               <a.icon className="mr-2 size-4" />
               {a.label}
