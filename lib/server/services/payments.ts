@@ -26,7 +26,8 @@ import { fyLabelFor } from './sales';
 import { checkCashBalance, checkCashPayment, checkCashReceipt, checkSegregation } from './guards';
 import { voidReason, voidStamp } from './void-reason';
 import { bankLineMatched, plain, recordDeletion, reverseForChange, unlinkDocument } from './doc-delete';
-import { assertOwned } from '../own-records';
+import { ownedBy } from '../own-records';
+import { assertOwnedRow } from '../own-rows';
 
 export type PaymentMode =
   | 'cash' | 'cheque' | 'neft' | 'rtgs' | 'imps' | 'upi' | 'card' | 'netbanking' | 'other';
@@ -165,14 +166,20 @@ export async function makePayment(
 }
 
 /** A party's open invoices (or bills), oldest due first, taken up to an amount. */
+/** The documents a payment settles that have an owner (own-records.ts). */
+const OWNED_TARGET = { invoice: 'invoices', bill: 'bills', retainer: 'retainer_invoices' } as const;
+
 async function oldestFirst(trx: Trx, orgId: number, contactId: number, kind: 'received' | 'made', amount: Paise): Promise<AllocationInput[]> {
+  // Applied oldest first among one's own documents, for someone who sees only their own.
   const docs = kind === 'received'
     ? await trx.selectFrom('invoices').select(['id', 'total', 'amount_paid'])
         .where('org_id', '=', orgId).where('customer_id', '=', contactId).where('currency', '=', 'INR')
+        .$call((q) => ownedBy(q, 'created_by_user_id'))
         .where('status', 'in', ['approved', 'sent', 'overdue', 'partially_paid'])
         .orderBy('due_date').orderBy('invoice_date').orderBy('id').execute()
     : await trx.selectFrom('bills').select(['id', 'total', 'amount_paid'])
         .where('org_id', '=', orgId).where('vendor_id', '=', contactId).where('currency', '=', 'INR')
+        .$call((q) => ownedBy(q, 'created_by_user_id'))
         .where('status', 'in', ['open', 'overdue', 'partially_paid'])
         .orderBy('due_date').orderBy('bill_date').orderBy('id').execute();
   const out: AllocationInput[] = [];
@@ -463,6 +470,12 @@ export async function applyAllocations(
 ): Promise<void> {
   for (const a of allocations) {
     const delta = a.amountPaise * direction;
+
+    // Someone who sees only their own records settles only their own
+    // invoices, bills and retainers (own-records.ts); undoing (direction -1)
+    // follows the payment being undone, which was checked by its caller.
+    const owned = OWNED_TARGET[a.targetType as keyof typeof OWNED_TARGET];
+    if (direction > 0 && owned) await assertOwnedRow(trx, owned, orgId, a.targetId, TARGET_LABEL[a.targetType] ?? 'document');
 
     // A receipt settles what the customer owes; a payment, what we owe the
     // vendor. Credit notes and vendor credits are settled by a refund instead.

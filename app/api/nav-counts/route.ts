@@ -5,6 +5,7 @@ import { msmeOpenBills } from '@/lib/server/services/msme';
 import { activeCount } from '@/lib/server/services/exceptions';
 import { complianceCalendar } from '@/lib/server/tax/compliance-calendar';
 import '@/lib/server/jobs/boot';
+import { ownedBy, ownerScope } from '@/lib/server/own-records';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // The three numbers on the navigation rail.
@@ -25,22 +26,29 @@ import '@/lib/server/jobs/boot';
 //                    of, or past, their MSMED Act deadline (Section 43B(h)).
 //   complianceDue    returns and payments overdue or due within a week, not
 //                    yet marked done on the compliance calendar.
+//
+// Someone who sees only their own records (own-records.ts) is counted their
+// own: the e-invoices of the invoices they raised. Bank lines, MSME bills and
+// the compliance calendar add up the whole company, which is refused them, so
+// those badges are not shown to them (0), and exceptions are only their own.
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const GET = route(async ({ orgId, role, user }) => {
   const today = new Date().toISOString().slice(0, 10);
+  const all = ownerScope() === null;
 
   const [einvoice, bank, msme, due, exceptions] = await Promise.all([
     hasPermission(role, 'gst', 'view')
       ? db
           .selectFrom('einvoices')
           .select(({ fn }) => fn.countAll<number>().as('n'))
-          .where('org_id', '=', orgId)
-          .where('status', 'in', ['pending', 'failed'])
+          .where('einvoices.org_id', '=', orgId)
+          .where('einvoices.status', 'in', ['pending', 'failed'])
+          .$if(!all, (qb) => ownedBy(qb.innerJoin('invoices', 'invoices.id', 'einvoices.invoice_id'), 'invoices.created_by_user_id'))
           .executeTakeFirst()
       : null,
 
-    hasPermission(role, 'banking', 'view')
+    all && hasPermission(role, 'banking', 'view')
       ? db
           .selectFrom('bank_transactions')
           .select(({ fn }) => fn.countAll<number>().as('n'))
@@ -49,11 +57,11 @@ export const GET = route(async ({ orgId, role, user }) => {
           .executeTakeFirst()
       : null,
 
-    hasPermission(role, 'purchases', 'view')
+    all && hasPermission(role, 'purchases', 'view')
       ? msmeOpenBills(db, orgId, today).then((bills) => ({ n: bills.filter((b) => b.risk !== 'safe').length }))
       : null,
 
-    hasPermission(role, 'gst', 'view')
+    all && hasPermission(role, 'gst', 'view')
       ? complianceCalendar(db, orgId, new Date(Date.now() - 90 * 86_400_000).toISOString().slice(0, 10),
         new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10), today)
         .then((c) => ({ n: c.rows.filter((r) => r.status === 'overdue' || r.status === 'due_soon').filter((r) => !r.optional).length }))
@@ -61,7 +69,7 @@ export const GET = route(async ({ orgId, role, user }) => {
 
     // Exceptions waiting on this person; on anyone, for a manager.
     hasPermission(role, 'exceptions', 'view')
-      ? activeCount(db, orgId, user.userId, hasPermission(role, 'exceptions', 'approve')).then((n) => ({ n }))
+      ? activeCount(db, orgId, user.userId, all && hasPermission(role, 'exceptions', 'approve')).then((n) => ({ n }))
       : null,
   ]);
 

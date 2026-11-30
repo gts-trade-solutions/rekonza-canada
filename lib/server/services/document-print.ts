@@ -20,6 +20,8 @@ import { toPaiseFromSql } from '../money-sql';
 import { readTemplate } from '../../print-template';
 import { registrationOn } from './statutory';
 import type { PrintDoc, PrintKind, PrintLine, PrintParty } from '../../print-doc';
+import { assertOwnedDocument } from '../own-rows';
+
 
 const p = toPaiseFromSql;
 const iso = (d: unknown) => (d == null ? null : String(d instanceof Date ? d.toISOString() : d).slice(0, 10));
@@ -150,6 +152,10 @@ export async function printableDocument(
   opts: { proforma?: boolean } = {},
 ): Promise<PrintDoc> {
   const missing = () => notFound('That document does not exist.');
+  // Someone who sees only their own records prints (and so emails and
+  // shares) only their own documents (own-rows.ts). A shared link and the
+  // customer portal have no session, so they are not narrowed.
+  await assertOwnedDocument(ex, orgId, kind, id);
   switch (kind) {
     case 'estimate': {
       const d = await ex.selectFrom('estimates').selectAll().where('id', '=', id).where('org_id', '=', orgId).executeTakeFirst();
@@ -496,6 +502,7 @@ const PARTY_OF: Record<PrintKind, [table: string, column: string, paymentKind?: 
 
 export async function documentParty(ex: Executor, orgId: number, kind: PrintKind, id: number): Promise<{ contactId: number; status: string } | null> {
   // Table and column come from the map above, never from the request.
+  await assertOwnedDocument(ex, orgId, kind, id);
   const [table, column, paymentKind] = PARTY_OF[kind];
   const { rows } = await sql<{ contact_id: number; status: string }>`
     SELECT ${sql.ref(column)} AS contact_id, status FROM ${sql.table(table)}

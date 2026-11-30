@@ -7,6 +7,8 @@ import { route, body, query, asId, badRequest } from '@/lib/server/http';
 import { toPaiseFromSql } from '@/lib/server/money-sql';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import type { Executor } from '@/lib/server/db';
+import { ownerScope } from '@/lib/server/own-records';
+import { assertOwnedRow } from '@/lib/server/own-rows';
 
 /** The header row as it stands, for the edit log's old → new (a status, a balance, a stage). */
 const headRow = async (ex: Executor, table: 'credit_notes' | 'sales_orders', orgId: number, id: number) => {
@@ -69,6 +71,11 @@ export const GET = route(
     const dateCol = sql.raw(`d.${spec.dateCol}`);
 
     const where: ReturnType<typeof sql>[] = [sql`d.org_id = ${orgId}`];
+    // Someone who sees only their own records lists only the documents they
+    // raised; the tabs count only those (own-records.ts).
+    const scope = ownerScope();
+    const own = scope === null ? sql`1 = 1` : sql`d.created_by_user_id = ${scope}`;
+    where.push(own);
     if (q.from) where.push(sql`${dateCol} >= ${q.from}`);
     if (q.to) where.push(sql`${dateCol} <= ${q.to}`);
     if (q.status && q.status !== 'all') where.push(sql`d.status = ${q.status}`);
@@ -112,7 +119,7 @@ export const GET = route(
     `.execute(db);
 
     const { rows: counts } = await sql<{ status: string; n: string }>`
-      SELECT d.status, COUNT(*) AS n FROM ${t} d WHERE d.org_id = ${orgId} GROUP BY d.status
+      SELECT d.status, COUNT(*) AS n FROM ${t} d WHERE d.org_id = ${orgId} AND ${own} GROUP BY d.status
     `.execute(db);
 
     const statusCounts: Record<string, number> = { all: 0 };
@@ -165,6 +172,11 @@ export const POST = route(
     const input = await body(req, CreateInput);
     const branch = Number(input.branchId ?? branchId) || branchId;
     const customerId = Number(input.customerId);
+    // A document made from another (an order from a quote, a credit note
+    // against an invoice) is made only from one's own, for someone who sees
+    // only their own records (own-rows.ts).
+    if (input.kind === 'sales-order' && input.sourceEstimateId) await assertOwnedRow(db, 'estimates', orgId, Number(input.sourceEstimateId), 'quote');
+    if (input.kind === 'credit-note' && input.againstInvoiceId) await assertOwnedRow(db, 'invoices', orgId, Number(input.againstInvoiceId), 'invoice');
 
     const created = await transaction(async (trx) => {
       if (input.kind !== 'retainer') {
@@ -305,10 +317,31 @@ const ActionInput = z.discriminatedUnion('action', [
   }),
 ]);
 
+/** The document each action's id names, when the action does not say its kind. */
+const OWN_TARGET: Partial<Record<z.infer<typeof ActionInput>['action'], TableSpec['table']>> = {
+  'to-order': 'estimates', 'create-project': 'estimates',
+  deliver: 'sales_orders', stage: 'sales_orders', 'cancel-items': 'sales_orders', 'to-purchase-order': 'sales_orders',
+  'apply-retainer': 'retainer_invoices',
+  'refund-credit-note': 'credit_notes', 'void-credit-note': 'credit_notes', 'apply-credit-note': 'credit_notes', 'open-credit-note': 'credit_notes',
+};
+const TARGET_WORD: Record<TableSpec['table'], string> = {
+  estimates: 'quote', sales_orders: 'sales order', delivery_challans: 'delivery challan', credit_notes: 'credit note', retainer_invoices: 'retainer invoice',
+};
+
 export const PATCH = route(
   async ({ orgId, user, req }) => {
     const input = await body(req, ActionInput);
     const id = Number(input.id);
+
+    // Someone who sees only their own records acts only on their own
+    // documents, and applies them only to their own invoices; another
+    // person's answers "not found" (own-rows.ts).
+    const target = OWN_TARGET[input.action] ?? ('kind' in input ? SPEC[input.kind as Kind].table : null);
+    if (target) await assertOwnedRow(db, target, orgId, id, TARGET_WORD[target]);
+    if (input.action === 'apply-retainer') await assertOwnedRow(db, 'invoices', orgId, Number(input.invoiceId), 'invoice');
+    if (input.action === 'apply-credit-note') {
+      for (const a of input.allocations) await assertOwnedRow(db, 'invoices', orgId, a.invoiceId, 'invoice');
+    }
 
     switch (input.action) {
       case 'convert': {

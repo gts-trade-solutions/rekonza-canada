@@ -8,7 +8,7 @@ import { toPaiseFromSql } from '@/lib/server/money-sql';
 import { receivePayment, makePayment, applyPayment, unapplyAllocation, voidPayment } from '@/lib/server/services/payments';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import { ownedBy } from '@/lib/server/own-records';
-import { assertOwnedRow } from '@/lib/server/own-guard';
+import { assertOwnedRow } from '@/lib/server/own-rows';
 
 const ListQuery = z.object({
   kind: z.enum(['received', 'made']).optional(),
@@ -28,7 +28,10 @@ export const GET = route(
       .innerJoin('contacts', 'contacts.id', 'payments.contact_id')
       .innerJoin('bank_accounts', 'bank_accounts.id', 'payments.bank_account_id')
       .innerJoin('branches', 'branches.id', 'payments.branch_id')
-      .where('payments.org_id', '=', orgId);
+      .where('payments.org_id', '=', orgId)
+      // Receipts and payments made alike: someone who sees only their own
+      // records lists, and totals, only the payments they recorded (own-records.ts).
+      .$call((qb) => ownedBy(qb, 'payments.created_by_user_id'));
 
     if (q.kind) base = base.where('payments.kind', '=', q.kind);
     // Someone who sees only their own records lists only the payments they recorded, of either kind (own-records.ts).
@@ -206,6 +209,9 @@ const ActionInput = z.discriminatedUnion('action', [
 export const PATCH = route(async ({ orgId, user, role, req }) => {
   const input = await body(req, ActionInput);
 
+  // Only one's own payment is voided, applied or undone by someone who sees only their own (own-rows.ts).
+  if (input.action === 'void' || input.action === 'apply') await assertOwnedRow(db, 'payments', orgId, Number(input.paymentId), 'payment');
+
   if (input.action === 'void') {
     const paymentId = Number(input.paymentId);
     await assertOwnedRow(db, 'payments', orgId, paymentId, 'payment');
@@ -267,7 +273,7 @@ export const PATCH = route(async ({ orgId, user, role, req }) => {
     .where('payment_allocations.id', '=', allocationId).where('payment_allocations.org_id', '=', orgId)
     .executeTakeFirst();
   if (!a) throw badRequest('That application was not found.');
-  await assertOwnedRow(db, 'payments', orgId, Number(a.payment_id), 'payment');
+  await assertOwnedRow(db, 'payments', orgId, a.payment_id, 'payment');
   allowKind(role, a.kind, 'edit');
 
   const result = await transaction(async (trx) => {

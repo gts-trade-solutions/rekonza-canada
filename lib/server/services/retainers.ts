@@ -23,6 +23,7 @@ import { postEntry } from '../ledger/posting';
 import { CODE, accountIds, requireAccount } from '../ledger/chart-of-accounts';
 import { createRetainer } from './sales-documents';
 import { recordDeletion, reverseForChange, unlinkDocument } from './doc-delete';
+import { assertOwned } from '../own-records';
 
 export interface RetainerLine { description: string; amountPaise: Paise }
 
@@ -85,10 +86,12 @@ export interface RetainerDetail {
 export async function retainerDetail(ex: Executor, orgId: number, id: number): Promise<RetainerDetail> {
   const r = await ex.selectFrom('retainer_invoices as r').innerJoin('contacts as c', 'c.id', 'r.customer_id')
     .leftJoin('projects as p', 'p.id', 'r.project_id')
-    .select(['r.id', 'r.number', 'r.status', 'r.retainer_date', 'r.branch_id', 'r.customer_id', 'c.display_name', 'r.reference', 'r.project_id', 'p.name as project_name',
+    .select(['r.id', 'r.number', 'r.status', 'r.retainer_date', 'r.branch_id', 'r.customer_id', 'c.display_name', 'r.reference', 'r.project_id', 'p.name as project_name', 'r.created_by_user_id',
       'r.description', 'r.lines', 'r.notes', 'r.terms', 'r.amount', 'r.amount_paid', 'r.applied_amount', 'r.refunded_amount', 'r.journal_entry_id'])
     .where('r.id', '=', id).where('r.org_id', '=', orgId).executeTakeFirst();
   if (!r) throw notFound('That retainer invoice does not exist.');
+  // Someone who sees only their own records opens only their own retainers (own-records.ts).
+  assertOwned(r.created_by_user_id, { what: 'retainer invoice' });
   const total = toPaiseFromSql(r.amount);
   const paid = toPaiseFromSql(r.amount_paid);
   const applied = toPaiseFromSql(r.applied_amount);

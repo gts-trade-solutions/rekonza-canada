@@ -12,6 +12,8 @@ import { notFound } from '../http';
 import { toPaiseFromSql } from '../money-sql';
 import { salesDocLinks } from './sales-doc-links';
 import type { EditableSalesDoc } from './sales-documents';
+import { assertOwned } from '../own-records';
+import { pendingForMe } from '../own-rows';
 
 const TABLES = {
   estimate: { table: 'estimates', lines: 'estimate_lines', parent: 'estimate_id', date: 'estimate_date' },
@@ -37,6 +39,12 @@ export async function salesDocRecord(orgId: number, kind: EditableSalesDoc, id: 
   const t = TABLES[kind];
   const row = await ex.selectFrom(t.table).selectAll().where('id', '=', id).where('org_id', '=', orgId).executeTakeFirst() as Row | undefined;
   if (!row) throw notFound('That document does not exist.');
+  // Someone who sees only their own records opens only their own documents;
+  // a credit note waiting for their approval is the exception (own-rows.ts).
+  assertOwned(row.created_by_user_id as number | null, {
+    what: 'document',
+    unless: kind === 'credit-note' && row.approval_status === 'pending' && await pendingForMe(ex, orgId, 'credit_note', id),
+  });
   // The line table is chosen at run time; its name and column come from the map above, never the request.
   const { rows: lines } = await sql<Row>`
     SELECT l.*, i.name AS item_name, i.sku AS item_sku

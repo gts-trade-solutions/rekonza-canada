@@ -2,6 +2,7 @@ import { db } from '@/lib/server/db';
 import { route, asId } from '@/lib/server/http';
 import { toPaiseFromSql } from '@/lib/server/money-sql';
 import { hasPermission } from '@/lib/rbac';
+import { ownedBy } from '@/lib/server/own-records';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Global search.
@@ -17,7 +18,10 @@ import { hasPermission } from '@/lib/rbac';
 //
 // The role check matters here. A salesperson who cannot open the purchases
 // module must not be able to read a supplier's invoice totals by typing a
-// vendor's name into the search box.
+// vendor's name into the search box. And inside a company, someone who sees
+// only their own records finds only the documents they raised
+// (own-records.ts): a number typed into the box must not reveal that someone
+// else's document exists.
 // ─────────────────────────────────────────────────────────────────────────────
 
 const PER_TYPE = 8;
@@ -45,6 +49,7 @@ export const GET = route(async ({ orgId, role, req }) => {
             'invoices.total', 'invoices.status', 'contacts.display_name',
           ])
           .where('invoices.org_id', '=', orgId)
+          .$call((qb) => ownedBy(qb, 'invoices.created_by_user_id'))
           .where((eb) =>
             eb.or([eb('invoices.number', 'like', like), eb('contacts.display_name', 'like', like)]),
           )
@@ -62,6 +67,7 @@ export const GET = route(async ({ orgId, role, req }) => {
             'bills.total', 'bills.status', 'contacts.display_name',
           ])
           .where('bills.org_id', '=', orgId)
+          .$call((qb) => ownedBy(qb, 'bills.created_by_user_id'))
           .where((eb) =>
             eb.or([
               eb('bills.internal_no', 'like', like),
@@ -83,6 +89,7 @@ export const GET = route(async ({ orgId, role, req }) => {
             'payments.amount', 'payments.reference', 'contacts.display_name',
           ])
           .where('payments.org_id', '=', orgId)
+          .$call((qb) => ownedBy(qb, 'payments.created_by_user_id'))
           .where((eb) =>
             eb.or([
               eb('payments.number', 'like', like),
@@ -110,6 +117,7 @@ export const GET = route(async ({ orgId, role, req }) => {
             'expenses.total', 'expenses.notes', 'contacts.display_name',
           ])
           .where('expenses.org_id', '=', orgId)
+          .$call((qb) => ownedBy(qb, 'expenses.created_by_user_id'))
           .where((eb) =>
             eb.or([
               eb('expenses.number', 'like', like),

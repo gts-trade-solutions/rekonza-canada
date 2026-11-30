@@ -15,6 +15,7 @@ import type { Executor, Trx } from '../db';
 import type { Paise } from '../../types';
 import { toPaiseFromSql, toSqlFromPaise } from '../money-sql';
 import { badRequest, notFound } from '../http';
+import { ownerScope } from '../own-records';
 
 export interface FollowUpInput {
   contactId: number;
@@ -55,6 +56,7 @@ export interface CollectionRow {
 }
 
 export async function collectionsWorkbench(ex: Executor, orgId: number, today: string): Promise<CollectionRow[]> {
+  const scope = ownerScope();
   const { rows } = await sql<{ contact_id: number; name: string; phone: string | null; email: string | null; overdue: string; due: string; n: number; oldest: string }>`
     SELECT c.id AS contact_id, c.display_name AS name, c.phone, c.email,
            SUM(IF(i.due_date < ${today}, i.total - i.amount_paid, 0)) AS overdue,
@@ -63,6 +65,8 @@ export async function collectionsWorkbench(ex: Executor, orgId: number, today: s
            MIN(IF(i.due_date < ${today}, i.due_date, NULL)) AS oldest
       FROM invoices i JOIN contacts c ON c.id = i.customer_id
      WHERE i.org_id = ${orgId} AND i.status NOT IN ('draft', 'void') AND i.total > i.amount_paid
+       -- Someone who sees only their own records chases their own invoices (own-records.ts).
+       AND ${scope === null ? sql`1 = 1` : sql`i.created_by_user_id = ${scope}`}
      GROUP BY c.id, c.display_name, c.phone, c.email
     HAVING overdue > 0
   `.execute(ex);

@@ -99,6 +99,10 @@ export async function runRecurringInvoice(trx: Trx, orgId: number, userId: numbe
       entryIds.push(...t.entryIds);
     }
   }
+  // Raised by the scheduler (no one at the keyboard), the invoice is the
+  // profile's owner's, so someone who sees only their own records finds the
+  // invoices of the profile they set up (own-records.ts).
+  userId = userId ?? profile.created_by_user_id ?? null;
   const invoice = await createInvoice(trx, orgId, userId, {
     branchId: profile.branch_id, customerId: profile.customer_id, date: runDate, dueDate: due.toISOString().slice(0, 10),
     status: asDraft ? 'draft' : 'approved', subject: profile.profile_name, paymentTerms: profile.payment_terms,

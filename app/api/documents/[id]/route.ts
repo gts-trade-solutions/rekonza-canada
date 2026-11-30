@@ -3,6 +3,7 @@ import { db, transaction } from '@/lib/server/db';
 import { deleteBusinessDocument } from '@/lib/server/services/accountant-changes';
 import { route, body, idParam, notFound } from '@/lib/server/http';
 import { logAudit, auditMeta } from '@/lib/server/audit';
+import { assertOwnedRow } from '@/lib/server/own-rows';
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish().or(z.literal('').transform(() => null));
 const Input = z.object({
@@ -19,6 +20,8 @@ const Input = z.object({
 
 export const PATCH = route(async ({ orgId, user, req, params }) => {
   const id = idParam(params);
+  // Only one's own library document is changed or deleted by someone who sees only their own (own-rows.ts).
+  await assertOwnedRow(db, 'documents', orgId, id, 'document');
   const input = await body(req, Input);
   const doc = await db.selectFrom('documents').select(['id', 'title']).where('id', '=', id).where('org_id', '=', orgId).executeTakeFirst();
   if (!doc) throw notFound('That document was not found.');
@@ -47,6 +50,7 @@ export const PATCH = route(async ({ orgId, user, req, params }) => {
  */
 export const DELETE = route(async ({ orgId, user, req, params }) => {
   const id = idParam(params);
+  await assertOwnedRow(db, 'documents', orgId, id, 'document');
   const reason = new URL(req.url).searchParams.get('reason');
   return transaction(async (trx) => {
     const gone = await deleteBusinessDocument(trx, orgId, user.userId, id, reason);

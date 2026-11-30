@@ -3,6 +3,7 @@ import { db } from '@/lib/server/db';
 import { route, body, query, asId, forbidden } from '@/lib/server/http';
 import { hasPermission } from '@/lib/rbac';
 import { logAudit, auditMeta } from '@/lib/server/audit';
+import { assertOwnedRow, type OwnedRowTable } from '@/lib/server/own-rows';
 
 // Comments on a record, and its history from the audit trail: what changed,
 // by whom and why, beside the notes people left for each other. A comment is
@@ -22,6 +23,21 @@ type Target = keyof typeof TARGETS;
 const ALSO: Partial<Record<Target, string[]>> = { sales_order: ['sales-order'], credit_note: ['credit-note'] };
 const TARGET = z.enum(Object.keys(TARGETS) as [Target, ...Target[]]);
 
+/**
+ * The table of each record that has an owner. Someone who sees only their own
+ * records reads and writes the comments and history of their own records only
+ * (own-rows.ts); a contact is shared, so its comments are too.
+ */
+const OWNED: Partial<Record<Target, OwnedRowTable>> = {
+  invoice: 'invoices', estimate: 'estimates', sales_order: 'sales_orders', credit_note: 'credit_notes', challan: 'delivery_challans',
+  bill: 'bills', purchase_order: 'purchase_orders', expense: 'expenses', vendor_credit: 'vendor_credits', payment: 'payments',
+  journal_entry: 'journal_entries', project: 'projects',
+};
+const ownRecord = async (orgId: number, t: Target, id: number) => {
+  const table = OWNED[t];
+  if (table) await assertOwnedRow(db, table, orgId, id, 'record');
+};
+
 /** A contact is both sides': either sales or purchasing may read and comment on it. */
 const allowed = (role: Parameters<typeof hasPermission>[0], t: Target, action: 'view' | 'create') =>
   t === 'contact' ? hasPermission(role, 'sales', action) || hasPermission(role, 'purchases', action) : hasPermission(role, TARGETS[t], action);
@@ -29,6 +45,7 @@ const allowed = (role: Parameters<typeof hasPermission>[0], t: Target, action: '
 export const GET = route(async ({ orgId, role, req }) => {
   const q = query(req, z.object({ targetType: TARGET, targetId: z.coerce.number().int().positive() }));
   if (!allowed(role, q.targetType, 'view')) throw forbidden('You cannot see that record.');
+  await ownRecord(orgId, q.targetType, q.targetId);
   const [comments, history] = await Promise.all([
     db.selectFrom('comments').selectAll().where('org_id', '=', orgId).where('target_type', '=', q.targetType).where('target_id', '=', q.targetId)
       .orderBy('created_at', 'desc').limit(200).execute(),
@@ -47,6 +64,7 @@ const PostInput = z.object({ targetType: TARGET, targetId: z.union([z.string(), 
 export const POST = route(async ({ orgId, user, role, req }) => {
   const input = await body(req, PostInput);
   if (!allowed(role, input.targetType, 'view')) throw forbidden('You cannot see that record.');
+  await ownRecord(orgId, input.targetType, Number(input.targetId));
   const r = await db.insertInto('comments').values({
     org_id: orgId, target_type: input.targetType, target_id: Number(input.targetId), user_id: user.userId, author_name: user.name, body: input.body,
   }).executeTakeFirstOrThrow();

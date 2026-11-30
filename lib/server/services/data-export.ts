@@ -18,6 +18,7 @@ import 'server-only';
 import { sql } from 'kysely';
 import type { Executor } from '../db';
 import { toPaiseFromSql } from '../money-sql';
+import { ownedBy, ownerScope } from '../own-records';
 
 export type Row = Record<string, string | number | null>;
 
@@ -87,7 +88,7 @@ export const EXPORT_MODULES: ExportModule[] = [
                l.taxable, l.cgst, l.sgst, l.igst, l.cess, i.total
           FROM invoices i JOIN contacts c ON c.id = i.customer_id
           JOIN invoice_lines l ON l.invoice_id = i.id LEFT JOIN items it ON it.id = l.item_id
-         WHERE i.org_id = ${orgId} AND i.invoice_date BETWEEN ${from} AND ${to}
+         WHERE i.org_id = ${orgId} AND ${mine('i.created_by_user_id')} AND i.invoice_date BETWEEN ${from} AND ${to}
          ORDER BY i.invoice_date, i.id, l.line_no
       `.execute(ex);
       return rows.map((r) => ({
@@ -107,7 +108,7 @@ export const EXPORT_MODULES: ExportModule[] = [
                l.hsn_sac, l.qty, l.rate, l.gst_rate_pct, l.itc_eligibility, b.status, b.is_rcm, l.taxable, l.cgst, l.sgst, l.igst, l.cess, b.total
           FROM bills b JOIN contacts c ON c.id = b.vendor_id
           JOIN bill_lines l ON l.bill_id = b.id LEFT JOIN items it ON it.id = l.item_id
-         WHERE b.org_id = ${orgId} AND b.bill_date BETWEEN ${from} AND ${to}
+         WHERE b.org_id = ${orgId} AND ${mine('b.created_by_user_id')} AND b.bill_date BETWEEN ${from} AND ${to}
          ORDER BY b.bill_date, b.id, l.line_no
       `.execute(ex);
       return rows.map((r) => ({
@@ -126,7 +127,7 @@ export const EXPORT_MODULES: ExportModule[] = [
         SELECT e.entry_no, e.entry_date, a.code, jl.debit, jl.credit, c.display_name AS party, COALESCE(jl.description, e.memo) AS narration
           FROM journal_entries e JOIN journal_lines jl ON jl.entry_id = e.id JOIN accounts a ON a.id = jl.account_id
           LEFT JOIN contacts c ON c.id = jl.contact_id
-         WHERE e.org_id = ${orgId} AND e.source_type = 'manual' AND e.entry_date BETWEEN ${from} AND ${to}
+         WHERE e.org_id = ${orgId} AND ${mine('e.posted_by_user_id')} AND e.source_type = 'manual' AND e.entry_date BETWEEN ${from} AND ${to}
          ORDER BY e.entry_date, e.entry_no, jl.id
       `.execute(ex);
       return rows.map((r) => ({
@@ -158,7 +159,7 @@ export const EXPORT_MODULES: ExportModule[] = [
       const r = await ex.selectFrom('credit_notes as n').innerJoin('contacts as c', 'c.id', 'n.customer_id')
         .leftJoin('invoices as i', 'i.id', 'n.against_invoice_id')
         .select(['n.number', 'n.note_date', 'c.display_name', 'i.number as against', 'n.reason', 'n.status', 'n.subtotal', 'n.cgst', 'n.sgst', 'n.igst', 'n.cess', 'n.total', 'n.applied_amount'])
-        .where('n.org_id', '=', orgId).where('n.note_date', '>=', from).where('n.note_date', '<=', to).orderBy('n.note_date').execute();
+        .where('n.org_id', '=', orgId).$call((q) => ownedBy(q, 'n.created_by_user_id')).where('n.note_date', '>=', from).where('n.note_date', '<=', to).orderBy('n.note_date').execute();
       return r.map((n) => ({ number: n.number, date: day(n.note_date), customer: n.display_name, against_invoice: n.against, reason: n.reason, status: n.status, taxable: rs(n.subtotal), cgst: rs(n.cgst), sgst: rs(n.sgst), igst: rs(n.igst), cess: rs(n.cess), total: rs(n.total), applied: rs(n.applied_amount) }));
     },
   },
@@ -167,7 +168,7 @@ export const EXPORT_MODULES: ExportModule[] = [
     rows: async (ex, orgId, { from, to }) => {
       const r = await ex.selectFrom('estimates as e').innerJoin('contacts as c', 'c.id', 'e.customer_id')
         .select(['e.number', 'e.estimate_date', 'e.expiry_date', 'c.display_name', 'e.status', 'e.subtotal', 'e.cgst', 'e.sgst', 'e.igst', 'e.total'])
-        .where('e.org_id', '=', orgId).where('e.estimate_date', '>=', from).where('e.estimate_date', '<=', to).orderBy('e.estimate_date').execute();
+        .where('e.org_id', '=', orgId).$call((q) => ownedBy(q, 'e.created_by_user_id')).where('e.estimate_date', '>=', from).where('e.estimate_date', '<=', to).orderBy('e.estimate_date').execute();
       return r.map((e) => ({ number: e.number, date: day(e.estimate_date), expiry_date: day(e.expiry_date), customer: e.display_name, status: e.status, taxable: rs(e.subtotal), cgst: rs(e.cgst), sgst: rs(e.sgst), igst: rs(e.igst), total: rs(e.total) }));
     },
   },
@@ -176,7 +177,7 @@ export const EXPORT_MODULES: ExportModule[] = [
     rows: async (ex, orgId, { from, to }) => {
       const r = await ex.selectFrom('sales_orders as o').innerJoin('contacts as c', 'c.id', 'o.customer_id')
         .select(['o.number', 'o.order_date', 'o.expected_ship_date', 'c.display_name', 'o.status', 'o.subtotal', 'o.total', 'o.invoiced_amount'])
-        .where('o.org_id', '=', orgId).where('o.order_date', '>=', from).where('o.order_date', '<=', to).orderBy('o.order_date').execute();
+        .where('o.org_id', '=', orgId).$call((q) => ownedBy(q, 'o.created_by_user_id')).where('o.order_date', '>=', from).where('o.order_date', '<=', to).orderBy('o.order_date').execute();
       return r.map((o) => ({ number: o.number, date: day(o.order_date), expected_ship_date: day(o.expected_ship_date), customer: o.display_name, status: o.status, taxable: rs(o.subtotal), total: rs(o.total), invoiced: rs(o.invoiced_amount) }));
     },
   },
@@ -185,7 +186,7 @@ export const EXPORT_MODULES: ExportModule[] = [
     rows: async (ex, orgId, { from, to }) => {
       const r = await ex.selectFrom('purchase_orders as o').innerJoin('contacts as c', 'c.id', 'o.vendor_id')
         .select(['o.number', 'o.order_date', 'o.expected_date', 'c.display_name', 'o.status', 'o.subtotal', 'o.total', 'o.billed_amount'])
-        .where('o.org_id', '=', orgId).where('o.order_date', '>=', from).where('o.order_date', '<=', to).orderBy('o.order_date').execute();
+        .where('o.org_id', '=', orgId).$call((q) => ownedBy(q, 'o.created_by_user_id')).where('o.order_date', '>=', from).where('o.order_date', '<=', to).orderBy('o.order_date').execute();
       return r.map((o) => ({ number: o.number, date: day(o.order_date), expected_date: day(o.expected_date), vendor: o.display_name, status: o.status, taxable: rs(o.subtotal), total: rs(o.total), billed: rs(o.billed_amount) }));
     },
   },
@@ -195,7 +196,7 @@ export const EXPORT_MODULES: ExportModule[] = [
       const r = await ex.selectFrom('expenses as e').innerJoin('accounts as a', 'a.id', 'e.account_id')
         .leftJoin('contacts as c', 'c.id', 'e.vendor_id').leftJoin('bank_accounts as b', 'b.id', 'e.paid_through_bank_account_id')
         .select(['e.number', 'e.expense_date', 'a.code', 'a.name as account', 'c.display_name as vendor', 'b.name as paid_through', 'e.amount', 'e.gst_rate_pct', 'e.cgst', 'e.sgst', 'e.igst', 'e.total', 'e.itc_eligibility', 'e.reference', 'e.notes', 'e.status'])
-        .where('e.org_id', '=', orgId).where('e.expense_date', '>=', from).where('e.expense_date', '<=', to).orderBy('e.expense_date').execute();
+        .where('e.org_id', '=', orgId).$call((q) => ownedBy(q, 'e.created_by_user_id')).where('e.expense_date', '>=', from).where('e.expense_date', '<=', to).orderBy('e.expense_date').execute();
       return r.map((e) => ({ number: e.number, date: day(e.expense_date), account_code: e.code, account: e.account, vendor: e.vendor, paid_through: e.paid_through, amount: rs(e.amount), gst_rate: Number(e.gst_rate_pct), cgst: rs(e.cgst), sgst: rs(e.sgst), igst: rs(e.igst), total: rs(e.total), itc: e.itc_eligibility, reference: e.reference, notes: e.notes, status: e.status }));
     },
   },
@@ -212,7 +213,7 @@ export const EXPORT_MODULES: ExportModule[] = [
     rows: async (ex, orgId, { from, to }) => {
       const r = await ex.selectFrom('vendor_credits as v').innerJoin('contacts as c', 'c.id', 'v.vendor_id')
         .select(['v.number', 'v.credit_date', 'c.display_name', 'v.reason', 'v.status', 'v.total', 'v.applied_amount'])
-        .where('v.org_id', '=', orgId).where('v.credit_date', '>=', from).where('v.credit_date', '<=', to).orderBy('v.credit_date').execute();
+        .where('v.org_id', '=', orgId).$call((q) => ownedBy(q, 'v.created_by_user_id')).where('v.credit_date', '>=', from).where('v.credit_date', '<=', to).orderBy('v.credit_date').execute();
       return r.map((v) => ({ number: v.number, date: day(v.credit_date), vendor: v.display_name, reason: v.reason, status: v.status, total: rs(v.total), applied: rs(v.applied_amount) }));
     },
   },
@@ -230,7 +231,7 @@ export const EXPORT_MODULES: ExportModule[] = [
 async function payments(ex: Executor, orgId: number, { from, to }: { from: string; to: string }, kind: 'received' | 'made'): Promise<Row[]> {
   const r = await ex.selectFrom('payments as p').leftJoin('contacts as c', 'c.id', 'p.contact_id').leftJoin('bank_accounts as b', 'b.id', 'p.bank_account_id')
     .select(['p.number', 'p.payment_date', 'c.display_name', 'p.mode', 'b.name as account', 'p.reference', 'p.amount', 'p.tds_amount', 'p.bank_charges', 'p.unapplied_amount', 'p.status', 'p.notes'])
-    .where('p.org_id', '=', orgId).where('p.kind', '=', kind).where('p.payment_date', '>=', from).where('p.payment_date', '<=', to)
+    .where('p.org_id', '=', orgId).$call((q) => ownedBy(q, 'p.created_by_user_id')).where('p.kind', '=', kind).where('p.payment_date', '>=', from).where('p.payment_date', '<=', to)
     .orderBy('p.payment_date').execute();
   return r.map((p) => ({
     number: p.number, date: day(p.payment_date), [kind === 'received' ? 'customer' : 'vendor']: p.display_name, mode: p.mode,
@@ -238,5 +239,17 @@ async function payments(ex: Executor, orgId: number, { from, to }: { from: strin
     unapplied: rs(p.unapplied_amount), status: p.status, notes: p.notes,
   }));
 }
+
+/**
+ * Someone who sees only their own records exports only the documents they
+ * raised (own-records.ts), as a raw SQL condition on the creator column.
+ */
+function mine(column: string) {
+  const scope = ownerScope();
+  return scope === null ? sql`1 = 1` : sql`${sql.ref(column)} = ${scope}`;
+}
+
+/** Modules that add up the whole company (every ledger line, the bank's lines): refused to restricted users, like the reports. */
+export const COMPANY_WIDE_EXPORTS = new Set(['journal-lines', 'bank-transactions']);
 
 export const exportModule = (key: string) => EXPORT_MODULES.find((m) => m.key === key);
