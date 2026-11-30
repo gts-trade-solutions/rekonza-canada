@@ -63,6 +63,7 @@ export async function item3(t, { FRESH }) {
     ['purchase-order', '/purchases/purchase-orders', /New purchase order/, 'purchase order', SERIES],
     ['vendor-credit', '/purchases/vendor-credits', /New vendor credit/, 'vendor credit', SERIES],
     ['expense', '/purchases/expenses', /New expense/, 'expense', SERIES],
+    ['goods-receipt', '/purchases/goods-receipts', /Receive goods/, 'goods receipt', SERIES],
     ['journal', '/accountant/journals', /New journal/, 'journal', /^#\d+$/],
   ];
   for (const [kind, path, button, what, re] of dialogs) {
