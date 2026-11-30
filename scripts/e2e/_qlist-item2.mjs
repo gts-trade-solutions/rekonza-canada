@@ -49,6 +49,8 @@ export async function item2(t, { FRESH }) {
   await options().filter({ hasText: '996754' }).first().click();
   await idle(300);
   check('item 2: choosing SAC 996754 fills GST 5%', /5 %/.test(await page.locator('[data-slot="gst-rate"]').innerText()), await page.locator('[data-slot="gst-rate"]').innerText());
+  const filledDesc = await page.getByRole('textbox', { name: 'Description', exact: true }).inputValue();
+  check('item 2: a code typed or chosen fills the empty Description with what the code is (from the GST master)', filledDesc.trim().length > 5 && filledDesc !== filledDesc.toUpperCase(), filledDesc.slice(0, 90));
   await typeIn('item-hsn-picker', '9983');
   await options().filter({ hasText: '998311' }).first().click();
   await idle(300);
@@ -67,6 +69,7 @@ export async function item2(t, { FRESH }) {
   await idle(600);
   const saved = (await api('GET', `/api/items?search=${encodeURIComponent(`Consulting retainer ${tag}`)}`)).body;
   const svc = (saved?.items ?? []).find((i) => i.name === `Consulting retainer ${tag}`);
+  check('item 2: the description filled from the code is saved with the item', (svc?.description ?? '').trim().length > 5, (svc?.description ?? '').slice(0, 80));
   check('item 2: the service saves with SAC 998311 and 18%', svc?.hsnSac === '998311' && Number(svc?.gstRatePct) === 18, JSON.stringify(svc ? { hsn: svc.hsnSac, rate: svc.gstRatePct } : await page.locator('[data-slot="item-error"]').innerText().catch(() => 'not saved')));
 
   // ── Item 4: the item list finds it by its SAC.

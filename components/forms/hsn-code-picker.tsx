@@ -30,6 +30,20 @@ export interface HsnHit {
 /** A properly formed code: 4, 6 or 8 digits. */
 const fullCode = (q: string) => /^\d{4}(\d{2}){0,2}$/.test(q.trim());
 
+/**
+ * What a code is, readable: GSTN's master writes its descriptions in capitals
+ * ("PARTS AND ACCESSORIES OF THE MOTOR VEHICLES…"); a description printed under
+ * an item on an invoice reads better in sentence case. Codes and roman numerals
+ * stay as they are. Null when the hit has nothing useful to say.
+ */
+export function readableHsnDescription(hit: Pick<HsnHit, 'description' | 'source'> | null | undefined): string | null {
+  const d = hit?.description?.trim();
+  if (!d || /^no description/i.test(d)) return null;
+  if (hit!.source === 'company' || d !== d.toUpperCase()) return d;
+  const lower = d.toLowerCase().replace(/(i{1,3}|iv|v|vi{0,3}|ix|x)/g, (m) => m.toUpperCase());
+  return lower.charAt(0).toUpperCase() + lower.slice(1);
+}
+
 export function HsnCodePicker({
   value,
   onPick,

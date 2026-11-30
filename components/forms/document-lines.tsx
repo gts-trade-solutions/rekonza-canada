@@ -19,7 +19,7 @@ import { useAppStore } from '@/lib/store';
 import { api } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
 import { hsnOptions, itemOptionsFor } from '@/lib/options';
-import { HsnCodePicker } from '@/components/forms/hsn-code-picker';
+import { HsnCodePicker, readableHsnDescription } from '@/components/forms/hsn-code-picker';
 import { computeLineTax, GST_RATES, hsnRateOn } from '@/lib/tax/gst';
 import { formatINR, toRupees } from '@/lib/money';
 import { cn } from '@/lib/utils';
@@ -358,6 +358,8 @@ export function LineItemsEditor({
                           cessRatePct: r.cessRatePct,
                           ...(r.gstRatePct !== null && (!line.itemId || r.dated) ? { gstRatePct: r.gstRatePct } : {}),
                           ...(masterRate !== null && !line.itemId ? { gstRatePct: masterRate } : {}),
+                          // A line with no item and no description yet takes what the code is.
+                          ...(!line.itemId && !String(line.description ?? '').trim() && readableHsnDescription(hit) ? { description: readableHsnDescription(hit)! } : {}),
                         });
                       }}
                       className="h-8 text-xs"

@@ -40,7 +40,7 @@ import { ItemImageField } from '@/components/sales/item-image';
 import { ContactPicker } from '@/components/forms/quick-create';
 import { api, hsnCodes, items, type HsnCodeRow, type ItemRow } from '@/lib/api/client';
 import { checkHsnCode, hsnHeadingLabel, isHsnDigits, type HsnDigits } from '@/lib/tax/hsn';
-import { HsnCodePicker } from '@/components/forms/hsn-code-picker';
+import { HsnCodePicker, readableHsnDescription } from '@/components/forms/hsn-code-picker';
 import { useApi, useApiAction } from '@/lib/api/use-api';
 import { useCanSeeCosts, usePermission } from '@/lib/store/hooks';
 import { useAppStore } from '@/lib/store';
@@ -427,7 +427,9 @@ export function ItemForm({ editing, clone }: { editing?: ItemRow | null; clone?:
                     hsnSac: v,
                     gstRatePct: picked ? picked.gstRatePct : hit?.ratePct ?? form.gstRatePct,
                     uqc: picked?.uqc || hit?.uqc || form.uqc,
-                    description: form.description.trim() ? form.description : picked?.description ?? '',
+                    // Typing or picking a code fills in what it is: the saved code's description,
+                    // or the GST master's (in sentence case), when the item has none yet.
+                    description: form.description.trim() ? form.description : picked?.description ?? readableHsnDescription(hit) ?? '',
                   });
                 }}
                 createLabel={goods ? 'Use this HSN code' : 'Use this SAC code'}
