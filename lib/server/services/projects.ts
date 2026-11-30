@@ -32,6 +32,8 @@ import { ApiError, badRequest, conflict, notFound } from '../http';
 import { createInvoice, type InvoiceLineInput } from './sales';
 import { getPolicies } from './org-settings';
 import { plain, unlinkDocument } from './doc-delete';
+import { assertOwned, ownedBy, ownerScope } from '../own-records';
+import { ownAnd } from '../reports/own-filter';
 
 export type BillingMethod = 'fixed' | 'project_hours' | 'task_hours' | 'staff_hours';
 
@@ -407,6 +409,10 @@ export async function unbilled(ex: Executor, orgId: number, projectId: number, t
     .where('t.billable', '=', 1).where('t.invoice_id', 'is', null)
     // Time waiting for approval, or turned back, is not billed (NULL: logged while approval was off).
     .where((eb) => eb.or([eb('t.approval_status', 'is', null), eb('t.approval_status', '=', 'approved')]));
+  // Someone who sees only their own records (own-records.ts) bills their own time
+  // and their own expenses; the fixed fee left (below) stays the project's, so
+  // nobody can bill more of it than is left.
+  q = ownedBy(q, 't.user_id');
   if (through) q = q.where('t.entry_date', '<=', through);
   const entries = await q.orderBy('t.entry_date').execute();
 
@@ -432,6 +438,7 @@ export async function unbilled(ex: Executor, orgId: number, projectId: number, t
     .select(['id', 'number', 'expense_date', 'notes', 'amount', 'total', 'itc_eligibility'])
     .where('org_id', '=', orgId).where('project_id', '=', projectId).where('is_billable', '=', 1)
     .where('billed_invoice_id', 'is', null).where('status', '<>', 'void');
+  eq = ownedBy(eq, 'created_by_user_id');
   if (through) eq = eq.where('expense_date', '<=', through);
   const expenses = (await eq.orderBy('expense_date').execute()).map((x) => ({
     id: x.id, number: x.number, date: String(x.expense_date).slice(0, 10), notes: x.notes,
@@ -530,6 +537,36 @@ export interface ProjectFigures {
   profitPaise: Paise;
 }
 
+/**
+ * The projects someone who sees only their own records may open (own-records.ts):
+ * the ones they set up and the ones they are a member of, since staff log their
+ * own time against a project someone else created. null when the request sees all.
+ * The figures shown on them are their own: their time, invoices and expenses.
+ */
+export async function visibleProjectIds(ex: Executor, orgId: number): Promise<number[] | null> {
+  const me = ownerScope();
+  if (me === null) return null;
+  const rows = await ex.selectFrom('projects').select('id').where('org_id', '=', orgId)
+    .where((eb) => eb.or([
+      eb('created_by_user_id', '=', me),
+      eb('id', 'in', eb.selectFrom('project_users').select('project_id').where('org_id', '=', orgId).where('user_id', '=', me)),
+    ])).execute();
+  return rows.map((r) => r.id);
+}
+
+/** A project this person may not open is "not found", as another company's is. */
+export async function assertProjectVisible(ex: Executor, orgId: number, projectId: number): Promise<void> {
+  const ids = await visibleProjectIds(ex, orgId);
+  if (ids && !ids.includes(projectId)) throw notFound('That project was not found.');
+}
+
+/** Changing, closing or deleting a project: its creator's (or anyone's who sees all). */
+export async function assertProjectOwned(ex: Executor, orgId: number, projectId: number): Promise<void> {
+  if (ownerScope() === null) return;
+  const p = await ex.selectFrom('projects').select('created_by_user_id').where('id', '=', projectId).where('org_id', '=', orgId).executeTakeFirst();
+  assertOwned(p?.created_by_user_id, { what: 'project' });
+}
+
 export async function projectFigures(ex: Executor, orgId: number, projectIds: number[]): Promise<Map<number, ProjectFigures>> {
   const out = new Map<number, ProjectFigures>();
   if (!projectIds.length) return out;
@@ -541,17 +578,17 @@ export async function projectFigures(ex: Executor, orgId: number, projectIds: nu
              SUM(t.minutes * COALESCE(pu.cost_rate, 0) / 60) AS cost
         FROM time_entries t
         LEFT JOIN project_users pu ON pu.project_id = t.project_id AND pu.user_id = t.user_id
-       WHERE t.org_id = ${orgId} AND t.project_id IN (${ids})
+       WHERE t.org_id = ${orgId} AND t.project_id IN (${ids}) ${ownAnd('t.user_id')}
        GROUP BY t.project_id
     `.execute(ex),
     sql<{ project_id: number; v: string }>`
       SELECT project_id, COALESCE(SUM(subtotal), 0) AS v FROM invoices
-       WHERE org_id = ${orgId} AND project_id IN (${ids}) AND status NOT IN ('draft', 'void')
+       WHERE org_id = ${orgId} AND project_id IN (${ids}) AND status NOT IN ('draft', 'void') ${ownAnd('created_by_user_id')}
        GROUP BY project_id
     `.execute(ex),
     sql<{ project_id: number; v: string }>`
       SELECT project_id, COALESCE(SUM(IF(itc_eligibility = 'ineligible', total, amount)), 0) AS v FROM expenses
-       WHERE org_id = ${orgId} AND project_id IN (${ids}) AND status <> 'void'
+       WHERE org_id = ${orgId} AND project_id IN (${ids}) AND status <> 'void' ${ownAnd('created_by_user_id')}
        GROUP BY project_id
     `.execute(ex),
   ]);

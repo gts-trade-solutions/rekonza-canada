@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { db, transaction } from '@/lib/server/db';
 import { route, body, asId } from '@/lib/server/http';
 import { logAudit, auditMeta } from '@/lib/server/audit';
-import { runningTimer, startTimer, stopTimer } from '@/lib/server/services/projects';
+import { assertProjectVisible, runningTimer, startTimer, stopTimer } from '@/lib/server/services/projects';
 
 // The timer (services/projects.ts): each person's own, one at a time.
 
@@ -22,6 +22,8 @@ export const POST = route(
   async ({ orgId, user, req }) => {
     const input = await body(req, Input);
     if (input.action === 'start') {
+      // A project they may open (own-records.ts; services/projects.ts).
+      await assertProjectVisible(db, orgId, input.projectId);
       const timer = await transaction((trx) => startTimer(trx, orgId, user.userId, { projectId: input.projectId, taskId: input.taskId ?? null, notes: input.notes ?? null, billable: input.billable }));
       return { timer };
     }

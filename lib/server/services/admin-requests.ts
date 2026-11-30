@@ -41,9 +41,10 @@ import { notify } from './notifications';
 import type { SessionUser } from '../auth/session';
 import type { RoleName } from '../../types';
 import type { CustomPermissions } from '../../rbac';
+import { CREATOR_COLUMN, seesAllRecords, type OwnedTable } from '../own-records';
 
 export type AdminRequestKind = 'undo' | 'invoice_edit';
-interface Asked { kind: AdminRequestKind; label: string; scope: string; body: string | null }
+interface Asked { kind: AdminRequestKind; label: string; scope: string; body: string | null; resource: string; id: number | null }
 
 /** Where a DELETE takes posted work out of the books. */
 const UNDO_PATHS = /^\/api\/(invoices|bills|payments|sales-documents|purchase-documents|vendor-credits|expenses|journal|held-journals|banking|fixed-assets|payroll|retainers|goods-receipts|bills-of-entry|inventory|manufacturing|stock-transfers|payment-batches|gst|tds-certificates|tds-returns)(\/|$)/;
@@ -80,6 +81,22 @@ async function numberOf(orgId: number, resource: string, id: number | null): Pro
   return null;
 }
 
+/** The tables behind the routes whose records carry their creator (own-records.ts CREATOR_COLUMN). */
+const OWNED_RESOURCE: Record<string, OwnedTable> = {
+  invoices: 'invoices', bills: 'bills', payments: 'payments', 'vendor-credits': 'vendor_credits', expenses: 'expenses',
+  journal: 'journal_entries', 'held-journals': 'held_journals', retainers: 'retainer_invoices', 'goods-receipts': 'goods_receipts',
+  'bills-of-entry': 'bills_of_entry', 'stock-transfers': 'stock_transfers',
+};
+
+/** Whether this person created the record a request names; true where it cannot be told (no id, another kind of route). */
+async function ownsTarget(orgId: number, userId: number, resource: string, id: number | null): Promise<boolean> {
+  const table = OWNED_RESOURCE[resource];
+  if (!table || !id) return true;
+  const column = CREATOR_COLUMN[table];
+  const row = (await sql<{ creator: number | null }>`SELECT ${sql.ref(column)} AS creator FROM ${sql.table(table)} WHERE org_id = ${orgId} AND id = ${id}`.execute(db)).rows[0];
+  return !!row && Number(row.creator) === userId;
+}
+
 /** What this request is, if it is one an admin has to agree to. */
 export async function classify(req: Request, path: string, orgId: number): Promise<Asked | null> {
   const method = req.method;
@@ -112,7 +129,7 @@ export async function classify(req: Request, path: string, orgId: number): Promi
   const noun = action === 'void-credit-note' ? 'credit note' : NOUN[resource] ?? 'record';
   const number = await numberOf(orgId, resource, id);
   const label = `${verb} ${noun}${number ? ` ${number}` : id ? ` (record ${id})` : ''}`;
-  return { kind, label, scope: sha(`${kind}|${method}|${path}${url.search}|${action ?? ''}|${id ?? ''}`), body: text };
+  return { kind, label, scope: sha(`${kind}|${method}|${path}${url.search}|${action ?? ''}|${id ?? ''}`), body: text, resource, id };
 }
 
 async function admins(orgId: number) {
@@ -128,6 +145,11 @@ export async function requireAdminApproval(req: Request, path: string, user: Ses
   if (user.role === 'admin') return;
   const a = await classify(req, path, user.orgId);
   if (!a) return;
+  // Someone who sees only their own records (own-records.ts) asks only about
+  // their own documents. A request naming another person's goes on to the
+  // route, which answers "not found" as it does for another company's, rather
+  // than becoming a request that tells them its number and that it exists.
+  if (!seesAllRecords(user) && !(await ownsTarget(user.orgId, user.userId, a.resource, a.id))) return;
   const c = (await getPolicies(db, user.orgId)).controls;
   if (a.kind === 'undo' ? !c.adminApprovalUndo : !c.adminApprovalInvoiceEdit) return;
   const list = await admins(user.orgId);

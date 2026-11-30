@@ -4,6 +4,7 @@ import { route, body, idParam, asId, forbidden, notFound } from '@/lib/server/ht
 import { hasPermission } from '@/lib/rbac';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import { updateTime } from '@/lib/server/services/projects';
+import { assertOwned } from '@/lib/server/own-records';
 
 // Edit one time entry (services/projects.ts updateTime). As with logging and
 // removing time, a person changes their own; someone else's needs the right
@@ -24,6 +25,8 @@ export const PUT = route(
     const input = await body(req, Input);
     const row = await db.selectFrom('time_entries').select(['user_id']).where('id', '=', entryId).where('org_id', '=', orgId).executeTakeFirst();
     if (!row) throw notFound('That time entry does not exist.');
+    // Someone who sees only their own records changes their own time only (own-records.ts).
+    assertOwned(row.user_id, { what: 'time entry' });
     if (row.user_id !== user.userId && !hasPermission(role, 'projects', 'edit')) throw forbidden('You can change your own time only.');
     const r = await transaction(async (trx) => {
       const done = await updateTime(trx, orgId, entryId, { ...input, taskId: input.taskId ? Number(input.taskId) : null });

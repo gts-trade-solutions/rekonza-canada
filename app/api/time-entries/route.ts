@@ -3,7 +3,8 @@ import { db, transaction } from '@/lib/server/db';
 import { route, body, query, asId, forbidden } from '@/lib/server/http';
 import { hasPermission } from '@/lib/rbac';
 import { logAudit, auditMeta } from '@/lib/server/audit';
-import { deleteTime, logTime } from '@/lib/server/services/projects';
+import { assertProjectVisible, deleteTime, logTime } from '@/lib/server/services/projects';
+import { assertOwned, ownerScope } from '@/lib/server/own-records';
 import { getPolicies } from '@/lib/server/services/org-settings';
 
 // The timesheet: time logged to projects. Anyone who may log time logs their
@@ -21,7 +22,10 @@ export const GET = route(
     }));
     if (q.approvals && !hasPermission(role, 'projects', 'approve')) throw forbidden('You cannot approve timesheets.');
     // Without the right to manage projects, a person sees their own time only.
-    const own = !q.approvals && (q.mine || !hasPermission(role, 'projects', 'edit'));
+    // Someone who sees only their own records (own-records.ts) sees their own time too,
+    // whatever their role; approving is the exception: an approver sees the time
+    // waiting for them, whoever logged it.
+    const own = !q.approvals && (q.mine || !hasPermission(role, 'projects', 'edit') || ownerScope() !== null);
     let rows = db.selectFrom('time_entries as t').innerJoin('projects as p', 'p.id', 't.project_id')
       .innerJoin('contacts as c', 'c.id', 'p.customer_id').innerJoin('users as u', 'u.id', 't.user_id')
       .leftJoin('project_tasks as k', 'k.id', 't.task_id').leftJoin('invoices as i', 'i.id', 't.invoice_id').leftJoin('users as a', 'a.id', 't.approved_by_user_id')
@@ -67,7 +71,8 @@ export const POST = route(
   async ({ orgId, user, role, req }) => {
     const input = await body(req, LogInput);
     const who = input.userId ? Number(input.userId) : user.userId;
-    if (who !== user.userId && !hasPermission(role, 'projects', 'edit')) throw forbidden('You can log your own time only.');
+    if (who !== user.userId && (!hasPermission(role, 'projects', 'edit') || ownerScope() !== null)) throw forbidden('You can log your own time only.');
+    await assertProjectVisible(db, orgId, Number(input.projectId));
     const entryId = await transaction(async (trx) => {
       const tid = await logTime(trx, orgId, user.userId, {
         projectId: Number(input.projectId), taskId: input.taskId ? Number(input.taskId) : null, userId: who,
@@ -90,6 +95,7 @@ export const DELETE = route(
     const entryId = Number(raw);
     const row = await db.selectFrom('time_entries').select(['user_id']).where('id', '=', entryId).where('org_id', '=', orgId).executeTakeFirst();
     if (row && row.user_id !== user.userId && !hasPermission(role, 'projects', 'edit')) throw forbidden('You can remove your own time only.');
+    assertOwned(row?.user_id, { what: 'time entry' });
     await transaction(async (trx) => {
       await deleteTime(trx, orgId, entryId);
       await logAudit({ trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'void', targetType: 'time_entry', targetId: entryId, detail: 'Time entry removed', ...auditMeta(req) });

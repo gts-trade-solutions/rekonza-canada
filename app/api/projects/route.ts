@@ -3,7 +3,7 @@ import { db, transaction } from '@/lib/server/db';
 import { route, body, query, asId } from '@/lib/server/http';
 import { toPaiseFromSql } from '@/lib/server/money-sql';
 import { logAudit, auditMeta } from '@/lib/server/audit';
-import { projectFigures, saveProject } from '@/lib/server/services/projects';
+import { assertProjectOwned, projectFigures, saveProject, visibleProjectIds } from '@/lib/server/services/projects';
 
 // Projects: the list with each one's hours, billing and profit, and saving one
 // (services/projects.ts).
@@ -20,6 +20,9 @@ export const GET = route(
       .where('p.org_id', '=', orgId);
     if (q.status !== 'all') rows = rows.where('p.status', '=', q.status);
     if (q.customerId) rows = rows.where('p.customer_id', '=', Number(q.customerId));
+    // Someone who sees only their own records: the projects they set up or work on (services/projects.ts).
+    const visible = await visibleProjectIds(db, orgId);
+    if (visible) rows = rows.where('p.id', 'in', visible.length ? visible : [-1]);
     const list = await rows.orderBy('p.name').execute();
     const figures = await projectFigures(db, orgId, list.map((p) => p.id));
     return {
@@ -67,6 +70,8 @@ const SaveInput = z.object({
 export const POST = route(
   async ({ orgId, user, req }) => {
     const input = await body(req, SaveInput);
+    // Changing a project: its creator's, for someone who sees only their own records.
+    if (input.id) await assertProjectOwned(db, orgId, Number(input.id));
     const projectId = await transaction(async (trx) => {
       const pid = await saveProject(trx, orgId, user.userId, {
         ...input,

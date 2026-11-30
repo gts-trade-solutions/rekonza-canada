@@ -5,12 +5,16 @@ import { hasPermission } from '@/lib/rbac';
 import { toPaiseFromSql } from '@/lib/server/money-sql';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import { queueIrns } from '@/lib/server/gst/auto-irn';
-import { billProject, deleteProject, projectFigures, unbilled } from '@/lib/server/services/projects';
+import { assertProjectOwned, assertProjectVisible, billProject, deleteProject, projectFigures, unbilled } from '@/lib/server/services/projects';
+import { ownedBy } from '@/lib/server/own-records';
 
 /** One project: its set-up, time, expenses, invoices, figures and what is unbilled. */
 export const GET = route(
   async ({ orgId, role, params }) => {
     const pid = idParam(params);
+    // Someone who sees only their own records opens the projects they set up or work on,
+    // and sees on it their own time, expenses and invoices (services/projects.ts).
+    await assertProjectVisible(db, orgId, pid);
     const p = await db.selectFrom('projects as p').innerJoin('contacts as c', 'c.id', 'p.customer_id')
       .selectAll('p').select(['c.display_name as customer_name'])
       .where('p.id', '=', pid).where('p.org_id', '=', orgId).executeTakeFirst();
@@ -23,12 +27,12 @@ export const GET = route(
       db.selectFrom('time_entries as t').innerJoin('users as u', 'u.id', 't.user_id').leftJoin('project_tasks as k', 'k.id', 't.task_id')
         .leftJoin('invoices as i', 'i.id', 't.invoice_id')
         .select(['t.id', 't.entry_date', 't.minutes', 't.notes', 't.billable', 't.invoice_id', 't.user_id', 't.task_id', 'u.name as user_name', 'k.name as task_name', 'i.number as invoice_number'])
-        .where('t.project_id', '=', pid).orderBy('t.entry_date', 'desc').orderBy('t.id', 'desc').limit(500).execute(),
+        .where('t.project_id', '=', pid).$call((q) => ownedBy(q, 't.user_id')).orderBy('t.entry_date', 'desc').orderBy('t.id', 'desc').limit(500).execute(),
       db.selectFrom('expenses').select(['id', 'number', 'expense_date', 'notes', 'total', 'is_billable', 'billed_invoice_id', 'status'])
-        .where('org_id', '=', orgId).where('project_id', '=', pid).orderBy('expense_date', 'desc').execute(),
+        .where('org_id', '=', orgId).where('project_id', '=', pid).$call((q) => ownedBy(q, 'created_by_user_id')).orderBy('expense_date', 'desc').execute(),
       seeSales
         ? db.selectFrom('invoices').select(['id', 'number', 'invoice_date', 'status', 'subtotal', 'total'])
-          .where('org_id', '=', orgId).where('project_id', '=', pid).orderBy('invoice_date', 'desc').execute()
+          .where('org_id', '=', orgId).where('project_id', '=', pid).$call((q) => ownedBy(q, 'created_by_user_id')).orderBy('invoice_date', 'desc').execute()
         : Promise.resolve([]),
       projectFigures(db, orgId, [pid]),
       unbilled(db, orgId, pid),
@@ -88,6 +92,10 @@ export const POST = route(
   async ({ orgId, user, role, branchId, params, req }) => {
     const pid = idParam(params);
     const input = await body(req, ActionInput);
+    // Billing: a project they may open (their own time and expenses are billed);
+    // closing, archiving or reopening it: its creator's.
+    if (input.action === 'status') await assertProjectOwned(db, orgId, pid);
+    else await assertProjectVisible(db, orgId, pid);
     if (input.action === 'status') {
       if (!hasPermission(role, 'projects', 'edit')) throw forbidden('You cannot change projects.');
       const r = await db.updateTable('projects').set({ status: input.status }).where('id', '=', pid).where('org_id', '=', orgId).executeTakeFirst();
@@ -120,6 +128,7 @@ export const DELETE = route(
   async ({ orgId, user, params, req }) => {
     const pid = idParam(params);
     const reason = new URL(req.url).searchParams.get('reason')?.trim().slice(0, 300) || null;
+    await assertProjectOwned(db, orgId, pid);
     const gone = await transaction(async (trx) => {
       const r = await deleteProject(trx, orgId, pid);
       await logAudit({

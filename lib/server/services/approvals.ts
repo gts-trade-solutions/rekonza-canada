@@ -21,6 +21,7 @@ import type { Executor, Trx } from '../db';
 import type { Paise, RoleName } from '../../types';
 import { toPaiseFromSql, toSqlFromPaise } from '../money-sql';
 import { ApiError, badRequest, conflict, forbidden, notFound } from '../http';
+import { assertOwned, ownerScope } from '../own-records';
 
 /**
  * Documents saved as a draft and submitted. A credit note joined them in
@@ -281,7 +282,14 @@ export async function recentDecisions(ex: Executor, orgId: number, limit = 25): 
     .leftJoin('deleted_documents as dd', (j) => j.onRef('dd.doc_id', '=', 'a.document_id').onRef('dd.doc_type', '=', 'a.document_type').onRef('dd.org_id', '=', 'a.org_id'))
     .select(['a.document_type', 'a.document_id', 'a.action', 'a.note', 'a.created_at', 'u.name', 'b.internal_no', 'i.number as invoice_no', 'p.number as batch_no',
       'cn.number as credit_note_no', 'je.entry_no as journal_no', 'dd.number as deleted_no', 'hj.memo as journal_memo'])
-    .where('a.org_id', '=', orgId).orderBy('a.created_at', 'desc').orderBy('a.id', 'desc').limit(limit).execute();
+    .where('a.org_id', '=', orgId)
+    // Someone who sees only their own records sees the decisions on their own
+    // documents and the decisions they made themselves (own-records.ts).
+    .$if(ownerScope() !== null, (q) => q.where((eb) => {
+      const me = ownerScope() as number;
+      return eb.or([eb('a.user_id', '=', me), eb('b.created_by_user_id', '=', me), eb('i.created_by_user_id', '=', me), eb('p.created_by_user_id', '=', me), eb('cn.created_by_user_id', '=', me), eb('hj.created_by_user_id', '=', me)]);
+    }))
+    .orderBy('a.created_at', 'desc').orderBy('a.id', 'desc').limit(limit).execute();
   return rows.map((r) => ({
     documentType: r.document_type as RuleDoc, id: String(r.document_id),
     number: r.internal_no ?? r.invoice_no ?? r.batch_no ?? r.credit_note_no ?? r.deleted_no
@@ -289,6 +297,33 @@ export async function recentDecisions(ex: Executor, orgId: number, limit = 25): 
     // A discarded journal with no note says what it was.
     action: r.action, note: r.note ?? (r.action === 'discarded' && r.journal_memo ? r.journal_memo : null), by: r.name, at: new Date(r.created_at).toISOString(),
   }));
+}
+
+const ONE: Record<RuleDoc, string> = { invoice: 'invoice', bill: 'bill', journal: 'held entry', payment_batch: 'payment batch', credit_note: 'credit note' };
+
+/**
+ * The approver's exception (own-records.ts). Someone who sees only their own
+ * records may open and decide a document waiting for their decision, though
+ * someone else raised it (their role is the rule's approver); and their own, as
+ * its maker. Anything else of another person's is "not found", as a record of
+ * another company is. Nothing to check for someone who sees all.
+ */
+export async function assertDecidable(ex: Executor, orgId: number, role: RoleName, doc: RuleDoc, id: number): Promise<void> {
+  if (ownerScope() === null) return;
+  const row = doc === 'journal'
+    ? await ex.selectFrom('held_journals').select(['created_by_user_id as by', 'total_amount as total']).select((eb) => eb.and([eb('kind', '=', 'approval'), eb('status', '=', 'held')]).as('pending'))
+        .where('id', '=', id).where('org_id', '=', orgId).executeTakeFirst()
+    : doc === 'payment_batch'
+    ? await ex.selectFrom('payment_batches').select(['created_by_user_id as by', 'total_amount as total']).select((eb) => eb('status', '=', 'pending').as('pending'))
+        .where('id', '=', id).where('org_id', '=', orgId).executeTakeFirst()
+    : await ex.selectFrom(TABLE[doc]).select(['created_by_user_id as by', 'total']).select((eb) => eb('approval_status', '=', 'pending').as('pending'))
+        .where('id', '=', id).where('org_id', '=', orgId).executeTakeFirst();
+  let waitsForMe = false;
+  if (row && Number(row.pending)) {
+    const rule = await ruleFor(ex, orgId, doc, toPaiseFromSql(String(row.total)));
+    waitsForMe = !!rule && mayApprove(role, rule.approverRole);
+  }
+  assertOwned(row?.by, { what: ONE[doc], unless: waitsForMe });
 }
 
 export async function approvalHistory(ex: Executor, orgId: number, doc: RuleDoc, id: number) {

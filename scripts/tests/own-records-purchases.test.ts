@@ -215,3 +215,159 @@ test('every purchase and stock route checks the creator: lists narrow, by-id met
 });
 
 // ── Reports, journals, approvals, time / projects / claims ──
+//
+// Alice and Bob (sales, restricted) each raise an invoice on one shared
+// customer and a bill on one shared supplier; Carol is an accountant who
+// approves journals. Each test runs in a transaction rolled back at the end.
+
+import type { Trx } from '../../lib/server/db';
+import { installChartOfAccounts, accountIds, CODE } from '../../lib/server/ledger/chart-of-accounts';
+import { createInvoice } from '../../lib/server/services/sales';
+import { createBill as createBillR } from '../../lib/server/services/purchases';
+import { isCompanyWide, OWN_REPORTS } from '../../lib/server/own-records';
+import { salesBy, partyBalances, purchasesByVendor } from '../../lib/server/reports/analysis';
+import { partyRegister, salesSummary, projectSummary } from '../../lib/server/reports/zoho-reports';
+import { ageing } from '../../lib/server/reports/statements';
+import { postManualJournal, editJournal, deleteJournal } from '../../lib/server/services/journals';
+import { requestReversal, reversalRegister } from '../../lib/server/services/voucher-reversals';
+import { saveRule, assertDecidable, recentDecisions } from '../../lib/server/services/approvals';
+import { saveJournal, approveHeldJournal, listHeldJournals } from '../../lib/server/services/held-journals';
+import { saveProject, visibleProjectIds, assertProjectVisible, logTime } from '../../lib/server/services/projects';
+
+interface Book {
+  trx: Trx; orgId: number; branchId: number; acc: Record<string, number>;
+  alice: number; bob: number; carol: number; customer: number; vendor: number;
+}
+
+async function withBook(fn: (b: Book) => Promise<void>) {
+  const rollback = Symbol('rollback');
+  try {
+    await db.transaction().execute(async (trx) => {
+      const orgId = Number((await trx.insertInto('organizations').values({ name: 'Own Reports Co (temporary)' }).executeTakeFirstOrThrow()).insertId);
+      const branchId = Number((await trx.insertInto('branches').values({ org_id: orgId, name: 'HQ', state_code: '33', is_primary: 1 }).executeTakeFirstOrThrow()).insertId);
+      await installChartOfAccounts(trx, orgId);
+      const user = async (name: string, role: 'sales' | 'accountant') =>
+        Number((await trx.insertInto('users').values({ org_id: orgId, name, email: `${name}-${orgId}@own-reports.test`, role }).executeTakeFirstOrThrow()).insertId);
+      const contact = async (kind: 'customer' | 'vendor', name: string) =>
+        Number((await trx.insertInto('contacts').values({ org_id: orgId, kind, display_name: name, state_code: '33', gst_treatment: 'unregistered' } as never).executeTakeFirstOrThrow()).insertId);
+      const b: Book = {
+        trx, orgId, branchId, acc: await accountIds(trx, orgId),
+        alice: await user('alice', 'sales'), bob: await user('bob', 'sales'), carol: await user('carol', 'accountant'),
+        customer: await contact('customer', 'Shared Buyer'), vendor: await contact('vendor', 'Shared Supplier'),
+      };
+      for (const [who, rupees] of [[b.alice, 1_000], [b.bob, 2_500]] as const) {
+        await createInvoice(trx, orgId, who, {
+          branchId, customerId: b.customer, date: '2026-08-01', dueDate: '2026-08-31', status: 'approved',
+          lines: [{ description: 'Work', qty: 1, ratePaise: rupees * 100, gstRatePct: 0 }],
+        });
+        await createBillR(trx, orgId, who, {
+          branchId, vendorId: b.vendor, vendorInvoiceNo: `S-${who}`, date: '2026-08-02', dueDate: '2026-09-01', status: 'open',
+          duplicateReason: 'Separate test bills', lines: [{ description: 'Stock', qty: 1, ratePaise: (rupees / 10) * 100, gstRatePct: 0 }],
+        });
+      }
+      await fn(b);
+      throw rollback;
+    });
+  } catch (err) {
+    if (err !== rollback) throw err;
+  }
+}
+
+const rentBy = (b: Book, rupees: number) => ({
+  branchId: b.branchId, date: '2026-08-05', memo: `Rent ${rupees}`,
+  lines: [{ accountId: b.acc[CODE.RENT], debitPaise: rupees * 100 }, { accountId: b.acc[CODE.CASH], creditPaise: rupees * 100 }],
+});
+const W = { from: '2026-04-01', to: '2027-03-31' };
+
+test("a document report adds up only the restricted person's own documents; an admin's adds up everyone's", async () => {
+  await withBook(async (b) => {
+    const sales = async () => (await salesBy(b.trx, b.orgId, 'customer', W)).reduce((t, r) => t + r.totalPaise, 0);
+    assert.equal(await sales(), 3_500_00, 'scope null (an admin): both invoices');
+    await withOwnerScope(b.alice, async () => {
+      assert.equal(await sales(), 1_000_00, 'Alice: her own invoice only');
+      const vendors = await partyBalances(b.trx, b.orgId, 'vendor', W);
+      assert.deepEqual(vendors.map((v) => v.invoicedPaise), [100_00], 'her own bill on the shared supplier');
+      const owed = await ageing(b.trx, b.orgId, 'receivable', '2026-10-15');
+      assert.equal(owed.grandTotalPaise, 1_000_00, 'her receivable, read off her own open invoice');
+      assert.equal(owed.rows[0].buckets['31–45'], 1_000_00, 'aged from its due date');
+      assert.equal((await purchasesByVendor(b.trx, b.orgId, W)).reduce((t, r) => t + r.totalPaise, 0), 100_00);
+      assert.equal((await partyRegister(b.trx, b.orgId, 'customer', W)).length, 1);
+      assert.equal((await salesSummary(b.trx, b.orgId, W)).reduce((t, r) => t + r.invoices, 0), 1);
+    });
+    await withOwnerScope(b.bob, async () => {
+      assert.equal(await sales(), 2_500_00, 'Bob: his own');
+    });
+    assert.equal((await ageing(b.trx, b.orgId, 'receivable', '2026-10-15')).grandTotalPaise, 3_500_00, "the admin's ageing is the ledger's, both invoices");
+  });
+});
+
+test('journals: a restricted person changes, deletes and reverses only the entries they posted; the register shows only theirs', async () => {
+  await withBook(async (b) => {
+    const mine = await postManualJournal(b.trx, b.orgId, b.alice, rentBy(b, 100));
+    const his = await postManualJournal(b.trx, b.orgId, b.bob, rentBy(b, 200));
+    await withOwnerScope(b.alice, async () => {
+      await assert.rejects(editJournal(b.trx, b.orgId, b.alice, his.id, rentBy(b, 1)), notFound404, "Bob's journal is not found for Alice");
+      await assert.rejects(deleteJournal(b.trx, b.orgId, b.alice, his.id, 'test'), notFound404);
+      await assert.rejects(requestReversal(b.trx, b.orgId, b.alice, his.id, { date: '2026-08-06', reason: 'Not hers' }), notFound404);
+      const r = await requestReversal(b.trx, b.orgId, b.alice, mine.id, { date: '2026-08-06', reason: 'Wrong month' });
+      assert.equal(r.held, false, 'her own reverses');
+    });
+    await requestReversal(b.trx, b.orgId, b.bob, his.id, { date: '2026-08-06', reason: 'His mistake' });
+    await withOwnerScope(b.alice, async () => {
+      const pairs = await reversalRegister(b.trx, b.orgId);
+      assert.deepEqual(pairs.map((p) => p.entryId), [String(mine.id)], 'only the pair that is hers');
+    });
+    assert.equal((await reversalRegister(b.trx, b.orgId)).length, 2, 'an admin sees both pairs');
+  });
+});
+
+test('approvals: the approver opens what waits for them though someone else entered it, and nothing else of theirs', async () => {
+  await withBook(async (b) => {
+    await saveRule(b.trx, b.orgId, { documentType: 'journal', thresholdPaise: 0, approverRole: 'accountant', isActive: true });
+    const held = await saveJournal(b.trx, b.orgId, b.bob, rentBy(b, 300));
+    assert.ok(held.held);
+    const bobsInvoice = Number((await b.trx.selectFrom('invoices').select('id').where('org_id', '=', b.orgId).where('created_by_user_id', '=', b.bob).executeTakeFirstOrThrow()).id);
+    await withOwnerScope(b.carol, async () => {
+      await assertDecidable(b.trx, b.orgId, 'accountant', 'journal', held.id);
+      await assert.rejects(assertDecidable(b.trx, b.orgId, 'accountant', 'invoice', bobsInvoice), notFound404, "Bob's invoice, not waiting for her, is not found");
+      await approveHeldJournal(b.trx, b.orgId, { userId: b.carol, role: 'accountant' }, held.id);
+      assert.ok((await recentDecisions(b.trx, b.orgId)).some((d) => d.action === 'approved'), 'her own decision is in her history');
+    });
+    await withOwnerScope(b.alice, async () => {
+      await assert.rejects(assertDecidable(b.trx, b.orgId, 'sales', 'journal', held.id), notFound404, 'Alice is not its approver');
+      assert.equal((await recentDecisions(b.trx, b.orgId)).length, 0, "nothing of Bob's or Carol's in Alice's history");
+      assert.equal((await listHeldJournals(b.trx, b.orgId)).length, 0);
+    });
+  });
+});
+
+test('projects: a restricted person opens the ones they set up or work on, and sees their own time on them', async () => {
+  await withBook(async (b) => {
+    const project = (who: number, name: string, users: number[] = []) => saveProject(b.trx, b.orgId, who, {
+      customerId: b.customer, name, billingMethod: 'project_hours', ratePaise: 1_000_00, users: users.map((userId) => ({ userId })),
+    } as never);
+    const alices = await project(b.alice, 'Alice project');
+    const bobs = await project(b.bob, 'Bob project', [b.alice]);
+    const carols = await project(b.carol, 'Carol project');
+    for (const who of [b.alice, b.bob]) await logTime(b.trx, b.orgId, who, { projectId: bobs, userId: who, date: '2026-08-03', minutes: who === b.alice ? 60 : 120 });
+    await withOwnerScope(b.alice, async () => {
+      assert.deepEqual((await visibleProjectIds(b.trx, b.orgId))!.sort(), [alices, bobs].sort(), 'her own, and the one she is a member of');
+      await assert.rejects(assertProjectVisible(b.trx, b.orgId, carols), notFound404);
+      const rows = await projectSummary(b.trx, b.orgId, W);
+      assert.deepEqual(rows.map((r) => r.name).sort(), ['Alice project', 'Bob project']);
+      assert.equal(rows.find((r) => r.name === 'Bob project')!.hours, 1, 'her own hour, not Bob\'s two');
+    });
+    assert.equal((await projectSummary(b.trx, b.orgId, W)).find((r) => r.name === 'Bob project')!.hours, 3, 'an admin sees all the time');
+  });
+});
+
+test('every report open to a restricted person reads their own documents; the ledger reports stay company-wide', () => {
+  const q = (r: string) => new URLSearchParams(`report=${r}`);
+  assert.ok(OWN_REPORTS.size >= 25);
+  for (const r of OWN_REPORTS) assert.equal(isCompanyWide('/api/reports', q(r)), false, r);
+  for (const r of ['trial-balance', 'profit-and-loss', 'balance-sheet', 'schedule-iii-balance-sheet', 'profit-and-loss-grouped', 'general-ledger', 'cash-flow',
+    'fund-flow', 'business-ratios', 'movement-of-equity', 'account-type-summary', 'inventory-valuation', 'committed-stock', 'reconciliation-status',
+    'realised-fx', 'unrealised-fx', 'abc-classification', 'system-mails', 'portal-activities']) {
+    assert.equal(isCompanyWide('/api/reports', q(r)), true, r);
+  }
+});

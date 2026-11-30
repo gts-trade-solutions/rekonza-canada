@@ -5,13 +5,14 @@ import { route, body, asId, badRequest, forbidden } from '@/lib/server/http';
 import { hasPermission } from '@/lib/rbac';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import {
-  approvalHistory, approve, deleteRule, listRules, mayApprove, pendingApprovals, recentDecisions, reject, saveRule, submitForApproval,
+  approvalHistory, approve, assertDecidable, deleteRule, listRules, mayApprove, pendingApprovals, recentDecisions, reject, saveRule, submitForApproval,
   type RuleDoc,
 } from '@/lib/server/services/approvals';
 import { approveHeldJournal, rejectHeldJournal } from '@/lib/server/services/held-journals';
 import { approveBatch, rejectBatch } from '@/lib/server/services/payment-batches';
 import { postInvoice } from '@/lib/server/services/sales';
 import { postBill } from '@/lib/server/services/purchases';
+import { ownerScope } from '@/lib/server/own-records';
 
 // Approvals: the rules, what is waiting, and the steps a document goes through.
 // Who may approve is the rule's business, checked by the service; this route
@@ -26,6 +27,7 @@ export const GET = route(async ({ orgId, role, user, req }) => {
   const id = Number(url.searchParams.get('id'));
   if (doc && id) {
     if (!hasPermission(role, MODULE[doc], 'view')) throw forbidden('You cannot see that document.');
+    await assertDecidable(db, orgId, role, doc, id);
     return { history: await approvalHistory(db, orgId, doc, id) };
   }
   const [rules, pending, recent] = await Promise.all([listRules(db, orgId), pendingApprovals(db, orgId), recentDecisions(db, orgId)]);
@@ -35,6 +37,9 @@ export const GET = route(async ({ orgId, role, user, req }) => {
     recent: recent.filter((r) => hasPermission(role, MODULE[r.documentType], 'view')),
     pending: pending
       .filter((p) => hasPermission(role, MODULE[p.documentType], 'view'))
+      // Someone who sees only their own records (own-records.ts): what they sent in,
+      // and what waits for their decision (the approver's exception). Nothing else.
+      .filter((p) => ownerScope() === null || p.submittedById === String(user.userId) || (!!p.approverRole && mayApprove(role, p.approverRole)))
       .map((p) => ({
         ...p,
         // Whether the person looking can approve it: their role, and not their own.
@@ -89,6 +94,8 @@ export const POST = route(async ({ orgId, user, role, req }) => {
   const id = Number(input.id);
   const area = MODULE[input.doc];
   if (!hasPermission(role, area, 'view')) throw forbidden('You cannot see that document.');
+  // Their own, or one waiting for their decision; another person's is "not found".
+  await assertDecidable(db, orgId, role, input.doc, id);
 
   await transaction(async (trx) => {
     const doc = input.doc;
