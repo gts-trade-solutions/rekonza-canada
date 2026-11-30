@@ -74,7 +74,10 @@ export default function ChartOfAccountsPage() {
   const canDelete = usePermission('accountant', 'void');
   // Inactive accounts are kept out of the pickers; shown here on asking, to be marked active again.
   const [showInactive, setShowInactive] = useState(false);
-  const state = useApi<{ accounts: AccountRow[] }>(() => accountsApi.list({ inactive: showInactive }), [showInactive]);
+  const state = useApi<{ accounts: AccountRow[]; figuresHidden?: boolean }>(() => accountsApi.list({ inactive: showInactive }), [showInactive]);
+  // Someone who sees only their own records gets the accounts without figures
+  // (own-records.ts): no balances, and no "unused" that would only mean "not shown".
+  const figuresHidden = state.data?.figuresHidden === true;
 
   const [open, setOpen] = useState(false);
   // The account being edited, or null for a new one.
@@ -246,7 +249,7 @@ export default function ChartOfAccountsPage() {
                                 {a.description && <p className="text-xs text-muted-foreground">{a.description}</p>}
                               </td>
                               <td className="w-24 px-4 py-2 text-right text-xs text-muted-foreground tabular">
-                                {a.lineCount > 0 ? `${a.lineCount} postings` : 'unused'}
+                                {figuresHidden ? '' : a.lineCount > 0 ? `${a.lineCount} postings` : 'unused'}
                               </td>
                               <td className="w-40 px-4 py-2 text-right">
                                 <Money
