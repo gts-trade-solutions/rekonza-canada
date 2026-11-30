@@ -481,7 +481,7 @@ test('the company-wide gate: reviewed areas are refused; what a restricted perso
   }
   assert.match(src.slice(src.indexOf("case 'einvoice-preview'"), src.indexOf("case 'eway-bills'")), /assertOwnDoc[\s\S]*assertOwnDoc/);
   // The duplicate-bill warning stands for them, without another person's number, link or amount.
-  assert.match(readFileSync('app/api/bills/duplicates/route.ts', 'utf8'), /if \(canSee\(row\?\.created_by_user_id\)\) return t;[\s\S]*another person's entry/);
+  assert.match(readFileSync('lib/server/services/bill-duplicates.ts', 'utf8'), /canSee\(r\.createdBy\) \?[\s\S]*internalNo: OTHERS/);
   // The chart of accounts and the bank accounts reach them without figures.
   assert.match(readFileSync('app/api/accounts/route.ts', 'utf8'), /hideFigures = ownerScope\(\) !== null/);
   assert.match(readFileSync('app/api/masters/route.ts', 'utf8'), /openingBalancePaise: ownerScope\(\) === null/);
@@ -507,4 +507,24 @@ test('the screens: the menu and the Reports centre read the same list as the ser
   assert.match(readFileSync('components/layout/sidebar.tsx', 'utf8'), /isCompanyWideScreen/);
   assert.match(readFileSync('app/(app)/reports/page.tsx', 'utf8'), /isCompanyWideScreen/);
   assert.match(readFileSync('app/(app)/dashboard/page.tsx', 'utf8'), /seesAll === false\) return <OwnHome/);
+});
+
+test("the duplicate-bill check still warns a restricted person, without another person's bill number, date or amount", async () => {
+  const { findBillDuplicates } = await import('../../lib/server/services/bill-duplicates');
+  await withBook(async (b) => {
+    const ask = () => findBillDuplicates(b.trx, b.orgId, { vendorId: b.vendor, vendorInvoiceNo: `S-${b.bob}` });
+    const admin = await ask();
+    assert.ok(admin.exact && admin.exact.totalPaise === 250_00 && admin.exact.internalNo !== "another person's entry", 'an admin sees the twin');
+    await withOwnerScope(b.alice, async () => {
+      const a = await ask();
+      assert.ok(a.exact, 'the warning stands');
+      assert.equal(a.exact!.internalNo, "another person's entry");
+      assert.equal(a.exact!.totalPaise, 0);
+      assert.equal(a.exact!.href, '');
+      assert.equal(a.exact!.date, '');
+    });
+    await withOwnerScope(b.bob, async () => {
+      assert.notEqual((await ask()).exact!.internalNo, "another person's entry", 'his own bill is named');
+    });
+  });
 });

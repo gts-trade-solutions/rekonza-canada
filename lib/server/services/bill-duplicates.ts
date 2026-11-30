@@ -28,6 +28,10 @@ import { sql } from 'kysely';
 import type { Executor, Trx } from '../db';
 import { toPaiseFromSql, toSqlFromPaise } from '../money-sql';
 import type { Paise } from '../../types';
+import { canSee } from '../own-records';
+
+/** What another person's entry is called to someone who sees only their own records. */
+const OTHERS = "another person's entry";
 import { ApiError, badRequest } from '../http';
 
 export interface BillTwin {
@@ -74,7 +78,7 @@ export async function findBillDuplicates(ex: Executor, orgId: number, input: {
   const near = input.totalPaise && input.date ? { from: addDays(input.date, -NEAR_DAYS), to: addDays(input.date, NEAR_DAYS) } : null;
 
   const bills = await ex.selectFrom('bills').innerJoin('contacts', 'contacts.id', 'bills.vendor_id')
-    .select(['bills.id', 'bills.internal_no', 'bills.vendor_invoice_no', 'bills.vendor_id', 'bills.bill_date', 'bills.total', 'contacts.display_name'])
+    .select(['bills.id', 'bills.internal_no', 'bills.vendor_invoice_no', 'bills.vendor_id', 'bills.bill_date', 'bills.total', 'contacts.display_name', 'bills.created_by_user_id'])
     .where('bills.org_id', '=', orgId).where('bills.status', '!=', 'void').where('bills.vendor_id', 'in', same)
     .$if(!!input.excludeId, (q) => q.where('bills.id', '!=', input.excludeId!))
     .where((eb) => eb.or([
@@ -86,7 +90,7 @@ export async function findBillDuplicates(ex: Executor, orgId: number, input: {
     .orderBy('bills.bill_date', 'desc').limit(20).execute();
   // An expense booked with the supplier's invoice number as its reference is the same invoice.
   const expenses = await ex.selectFrom('expenses').innerJoin('contacts', 'contacts.id', 'expenses.vendor_id')
-    .select(['expenses.id', 'expenses.number', 'expenses.reference', 'expenses.vendor_id', 'expenses.expense_date', 'expenses.total', 'contacts.display_name'])
+    .select(['expenses.id', 'expenses.number', 'expenses.reference', 'expenses.vendor_id', 'expenses.expense_date', 'expenses.total', 'contacts.display_name', 'expenses.created_by_user_id'])
     .where('expenses.org_id', '=', orgId).where('expenses.status', '!=', 'void').where('expenses.vendor_id', 'in', same)
     .$if(!!input.excludeExpenseId, (q) => q.where('expenses.id', '!=', input.excludeExpenseId!))
     .where((eb) => eb.or([
@@ -96,13 +100,21 @@ export async function findBillDuplicates(ex: Executor, orgId: number, input: {
     .limit(10).execute();
 
   const rows = [
-    ...bills.map((r) => ({ kind: 'bill' as const, id: Number(r.id), internalNo: r.internal_no, number: r.vendor_invoice_no, vendorId: Number(r.vendor_id), date: String(r.bill_date).slice(0, 10), total: toPaiseFromSql(r.total), vendorName: r.display_name })),
-    ...expenses.map((r) => ({ kind: 'expense' as const, id: Number(r.id), internalNo: r.number, number: r.reference ?? '', vendorId: Number(r.vendor_id), date: String(r.expense_date).slice(0, 10), total: toPaiseFromSql(r.total), vendorName: r.display_name })),
+    ...bills.map((r) => ({ kind: 'bill' as const, id: Number(r.id), internalNo: r.internal_no, number: r.vendor_invoice_no, vendorId: Number(r.vendor_id), date: String(r.bill_date).slice(0, 10), total: toPaiseFromSql(r.total), vendorName: r.display_name, createdBy: r.created_by_user_id })),
+    ...expenses.map((r) => ({ kind: 'expense' as const, id: Number(r.id), internalNo: r.number, number: r.reference ?? '', vendorId: Number(r.vendor_id), date: String(r.expense_date).slice(0, 10), total: toPaiseFromSql(r.total), vendorName: r.display_name, createdBy: r.created_by_user_id })),
   ];
-  const view = (r: (typeof rows)[number], why: string): BillTwin => ({
+  const view = (r: (typeof rows)[number], why: string): BillTwin => canSee(r.createdBy) ? {
     id: String(r.id), kind: r.kind, href: r.kind === 'bill' ? `/purchases/bills/${r.id}` : `/purchases/expenses?open=${r.id}`,
     internalNo: r.internalNo, vendorInvoiceNo: r.number, vendorName: r.vendorName, date: r.date, totalPaise: r.total, why,
-  });
+  } : {
+    // The warning stands for someone who sees only their own records (the same
+    // supplier bill twice is never right, whoever entered the first), but not
+    // another person's entry: no number, link, date or amount (own-records.ts).
+    // The id stays, for the Possible duplicate bills register (registerDuplicates);
+    // it opens nothing for them ("not found").
+    id: String(r.id), kind: r.kind, href: '', internalNo: OTHERS, vendorInvoiceNo: '', vendorName: r.vendorName, date: '', totalPaise: 0,
+    why: why.replace(/, written as "[^"]*" on /, ', on ').replace(/, written as [^,]*/, ''),
+  };
   let exact: BillTwin | null = null;
   const likely: BillTwin[] = [];
   for (const r of rows) {
@@ -140,6 +152,12 @@ export async function guardSupplierInvoice(ex: Executor, orgId: number, input: {
 }): Promise<BillTwin[]> {
   if (!input.vendorInvoiceNo?.trim()) return [];
   const { exact, likely } = await findBillDuplicates(ex, orgId, input);
+  if (exact && exact.internalNo === OTHERS) {
+    throw new ApiError(409,
+      `Bill ${input.vendorInvoiceNo.trim()} from ${exact.vendorName} is already in your books, entered by someone else (${exact.why}). ` +
+        "A supplier's bill is entered once: ask an admin to look at it.",
+      'duplicate_bill', { href: '', twinId: '', twinNo: OTHERS });
+  }
   if (exact) {
     throw new ApiError(409,
       `Bill ${input.vendorInvoiceNo.trim()} from ${exact.vendorName} is already in your books as ${exact.internalNo}, dated ${exact.date} ` +
@@ -148,6 +166,12 @@ export async function guardSupplierInvoice(ex: Executor, orgId: number, input: {
   }
   if (likely.length && !(input.duplicateReason?.trim())) {
     const first = likely[0];
+    if (first.internalNo === OTHERS) {
+      throw new ApiError(409,
+        `This looks like a bill someone else entered: ${first.why}. ` +
+          'If it is a different bill, say why and save again; the reason is kept in the audit trail and on the Possible duplicate bills list.',
+        'possible_duplicate', { href: '', twinId: '', twinNo: OTHERS, count: String(likely.length) });
+    }
     throw new ApiError(409,
       `This looks like ${first.internalNo} (${first.vendorInvoiceNo}, ${first.date}, ${rupees(first.totalPaise)}): ${first.why}. ` +
         'If it is a different bill, say why and save again; the reason is kept in the audit trail and on the Possible duplicate bills list.',
