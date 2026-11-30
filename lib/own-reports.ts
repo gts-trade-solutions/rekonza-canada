@@ -67,6 +67,9 @@ const COMPANY_WIDE_SCREENS: string[] = [
 export function isCompanyWideScreen(path: string): boolean {
   const p = path.split('?')[0].replace(/\/+$/, '') || '/';
   if (COMPANY_WIDE_SCREENS.some((s) => p === s || p.startsWith(`${s}/`))) return true;
+  // A party's statement of account is its whole ledger, everyone's entries in it
+  // (app/api/contacts/[id]/statement refuses it): one party's, or many at once.
+  if (/^\/(sales\/customers|purchases\/vendors)\/[^/]+\/statement$/.test(p) || /^\/(sales\/customers|purchases\/vendors)\/statements$/.test(p)) return true;
   // The reports centre itself lists what each person may open; a report screen
   // is theirs only when it reads their own documents.
   const report = /^\/reports\/([^/]+)/.exec(p);

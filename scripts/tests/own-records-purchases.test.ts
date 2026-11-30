@@ -488,12 +488,13 @@ test('the screens: the menu and the Reports centre read the same list as the ser
   assert.equal(SHARED_OWN_REPORTS, OWN_REPORTS, 'one list, not a copy');
   for (const p of ['/reports/balance-sheet', '/reports/profit-and-loss', '/reports/general-ledger', '/reports/trial-balance', '/reports/stock-ageing',
     '/reports/scheduled', '/banking', '/banking/reconcile', '/gst/gstr1', '/payroll/runs', '/accountant/audit-trail', '/accountant/budgets?tab=costing',
-    '/purchases/payment-batches', '/purchases/duplicate-bills', '/sales/collections', '/exceptions', '/checklist', '/analytics', '/tally/import']) {
+    '/purchases/payment-batches', '/purchases/duplicate-bills', '/sales/collections', '/exceptions', '/checklist', '/analytics', '/tally/import',
+    '/sales/customers/12/statement', '/purchases/vendors/7/statement', '/sales/customers/statements']) {
     assert.equal(isCompanyWideScreen(p), true, p);
   }
   for (const p of ['/dashboard', '/reports', '/reports/sales-by-customer', '/reports/ar-ageing', '/reports/invoice-details', '/reports/payments-made',
     '/reports/journal-report', '/sales/invoices', '/sales/invoices/4', '/purchases/bills', '/accountant/journals', '/accountant/reversed-vouchers',
-    '/accountant/chart-of-accounts', '/approvals', '/projects', '/settings', '/documents']) {
+    '/accountant/chart-of-accounts', '/approvals', '/projects', '/settings', '/documents', '/sales/customers/12', '/purchases/vendors/7']) {
     assert.equal(isCompanyWideScreen(p), false, p);
   }
   for (const r of OWN_REPORTS) assert.equal(isCompanyWideScreen(`/reports/${r}`), false, r);
