@@ -101,7 +101,11 @@ export async function collectionsWorkbench(ex: Executor, orgId: number, today: s
 export async function followUpsFor(ex: Executor, orgId: number, contactId: number) {
   const rows = await ex.selectFrom('collection_followups as f').leftJoin('invoices as i', 'i.id', 'f.invoice_id')
     .select(['f.id', 'f.kind', 'f.note', 'f.promised_date', 'f.promised_amount', 'f.next_followup', 'f.author_name', 'f.created_at', 'i.number as invoice_number'])
-    .where('f.org_id', '=', orgId).where('f.contact_id', '=', contactId).orderBy('f.id', 'desc').limit(200).execute();
+    .where('f.org_id', '=', orgId).where('f.contact_id', '=', contactId)
+    // Someone who sees only their own records reads the chase they logged themselves, not colleagues' notes
+    // about their own invoices (own-records.ts).
+    .$if(ownerScope() !== null, (q) => q.where('f.user_id', '=', ownerScope()!))
+    .orderBy('f.id', 'desc').limit(200).execute();
   return rows.map((f) => ({
     id: String(f.id), kind: f.kind, note: f.note, by: f.author_name, at: new Date(f.created_at).toISOString(), invoiceNumber: f.invoice_number,
     promisedDate: f.promised_date ? String(f.promised_date).slice(0, 10) : null,

@@ -4,6 +4,7 @@ import { route, body, query, asId } from '@/lib/server/http';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import { indiaToday } from '@/lib/server/services/held-journals';
 import { collectionsWorkbench, followUpsFor, logFollowUp } from '@/lib/server/services/collections';
+import { assertOwnedRow } from '@/lib/server/own-rows';
 
 // Collections (services/collections.ts): who owes what overdue, the chase so
 // far, and logging the next call.
@@ -32,6 +33,8 @@ const Input = z.object({
 export const POST = route(
   async ({ orgId, user, req }) => {
     const input = await body(req, Input);
+    // A follow-up about an invoice is logged only against one's own (own-records.ts): someone else's is "not found".
+    if (input.invoiceId) await assertOwnedRow(db, 'invoices', orgId, Number(input.invoiceId), 'invoice');
     const id = await transaction(async (trx) => {
       const fid = await logFollowUp(trx, orgId, { id: user.userId, name: user.name }, {
         ...input, contactId: Number(input.contactId), invoiceId: input.invoiceId ? Number(input.invoiceId) : null,
