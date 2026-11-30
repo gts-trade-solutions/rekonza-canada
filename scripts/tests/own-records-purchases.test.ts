@@ -452,11 +452,12 @@ test("the vendor page's year-to-date billing counts the person's own bills; the 
 test('the company-wide gate: reviewed areas are refused; what a restricted person needs to raise their own documents stays open', () => {
   const q = (s = '') => new URLSearchParams(s);
   for (const p of ['/api/payment-batches', '/api/payments/bulk', '/api/duplicate-reviews', '/api/exceptions', '/api/report-schedules', '/api/report-files/4',
-    '/api/job-work', '/api/reminders', '/api/inbound/statements', '/api/inventory/reports', '/api/settings/backups', '/api/dashboard/extras']) {
+    '/api/job-work', '/api/inbound/statements', '/api/inventory/reports', '/api/settings/backups', '/api/dashboard/extras']) {
     assert.equal(isCompanyWide(p, q()), true, p);
   }
-  assert.equal(isCompanyWide('/api/collections', q()), true, "the workbench of everyone's overdue invoices");
-  assert.equal(isCompanyWide('/api/collections', q('contactId=4')), false, "a customer page's follow-up notes");
+  // The collections workbench and the reminders queue list one's own invoices (builder A), so they stay open.
+  assert.equal(isCompanyWide('/api/collections', q()), false);
+  assert.equal(isCompanyWide('/api/reminders', q()), false);
   assert.equal(isCompanyWide('/api/cost-centres', q('from=2026-04-01&to=2026-11-30')), true, "the cost centres' profit and loss");
   assert.equal(isCompanyWide('/api/cost-centres', q()), false, 'the list of centres to post to');
   assert.equal(isCompanyWide('/api/audit/output', q(), 'POST'), false, 'their own prints still go in the audit trail');
@@ -488,13 +489,14 @@ test('the screens: the menu and the Reports centre read the same list as the ser
   assert.equal(SHARED_OWN_REPORTS, OWN_REPORTS, 'one list, not a copy');
   for (const p of ['/reports/balance-sheet', '/reports/profit-and-loss', '/reports/general-ledger', '/reports/trial-balance', '/reports/stock-ageing',
     '/reports/scheduled', '/banking', '/banking/reconcile', '/gst/gstr1', '/payroll/runs', '/accountant/audit-trail', '/accountant/budgets?tab=costing',
-    '/purchases/payment-batches', '/purchases/duplicate-bills', '/sales/collections', '/exceptions', '/checklist', '/analytics', '/tally/import',
+    '/purchases/payment-batches', '/purchases/duplicate-bills', '/sales/overdue-interest', '/exceptions', '/checklist', '/analytics', '/tally/import',
     '/sales/customers/12/statement', '/purchases/vendors/7/statement', '/sales/customers/statements']) {
     assert.equal(isCompanyWideScreen(p), true, p);
   }
   for (const p of ['/dashboard', '/reports', '/reports/sales-by-customer', '/reports/ar-ageing', '/reports/invoice-details', '/reports/payments-made',
     '/reports/journal-report', '/sales/invoices', '/sales/invoices/4', '/purchases/bills', '/accountant/journals', '/accountant/reversed-vouchers',
-    '/accountant/chart-of-accounts', '/approvals', '/projects', '/settings', '/documents', '/sales/customers/12', '/purchases/vendors/7']) {
+    '/accountant/chart-of-accounts', '/approvals', '/projects', '/settings', '/documents', '/sales/customers/12', '/purchases/vendors/7',
+    '/sales/collections', '/sales/reminders']) {
     assert.equal(isCompanyWideScreen(p), false, p);
   }
   for (const r of OWN_REPORTS) assert.equal(isCompanyWideScreen(`/reports/${r}`), false, r);

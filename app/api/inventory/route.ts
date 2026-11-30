@@ -9,7 +9,7 @@ import { toPaiseFromSql } from '@/lib/server/money-sql';
 import { stockByGodown, stockPosition } from '@/lib/server/reports/stock';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import { adjustmentValuesNow } from '@/lib/server/services/stock-ledger';
-import { ownedBy } from '@/lib/server/own-records';
+import { ownedBy, ownerScope } from '@/lib/server/own-records';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Stock.
@@ -134,9 +134,12 @@ export const GET = route(
       .where('org_id', '=', orgId).where('kind', '=', 'goods').execute();
     const masterBy = new Map(masters.map((r) => [String(r.id), r]));
 
+    // Stock levels are shared; their valuation is company-wide (own-records.ts):
+    // someone who sees only their own records gets the quantities, not the values.
+    const valuesHidden = ownerScope() !== null;
     const items = position.lines.map((l) => {
       const m = masterBy.get(l.itemId);
-      const standardCostPaise = m?.standard_cost == null ? null : toPaiseFromSql(m.standard_cost);
+      const standardCostPaise = valuesHidden || m?.standard_cost == null ? null : toPaiseFromSql(m.standard_cost);
       return {
         itemId: l.itemId,
         name: l.name,
@@ -154,10 +157,10 @@ export const GET = route(
         minLevel: m?.min_level == null ? 0 : Number(m.min_level),
         altUqc: m?.alt_uqc ?? null,
         altFactor: m?.alt_factor == null ? null : Number(m.alt_factor),
-        unitCostPaise: l.unitCostPaise,
+        unitCostPaise: valuesHidden ? 0 : l.unitCostPaise,
         // Negative stock is not netted away. It means the documents disagree
         // with reality, and hiding it would hide the problem.
-        valuePaise: l.valuePaise,
+        valuePaise: valuesHidden ? 0 : l.valuePaise,
         // What it would be worth at its budgeted cost, and how far the actual
         // average has drifted from it.
         standardCostPaise,
@@ -170,6 +173,7 @@ export const GET = route(
     return {
       view: 'stock' as const,
       asOf,
+      ...(valuesHidden ? { valuesHidden: true } : {}),
       items,
       summary: {
         totalValuePaise: items.reduce((t, i) => t + i.valuePaise, 0),

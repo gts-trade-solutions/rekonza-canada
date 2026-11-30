@@ -55,11 +55,12 @@ export const GET = route(
           .where('org_id', '=', orgId).$call((q) => ownedBy(q, 'created_by_user_id')).where('customer_id', '=', id)
           .where('status', 'not in', ['draft', 'void']).executeTakeFirst(),
         // What this person owes the vendor on the bills they recorded, when they see only their own (own-records.ts).
-        ownedBy(db.selectFrom('bills')
+        db.selectFrom('bills')
           .select(sql<string>`COALESCE(SUM(total - amount_paid), 0)`.as('v'))
           .where('org_id', '=', orgId).$call((q) => ownedBy(q, 'created_by_user_id')).where('vendor_id', '=', id)
           .where('status', 'not in', ['draft', 'void']).executeTakeFirst(),
-        db.transaction().execute((trx) => vendorFyTaxable(trx, orgId, id, today)),
+        // The year's billing to date on the vendor's page: their own bills only, for someone who sees only their own.
+        db.transaction().execute((trx) => vendorFyTaxable(trx, orgId, id, today, undefined, ownerScope())),
         // Opening bills and journals (a Tally import's vouchers among them) owe too.
         ownBeyond(orgId, id),
       ]);
@@ -133,7 +134,7 @@ export const GET = route(
         .limit(200)
         .execute(),
       // The vendor's bills that this person recorded, when they see only their own (own-records.ts).
-      !seePurchases ? [] : ownedBy(db
+      !seePurchases ? [] : db
         .selectFrom('bills')
         .select([
           'id', 'internal_no', 'vendor_invoice_no', 'bill_date', 'due_date', 'status',
@@ -146,9 +147,9 @@ export const GET = route(
         .limit(200)
         .execute(),
       // Payments of either kind that this person recorded, when they see only their own (own-records.ts).
-      ownedBy(db
+      db
         .selectFrom('payments')
-        .leftJoin('bank_accounts', 'bank_accounts.id', 'payments.bank_account_id'), 'payments.created_by_user_id')
+        .leftJoin('bank_accounts', 'bank_accounts.id', 'payments.bank_account_id')
         .select([
           'payments.id', 'payments.number', 'payments.kind', 'payments.payment_date',
           'payments.mode', 'payments.status', 'payments.amount', 'payments.tds_amount',

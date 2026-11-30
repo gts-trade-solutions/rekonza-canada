@@ -26,7 +26,7 @@ import { fyLabelFor } from './sales';
 import { checkCashBalance, checkCashPayment, checkCashReceipt, checkSegregation } from './guards';
 import { voidReason, voidStamp } from './void-reason';
 import { bankLineMatched, plain, recordDeletion, reverseForChange, unlinkDocument } from './doc-delete';
-import { ownedBy } from '../own-records';
+import { assertOwned, ownedBy } from '../own-records';
 import { assertOwnedRow } from '../own-rows';
 
 export type PaymentMode =
