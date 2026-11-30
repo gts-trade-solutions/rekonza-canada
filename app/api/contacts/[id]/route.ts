@@ -8,6 +8,7 @@ import { parseSections } from '@/lib/tax/tds';
 import { vendorFyTaxable } from '@/lib/server/services/purchases';
 import { outstandingBeyondDocuments } from '@/lib/server/services/party-outstanding';
 import { zohoFields } from '@/lib/server/services/contact-fields';
+import { ownedBy } from '@/lib/server/own-records';
 
 /**
  * One party, with the running story of its account.
@@ -45,10 +46,11 @@ export const GET = route(
           .select(sql<string>`COALESCE(SUM(total - amount_paid), 0)`.as('v'))
           .where('org_id', '=', orgId).where('customer_id', '=', id)
           .where('status', 'not in', ['draft', 'void']).executeTakeFirst(),
-        db.selectFrom('bills')
+        // What this person owes the vendor on the bills they recorded, when they see only their own (own-records.ts).
+        ownedBy(db.selectFrom('bills')
           .select(sql<string>`COALESCE(SUM(total - amount_paid), 0)`.as('v'))
           .where('org_id', '=', orgId).where('vendor_id', '=', id)
-          .where('status', 'not in', ['draft', 'void']).executeTakeFirst(),
+          .where('status', 'not in', ['draft', 'void']), 'created_by_user_id').executeTakeFirst(),
         db.transaction().execute((trx) => vendorFyTaxable(trx, orgId, id, today)),
         // Opening bills and journals (a Tally import's vouchers among them) owe too.
         outstandingBeyondDocuments(db, orgId, [id]).then((m) => m.get(id)),
@@ -77,12 +79,13 @@ export const GET = route(
     // Zoho's "Unused Credits" (advances and open credit notes or vendor credits) and the portal's state.
     const [unused, portal] = await Promise.all([
       Promise.all([
-        db.selectFrom('payments').select(['kind', sql<string>`COALESCE(SUM(unapplied_amount), 0)`.as('amt')])
-          .where('org_id', '=', orgId).where('contact_id', '=', id).where('status', '<>', 'void').groupBy('kind').execute(),
+        // Each figure from the person's own documents when they see only their own (own-records.ts).
+        ownedBy(db.selectFrom('payments').select(['kind', sql<string>`COALESCE(SUM(unapplied_amount), 0)`.as('amt')])
+          .where('org_id', '=', orgId).where('contact_id', '=', id).where('status', '<>', 'void'), 'created_by_user_id').groupBy('kind').execute(),
         db.selectFrom('credit_notes').select(sql<string>`COALESCE(SUM(total - applied_amount), 0)`.as('amt'))
           .where('org_id', '=', orgId).where('customer_id', '=', id).where('status', '=', 'open').executeTakeFirst(),
-        db.selectFrom('vendor_credits').select(sql<string>`COALESCE(SUM(total - applied_amount), 0)`.as('amt'))
-          .where('org_id', '=', orgId).where('vendor_id', '=', id).where('status', '=', 'open').executeTakeFirst(),
+        ownedBy(db.selectFrom('vendor_credits').select(sql<string>`COALESCE(SUM(total - applied_amount), 0)`.as('amt'))
+          .where('org_id', '=', orgId).where('vendor_id', '=', id).where('status', '=', 'open'), 'created_by_user_id').executeTakeFirst(),
       ]),
       db.selectFrom('portal_access').select('id').where('org_id', '=', orgId).where('contact_id', '=', id)
         .where('revoked_at', 'is', null).where('expires_at', '>', new Date()).executeTakeFirst(),
@@ -102,8 +105,8 @@ export const GET = route(
       ? await Promise.all([
         db.selectFrom('invoices').select(sql<string>`COALESCE(SUM(total - amount_paid), 0)`.as('v'))
           .where('org_id', '=', orgId).where('customer_id', '=', linkedRow.id).where('status', 'not in', ['draft', 'void']).executeTakeFirst(),
-        db.selectFrom('bills').select(sql<string>`COALESCE(SUM(total - amount_paid), 0)`.as('v'))
-          .where('org_id', '=', orgId).where('vendor_id', '=', linkedRow.id).where('status', 'not in', ['draft', 'void']).executeTakeFirst(),
+        ownedBy(db.selectFrom('bills').select(sql<string>`COALESCE(SUM(total - amount_paid), 0)`.as('v'))
+          .where('org_id', '=', orgId).where('vendor_id', '=', linkedRow.id).where('status', 'not in', ['draft', 'void']), 'created_by_user_id').executeTakeFirst(),
       ])
       : null;
     const pct = priceList ? Number(priceList.percent) : 0;
@@ -122,21 +125,23 @@ export const GET = route(
         .orderBy('id', 'desc')
         .limit(200)
         .execute(),
-      !seePurchases ? [] : db
+      // The vendor's bills that this person recorded, when they see only their own (own-records.ts).
+      !seePurchases ? [] : ownedBy(db
         .selectFrom('bills')
         .select([
           'id', 'internal_no', 'vendor_invoice_no', 'bill_date', 'due_date', 'status',
           'subtotal', 'total', 'amount_paid',
-        ])
+        ]), 'created_by_user_id')
         .where('org_id', '=', orgId)
         .where('vendor_id', '=', id)
         .orderBy('bill_date', 'desc')
         .orderBy('id', 'desc')
         .limit(200)
         .execute(),
-      db
+      // Payments of either kind that this person recorded, when they see only their own (own-records.ts).
+      ownedBy(db
         .selectFrom('payments')
-        .leftJoin('bank_accounts', 'bank_accounts.id', 'payments.bank_account_id')
+        .leftJoin('bank_accounts', 'bank_accounts.id', 'payments.bank_account_id'), 'payments.created_by_user_id')
         .select([
           'payments.id', 'payments.number', 'payments.kind', 'payments.payment_date',
           'payments.mode', 'payments.status', 'payments.amount', 'payments.tds_amount',

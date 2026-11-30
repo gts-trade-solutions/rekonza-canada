@@ -1,5 +1,6 @@
 import { db } from '@/lib/server/db';
-import { route, idParam, badRequest, forbidden } from '@/lib/server/http';
+import { route, idParam, badRequest, forbidden, ApiError } from '@/lib/server/http';
+import { COMPANY_WIDE_MESSAGE, ownerScope } from '@/lib/server/own-records';
 import { hasPermission } from '@/lib/rbac';
 import { partyStatement, type StatementSide } from '@/lib/server/reports/party-statement';
 
@@ -19,6 +20,12 @@ export const GET = route(async ({ orgId, role, params, req }) => {
   if (!hasPermission(role, side === 'customer' ? 'sales' : 'purchases', 'view')) {
     throw forbidden(side === 'customer' ? 'You cannot see customer accounts.' : 'You cannot see vendor accounts.');
   }
+  // A statement of account is the party's ledger: every document and journal
+  // with them, whoever raised it, and a running balance that only makes sense
+  // whole. Like the other ledgers it opens only for an admin or someone who
+  // sees all records (own-records.ts); a restricted person's own documents
+  // with the party are on its page.
+  if (ownerScope() !== null) throw new ApiError(403, COMPANY_WIDE_MESSAGE, 'company_wide');
   const from = url.searchParams.get('from') ?? '';
   const to = url.searchParams.get('to') ?? '';
   if (!DATE.test(from) || !DATE.test(to) || from > to) throw badRequest('Give a from and to date, from first.');

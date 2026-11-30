@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { db } from '@/lib/server/db';
-import { route, body, query, asId, forbidden } from '@/lib/server/http';
+import { route, body, query, asId, forbidden, ApiError } from '@/lib/server/http';
+import { COMPANY_WIDE_MESSAGE, ownerScope } from '@/lib/server/own-records';
 import { hasPermission } from '@/lib/rbac';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import { documentRecipients, mailStatus, siteUrl } from '@/lib/server/mail/mailer';
@@ -85,6 +86,8 @@ export const POST = route(async ({ orgId, user, role, req }) => {
     return { to: r.to };
   }
   if (!hasPermission(role, input.side === 'customer' ? 'sales' : 'purchases', 'view')) throw forbidden('You cannot see that account.');
+  // A statement is the party's whole ledger: company-wide, as on screen (contacts/[id]/statement).
+  if (ownerScope() !== null) throw new ApiError(403, COMPANY_WIDE_MESSAGE, 'company_wide');
   const r = await emailStatement(orgId, user.userId, Number(input.contactId), input.side, input.from, input.to, { to: input.recipients, cc: input.cc, message: input.message, baseUrl });
   await logAudit({ orgId, actorUserId: user.userId, actorName: user.name, action: 'send', targetType: 'contact', targetId: Number(input.contactId), detail: `Statement ${input.from} to ${input.to} emailed to ${r.to.join(', ')}`, ...auditMeta(req) });
   return { to: r.to };

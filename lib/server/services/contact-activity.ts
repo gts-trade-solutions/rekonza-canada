@@ -2,6 +2,7 @@ import { sql } from 'kysely';
 import type { Executor } from '@/lib/server/db';
 import { asId } from '@/lib/server/http';
 import { toPaiseFromSql } from '@/lib/server/money-sql';
+import { ownedBy, ownerScope } from '@/lib/server/own-records';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // A customer's or vendor's record, as Zoho shows it beyond the master: the
@@ -124,29 +125,31 @@ export async function contactTransactions(
     );
   }
   if (sides.purchases) {
+    // A vendor's documents follow their creator: someone who sees only their
+    // own records sees the ones they raised (own-records.ts).
     const [me, bills, pay, exp, recur, po, vc, jv] = await Promise.all([
       ex.selectFrom('contacts').select('display_name').where('id', '=', id).where('org_id', '=', orgId).executeTakeFirst(),
-      ex.selectFrom('bills').select(['id', 'internal_no', 'vendor_invoice_no', 'bill_date', 'due_date', 'total', 'amount_paid', 'status'])
+      ownedBy(ex.selectFrom('bills').select(['id', 'internal_no', 'vendor_invoice_no', 'bill_date', 'due_date', 'total', 'amount_paid', 'status']), 'created_by_user_id')
         .where('org_id', '=', orgId).where('vendor_id', '=', id).orderBy('bill_date', 'desc').orderBy('id', 'desc').limit(LIMIT).execute(),
-      ex.selectFrom('payments').select(['id', 'number', 'payment_date', 'mode', 'reference', 'amount', 'unapplied_amount', 'status'])
+      ownedBy(ex.selectFrom('payments').select(['id', 'number', 'payment_date', 'mode', 'reference', 'amount', 'unapplied_amount', 'status']), 'created_by_user_id')
         .where('org_id', '=', orgId).where('contact_id', '=', id).where('kind', '=', 'made').orderBy('payment_date', 'desc').limit(LIMIT).execute(),
       // The vendor's expenses, with what Zoho shows of each: the account, the
       // bank it was paid from, and the customer it is billed on to.
-      ex.selectFrom('expenses as e').innerJoin('accounts as a', 'a.id', 'e.account_id')
+      ownedBy(ex.selectFrom('expenses as e').innerJoin('accounts as a', 'a.id', 'e.account_id')
         .leftJoin('bank_accounts as b', 'b.id', 'e.paid_through_bank_account_id')
         .leftJoin('contacts as cu', 'cu.id', 'e.billable_customer_id')
-        .leftJoin('invoices as i', 'i.id', 'e.billed_invoice_id')
+        .leftJoin('invoices as i', 'i.id', 'e.billed_invoice_id'), 'e.created_by_user_id')
         .select(['e.id', 'e.number', 'e.expense_date', 'e.total', 'e.status', 'e.is_billable', 'e.billed_invoice_id', 'e.receipt_file_id',
           'a.name as account', 'b.name as paid_through', 'cu.display_name as customer', 'i.number as invoice_number'])
         .where('e.org_id', '=', orgId).where('e.vendor_id', '=', id).orderBy('e.expense_date', 'desc').limit(LIMIT).execute(),
-      ex.selectFrom('recurring_purchases').select(['id', 'kind', 'profile_name', 'frequency', 'next_run', 'last_generated_at', 'is_active', 'end_date', 'template'])
+      ownedBy(ex.selectFrom('recurring_purchases').select(['id', 'kind', 'profile_name', 'frequency', 'next_run', 'last_generated_at', 'is_active', 'end_date', 'template']), 'created_by_user_id')
         .where('org_id', '=', orgId).where('vendor_id', '=', id).limit(LIMIT).execute(),
-      ex.selectFrom('purchase_orders').select(['id', 'number', 'order_date', 'expected_date', 'total', 'status'])
+      ownedBy(ex.selectFrom('purchase_orders').select(['id', 'number', 'order_date', 'expected_date', 'total', 'status']), 'created_by_user_id')
         .where('org_id', '=', orgId).where('vendor_id', '=', id).orderBy('order_date', 'desc').limit(LIMIT).execute(),
-      ex.selectFrom('vendor_credits as v').leftJoin('bills as bl', 'bl.id', 'v.against_bill_id')
+      ownedBy(ex.selectFrom('vendor_credits as v').leftJoin('bills as bl', 'bl.id', 'v.against_bill_id'), 'v.created_by_user_id')
         .select(['v.id', 'v.number', 'v.credit_date', 'v.total', 'v.applied_amount', 'v.status', 'bl.vendor_invoice_no', 'bl.internal_no'])
         .where('v.org_id', '=', orgId).where('v.vendor_id', '=', id).orderBy('v.credit_date', 'desc').limit(LIMIT).execute(),
-      ex.selectFrom('journal_entries as je').innerJoin('journal_lines as jl', 'jl.entry_id', 'je.id')
+      ownedBy(ex.selectFrom('journal_entries as je').innerJoin('journal_lines as jl', 'jl.entry_id', 'je.id'), 'je.posted_by_user_id')
         .select(['je.id', 'je.entry_no', 'je.entry_date', 'je.memo', sql<string>`SUM(jl.debit)`.as('debit'), sql<string>`SUM(jl.credit)`.as('credit')])
         .where('je.org_id', '=', orgId).where('jl.contact_id', '=', id).where('je.source_type', 'in', ['manual', 'recurring', 'write_off'])
         .groupBy(['je.id', 'je.entry_no', 'je.entry_date', 'je.memo']).orderBy('je.entry_date', 'desc').limit(LIMIT).execute(),
@@ -230,10 +233,13 @@ export async function contactIncome(
   const [ly, lm] = last.split('-').map(Number);
   const to = new Date(Date.UTC(ly, lm, 0)).toISOString().slice(0, 10);
   let rows: { m: string; v: string }[];
+  // The chart adds up only the person's own documents when they see only their own (own-records.ts).
+  const scope = ownerScope();
+  const mine = scope === null ? sql`1 = 1` : sql`created_by_user_id = ${scope}`;
   if (basis === 'cash') {
     ({ rows } = await sql<{ m: string; v: string }>`
       SELECT DATE_FORMAT(payment_date, '%Y-%m') AS m, SUM(amount) AS v FROM payments
-       WHERE org_id = ${orgId} AND contact_id = ${id} AND kind = ${side === 'customer' ? 'received' : 'made'} AND status <> 'void' AND payment_date >= ${from} AND payment_date <= ${to}
+       WHERE org_id = ${orgId} AND contact_id = ${id} AND kind = ${side === 'customer' ? 'received' : 'made'} AND status <> 'void' AND payment_date >= ${from} AND payment_date <= ${to} AND ${mine}
        GROUP BY m`.execute(ex));
   } else if (side === 'customer') {
     ({ rows } = await sql<{ m: string; v: string }>`
@@ -243,7 +249,7 @@ export async function contactIncome(
   } else {
     ({ rows } = await sql<{ m: string; v: string }>`
       SELECT DATE_FORMAT(bill_date, '%Y-%m') AS m, SUM(subtotal) AS v FROM bills
-       WHERE org_id = ${orgId} AND vendor_id = ${id} AND status NOT IN ('draft', 'void') AND bill_date >= ${from} AND bill_date <= ${to}
+       WHERE org_id = ${orgId} AND vendor_id = ${id} AND status NOT IN ('draft', 'void') AND bill_date >= ${from} AND bill_date <= ${to} AND ${mine}
        GROUP BY m`.execute(ex));
   }
   const by = new Map(rows.map((r) => [r.m, toPaiseFromSql(r.v)]));

@@ -14,6 +14,7 @@ import { ZOHO_COLUMNS, zohoFields } from '@/lib/server/services/contact-fields';
 import { outstandingBeyondDocuments } from '@/lib/server/services/party-outstanding';
 import { stockPosition } from '@/lib/server/reports/stock';
 import { addOpeningDocument, booksStartDate } from '@/lib/server/services/opening-balances';
+import { ownedBy } from '@/lib/server/own-records';
 
 const ListQuery = z.object({
   kind: z.enum(['customer', 'vendor', 'both', 'all']).optional(),
@@ -93,13 +94,14 @@ export const GET = route(
             .where('status', 'not in', ['draft', 'void'])
             .groupBy('customer_id')
             .execute(),
-          db
+          // What this person owes on the bills they recorded, when they see only their own (own-records.ts).
+          ownedBy(db
             .selectFrom('bills')
             .select([
               'vendor_id as id',
               sql<string>`COALESCE(SUM(total - amount_paid), 0)`.as('due'),
               sql<string>`COUNT(*)`.as('n'),
-            ])
+            ]), 'created_by_user_id')
             .where('org_id', '=', orgId)
             .where('vendor_id', 'in', ids)
             .where('status', 'not in', ['draft', 'void'])
@@ -118,16 +120,17 @@ export const GET = route(
     const today = new Date().toISOString().slice(0, 10);
     const [unusedPay, unusedCn, unusedVc, overdueAr, overdueAp, portal] = ids.length
       ? await Promise.all([
-          db.selectFrom('payments').select(['contact_id as id', 'kind', sql<string>`COALESCE(SUM(unapplied_amount), 0)`.as('amt')])
+          // Each figure from the person's own documents when they see only their own (own-records.ts).
+          ownedBy(db.selectFrom('payments').select(['contact_id as id', 'kind', sql<string>`COALESCE(SUM(unapplied_amount), 0)`.as('amt')]), 'created_by_user_id')
             .where('org_id', '=', orgId).where('contact_id', 'in', ids).where('status', '<>', 'void').groupBy(['contact_id', 'kind']).execute(),
           db.selectFrom('credit_notes').select(['customer_id as id', sql<string>`COALESCE(SUM(total - applied_amount), 0)`.as('amt')])
             .where('org_id', '=', orgId).where('customer_id', 'in', ids).where('status', '=', 'open').groupBy('customer_id').execute(),
-          db.selectFrom('vendor_credits').select(['vendor_id as id', sql<string>`COALESCE(SUM(total - applied_amount), 0)`.as('amt')])
+          ownedBy(db.selectFrom('vendor_credits').select(['vendor_id as id', sql<string>`COALESCE(SUM(total - applied_amount), 0)`.as('amt')]), 'created_by_user_id')
             .where('org_id', '=', orgId).where('vendor_id', 'in', ids).where('status', '=', 'open').groupBy('vendor_id').execute(),
           db.selectFrom('invoices').select('customer_id as id').distinct()
             .where('org_id', '=', orgId).where('customer_id', 'in', ids).where('status', 'not in', ['draft', 'void'])
             .where('due_date', '<', today).where(sql<boolean>`total > amount_paid`).execute(),
-          db.selectFrom('bills').select('vendor_id as id').distinct()
+          ownedBy(db.selectFrom('bills').select('vendor_id as id').distinct(), 'created_by_user_id')
             .where('org_id', '=', orgId).where('vendor_id', 'in', ids).where('status', 'not in', ['draft', 'void'])
             .where('due_date', '<', today).where(sql<boolean>`total > amount_paid`).execute(),
           db.selectFrom('portal_access').select('contact_id as id').distinct()

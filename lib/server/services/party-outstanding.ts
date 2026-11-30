@@ -5,6 +5,7 @@ import type { Executor } from '../db';
 import type { Paise } from '../../types';
 import { toPaiseFromSql } from '../money-sql';
 import { CODE } from '../ledger/chart-of-accounts';
+import { ownerScope } from '../own-records';
 
 /**
  * Journals that reach a party's account with no invoice or bill behind them:
@@ -34,7 +35,10 @@ export async function outstandingBeyondDocuments(
   contactIds: number[],
 ): Promise<Map<number, BeyondDocuments>> {
   const out = new Map<number, BeyondDocuments>();
-  if (!contactIds.length) return out;
+  // Opening bills and journals have no creator document, so someone who sees
+  // only their own records does not count them (own-records.ts): their
+  // figures are their own documents' and nothing else.
+  if (!contactIds.length || ownerScope() !== null) return out;
   const of = (id: number) => {
     let v = out.get(id);
     if (!v) out.set(id, (v = { receivablePaise: 0, payablePaise: 0 }));
