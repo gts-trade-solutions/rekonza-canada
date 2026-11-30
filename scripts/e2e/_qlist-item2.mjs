@@ -70,7 +70,10 @@ export async function item2(t, { FRESH }) {
 
   // ── Item 4: the item list finds it by its SAC.
   await go('/sales/items');
-  await page.getByPlaceholder('Search item, SKU or HSN…').fill('998311');
+  // A page-level list hands its search to the top bar (Zoho's "Search in Items"); a list inside a page keeps its own box.
+  const ownBox = page.getByPlaceholder('Search item, SKU or HSN…');
+  if (await ownBox.count()) await ownBox.fill('998311');
+  else await page.locator('header input[placeholder^="Search"]').first().fill('998311');
   await idle(400);
   check('item 4: the item list finds the service by its SAC 998311', (await page.getByText(`Consulting retainer ${tag}`).count()) > 0);
   await shot('item2-item-list-by-sac');
