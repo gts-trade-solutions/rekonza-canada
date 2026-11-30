@@ -2,17 +2,18 @@ import { z } from 'zod';
 import { db, transaction } from '@/lib/server/db';
 import { route, body, query, asId } from '@/lib/server/http';
 import { logAudit, auditMeta } from '@/lib/server/audit';
-import { assertOwnedRow } from '@/lib/server/own-guard';
+import { assertDecidable } from '@/lib/server/services/approvals';
 import { allocateLandedCost, chargeLines, goodsLines, listLandedCosts, removeLandedCost } from '@/lib/server/services/landed-cost';
 
 // Landed cost on a bill's goods (services/landed-cost.ts): what it carries,
 // the charges with something left to spread, and spreading or taking one off.
 
 export const GET = route(
-  async ({ orgId, req }) => {
+  async ({ orgId, role, req }) => {
     const q = query(req, z.object({ billId: z.coerce.number().int().positive() }));
-    // The landed costs of someone else's bill are "not found" to a person who sees only their own (own-records.ts).
-    await assertOwnedRow(db, 'bills', orgId, q.billId, 'bill');
+    // The landed costs of someone else's bill are "not found" to a person who
+    // sees only their own (own-records.ts), unless the bill waits for their approval.
+    await assertDecidable(db, orgId, role, 'bill', q.billId);
     const [goods, allocations, charges] = await Promise.all([goodsLines(db, orgId, q.billId), listLandedCosts(db, orgId, q.billId), chargeLines(db, orgId)]);
     return { goods, allocations, charges };
   },

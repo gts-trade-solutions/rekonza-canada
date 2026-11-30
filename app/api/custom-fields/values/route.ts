@@ -6,6 +6,7 @@ import { logAudit, auditMeta } from '@/lib/server/audit';
 import { CUSTOM_FIELD_ENTITIES, getValues, setValues, type CustomFieldEntity } from '@/lib/server/services/custom-fields';
 import type { RoleName } from '@/lib/types';
 import { assertOwnedRow } from '@/lib/server/own-guard';
+import { assertDecidable } from '@/lib/server/services/approvals';
 
 // A record's custom field values. Reading or changing them needs the rights
 // on the record itself: a customer's are sales', a bill's purchasing's.
@@ -25,9 +26,11 @@ async function check(orgId: number, role: RoleName, entity: CustomFieldEntity, i
   if (!found) throw notFound('That record does not exist.');
   // A document's fields follow the document: someone else's is "not found" to
   // a person who sees only their own (own-records.ts). Customers, vendors and
-  // items are shared, so theirs stay open.
+  // items are shared, so theirs stay open. An approver reads the fields of an
+  // invoice or bill waiting for their decision (the approver's exception).
   const table = TABLE[entity];
-  if (table !== 'contacts' && table !== 'items') await assertOwnedRow(db, table, orgId, id, 'record');
+  if (action === 'view' && (entity === 'bill' || entity === 'invoice')) await assertDecidable(db, orgId, role, entity, id);
+  else if (table !== 'contacts' && table !== 'items') await assertOwnedRow(db, table, orgId, id, 'record');
 }
 
 export const GET = route(async ({ orgId, role, req }) => {

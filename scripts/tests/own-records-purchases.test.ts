@@ -229,7 +229,7 @@ test('every purchase and stock route checks the creator: lists narrow, by-id met
     handlers.forEach((h, i) => assert.match(h.split(/\n\);?\n/)[0], /assertOwned(Row)?\(/, `${p} method ${i + 1} checks the creator`));
   }
   for (const p of ['purchase-documents/route.ts', 'goods-receipts/route.ts', 'bills-of-entry/route.ts', 'recurring-purchases/route.ts', 'stock-transfers/route.ts', 'manufacturing/route.ts', 'payments/route.ts', 'landed-costs/route.ts', 'order-lines/route.ts', 'print/[kind]/[id]/route.ts', 'clone/route.ts', 'share/route.ts', 'email/route.ts']) {
-    assert.match(src(p), /assertOwned(Row|Document)?\(/, `${p} checks the creator of the record it acts on`);
+    assert.match(src(p), /assertOwned(Row|Document)?\(|assertDecidable\(/, `${p} checks the creator of the record it acts on`);
   }
 });
 
