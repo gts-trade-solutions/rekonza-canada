@@ -38,7 +38,7 @@ function Shell({ children }: { children: React.ReactNode }) {
       {settings ? <SettingsTopbar /> : <Topbar />}
       <div className="flex min-h-0 flex-1 print:block">
         {!settings && (
-          <aside className={cn('hidden shrink-0 transition-[width] duration-150 lg:block no-print', folded ? 'w-[72px]' : 'w-[220px]')}>
+          <aside className={cn('relative hidden shrink-0 transition-[width] duration-150 lg:block no-print', folded ? 'w-[72px]' : 'w-[220px]')}>
             <Suspense><Sidebar /></Suspense>
           </aside>
         )}

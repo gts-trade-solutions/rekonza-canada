@@ -153,8 +153,13 @@ export function Sidebar({ onNavigate, forceExpanded = false }: { onNavigate?: ()
   const role = useAppStore((s) => s.session?.role);
   const counts = useBadgeCounts();
   const railFolded = useNavCollapsed();
-  // The phone drawer is always the full menu.
-  const folded = railFolded && !forceExpanded;
+  // The client's ask (2026-11-30): the folded rail opens out to the full menu while the
+  // mouse is over it, over the page (the page does not move), and folds back when the
+  // mouse leaves or a page is chosen. A touch screen has no hover and keeps the rail's
+  // menus. The phone drawer is always the full menu.
+  const [peeking, setPeeking] = useState(false);
+  const peek = railFolded && !forceExpanded && peeking;
+  const folded = railFolded && !forceExpanded && !peek;
 
   const policies = useApi(() => api.get<{ features: Partial<Record<FeatureKey, boolean>> }>('/api/settings/policies').catch(() => ({ features: {} as Partial<Record<FeatureKey, boolean>> })), [role]);
   // A part the book has switched off leaves the menu (Settings → Policies).
@@ -252,15 +257,22 @@ export function Sidebar({ onNavigate, forceExpanded = false }: { onNavigate?: ()
 
   return (
     <div
-      className="flex h-full flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground"
+      className={cn(
+        'flex h-full flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground',
+        // Opened by hover: the full menu laid over the page, beside the 72px rail it came from.
+        peek && 'absolute inset-y-0 left-0 z-40 w-[220px] shadow-xl',
+      )}
+      onPointerEnter={(e) => { if (railFolded && !forceExpanded && e.pointerType === 'mouse') setPeeking(true); }}
+      onPointerLeave={(e) => { if (e.pointerType === 'mouse') setPeeking(false); }}
       onClick={(e) => {
         // Choosing a page from it folds it (a link, here or in a rail group's menu; a group's own
         // heading only opens its list). The phone drawer closes by onNavigate instead.
-        if (!forceExpanded && (e.target as HTMLElement).closest('a[href]')) setNavCollapsed(true);
+        if (!forceExpanded && (e.target as HTMLElement).closest('a[href]')) { setNavCollapsed(true); setPeeking(false); }
         onNavigate?.();
       }}
       data-slot="sidebar"
       data-folded={folded ? '1' : undefined}
+      data-peek={peek ? '1' : undefined}
     >
       <nav className={cn('thin-scroll flex-1 overflow-y-auto overflow-x-hidden pb-4 pt-4', folded ? 'space-y-1 px-1.5' : 'space-y-1.5')}>
         {top.map((item) =>
@@ -299,13 +311,14 @@ export function Sidebar({ onNavigate, forceExpanded = false }: { onNavigate?: ()
           <div className={cn('flex', folded ? 'justify-center' : 'justify-end')}>
             <button
               type="button"
-              aria-label={folded ? 'Expand the menu' : 'Collapse the menu'}
-              title={folded ? 'Expand' : 'Collapse'}
-              onClick={(e) => { e.stopPropagation(); toggleNav(); }}
+              // Opened by hover, it is still folded: this keeps it open.
+              aria-label={railFolded ? 'Expand the menu' : 'Collapse the menu'}
+              title={railFolded ? (peek ? 'Keep it open' : 'Expand') : 'Collapse'}
+              onClick={(e) => { e.stopPropagation(); setPeeking(false); toggleNav(); }}
               data-slot="nav-fold"
               className="grid h-8 w-10 place-items-center rounded-md text-sidebar-foreground/80 hover:bg-sidebar-accent"
             >
-              {folded ? <ChevronsRight className="size-4" /> : <ChevronsLeft className="size-4" />}
+              {railFolded ? <ChevronsRight className="size-4" /> : <ChevronsLeft className="size-4" />}
             </button>
           </div>
         </div>

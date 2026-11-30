@@ -144,17 +144,25 @@ await page.locator('[data-slot=sidebar] a[href="/sales/invoices"]').first().clic
 await page.waitForURL('**/sales/invoices');
 await page.waitForTimeout(400);
 check('Choosing a page from the menu folds it', Math.round((await box('aside'))?.width ?? 0) === 72);
-await page.locator('[data-slot=sidebar] button', { hasText: 'Purchases' }).hover();
-await page.waitForTimeout(600);
-const flyout = page.locator('[data-slot=popover-content] a[href="/purchases/bills"]');
-check("A rail group opens its screens beside the rail", await flyout.isVisible().catch(() => false));
-if (await flyout.isVisible().catch(() => false)) {
-  await flyout.click();
+// The folded rail opens out to the full menu while the mouse is over it, laid over the page.
+await page.locator('[data-slot=sidebar]').hover();
+await page.waitForTimeout(400);
+check('Hovering the folded rail opens the full menu over the page', (await page.locator('[data-slot=sidebar][data-peek="1"]').count()) === 1
+  && Math.round((await box('[data-slot=sidebar]'))?.width ?? 0) === 220 && Math.round((await box('aside'))?.width ?? 0) === 72);
+await page.locator('[data-slot=sidebar] button', { hasText: 'Purchases' }).first().click();
+await page.waitForTimeout(300);
+const fromPeek = page.locator('[data-slot=sidebar] a[href="/purchases/bills"]').first();
+check('…with its groups opening as in the full menu', await fromPeek.isVisible().catch(() => false));
+if (await fromPeek.isVisible().catch(() => false)) {
+  await fromPeek.click();
   await page.waitForURL('**/purchases/bills');
-  check('Choosing from the rail menu opens the screen', page.url().endsWith('/purchases/bills'));
+  check('Choosing from it opens the screen', page.url().endsWith('/purchases/bills'));
   await page.waitForTimeout(400);
-  check('…with the sidebar folded, as every page opens', Math.round((await box('aside'))?.width ?? 0) === 72);
+  check('…and it folds back to the rail at once', (await page.locator('[data-slot=sidebar][data-peek="1"]').count()) === 0 && Math.round((await box('aside'))?.width ?? 0) === 72);
 }
+await page.mouse.move(900, 500);
+await page.waitForTimeout(300);
+check('Leaving it folds it back', (await page.locator('[data-slot=sidebar][data-peek="1"]').count()) === 0);
 await page.getByRole('button', { name: 'Expand the menu' }).click();
 await page.waitForTimeout(400);
 check('The menu unfolds again', Math.round((await box('aside'))?.width ?? 0) === 220);
