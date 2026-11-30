@@ -149,22 +149,56 @@ export const OWN_REPORTS = new Set<string>([
 /**
  * API areas that add up everyone's work. A restricted user is refused them
  * (403 company_wide); the menu hides them. Matched against the path.
+ *
+ * Reviewed against every /api area (2026-11-30). Besides the statements,
+ * ledgers, GST, banking and payroll, these are here because each lists or
+ * totals everyone's documents at once and has no "own" view of its own:
+ * payment batches and bulk payments (one batch pays many people's bills), the
+ * duplicate-bill and exception registers (controls over everyone's bills),
+ * scheduled report files (whole-company reports the scheduler made outside
+ * any request), the stock reports and valuation, job work and ITC-04 (a GST
+ * return), the payment-reminder queue, inbound bank statements, and the
+ * settings backups (the whole book in one file).
+ *
+ * Deliberately NOT here, because a restricted person needs them to raise
+ * their own documents: the masters (/api/masters, contacts, items, item
+ * groups, price lists, HSN codes, tax rates, voucher types, cost centres,
+ * reporting tags, custom fields), the chart of accounts (its balances are
+ * left out for them: /api/accounts),
+ * numbering and settings reads, the GSTIN/company lookup, print, clone,
+ * share, email of their own documents (those check the document's creator),
+ * and /api/audit/output (it records their own prints and exports in the
+ * audit trail; refusing it would only lose those lines).
  */
 const COMPANY_WIDE: RegExp[] = [
   /^\/api\/(gst|banking|bank-statement|cash-book|cash-forecast|payroll|audit|integration-check|odata|bi|tally|period-close|year-end|opening-balances|fixed-assets|budgets|budget-plans|consolidated|insights|analytics|doubtful-debts|overdue-interest|msme-tracker|tds-returns|tds-certificates|itc-reversals|composition|compliance-calendar|status-review|checklist|controls|balance-confirmations|recurring-journals|transaction-locks|fx|webhooks|integrations|api-keys|billing|privacy|workflows|bulk-update)(\/|$)/,
+  /^\/api\/(payment-batches|payments\/bulk|duplicate-reviews|exceptions|report-schedules|report-files|job-work|reminders|inbound|inventory\/reports|settings\/backups)(\/|$)/,
   /^\/api\/reports\/(consolidated|custom|stock-reconciliation)(\/|$)/,
   /^\/api\/custom-reports(\/|$)/,
 ];
 
+/** Paths inside a company-wide area that every signed-in person still uses. */
+const ALWAYS_OPEN = new Set<string>([
+  // The output guard records each print and export in the audit trail.
+  '/api/audit/output',
+]);
+
 /**
  * Whether this request is for a company-wide screen. /api/reports is decided by
  * its report type: only OWN_REPORTS pass. The export of every module at once
- * (/api/export?module=all) is the whole book.
+ * (/api/export?module=all) is the whole book. A few shared lists turn
+ * company-wide only when asked for figures: the cost centres' profit and
+ * loss (from/to), and the
+ * collections workbench of everyone's overdue invoices (without a contactId;
+ * a customer page's follow-up notes stay open).
  */
 export function isCompanyWide(path: string, search: URLSearchParams): boolean {
+  if (ALWAYS_OPEN.has(path)) return false;
   if (COMPANY_WIDE.some((re) => re.test(path))) return true;
   if (path === '/api/reports') return !OWN_REPORTS.has(search.get('report') ?? '');
   if (path === '/api/export' && (search.get('module') ?? 'all') === 'all') return true;
+  if (path === '/api/cost-centres' && (search.has('from') || search.has('to'))) return true;
+  if (path === '/api/collections' && !search.has('contactId')) return true;
   return false;
 }
 

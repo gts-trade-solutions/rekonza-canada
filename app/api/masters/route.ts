@@ -1,5 +1,6 @@
 import { db } from '@/lib/server/db';
 import { route, asId } from '@/lib/server/http';
+import { ownerScope } from '@/lib/server/own-records';
 import { toPaiseFromSql } from '@/lib/server/money-sql';
 import { peekNumber, peekOrgNumber } from '@/lib/server/ledger/posting';
 import { fyLabelFor } from '@/lib/server/services/sales';
@@ -243,7 +244,9 @@ export const GET = route(
         accountLast4: b.account_last4,
         ifsc: b.ifsc,
         ledgerAccountId: asId(b.ledger_account_id),
-        openingBalancePaise: toPaiseFromSql(b.opening_balance),
+        // Banking is company-wide (lib/server/own-records.ts): someone who sees only
+        // their own records gets the account to pay from, not its figures.
+        openingBalancePaise: ownerScope() === null ? toPaiseFromSql(b.opening_balance) : 0,
         isPrimary: !!b.is_primary,
         feedConnected: !!b.feed_connected,
       })),

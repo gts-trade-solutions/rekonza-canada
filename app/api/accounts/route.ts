@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { sql } from 'kysely';
 import { db, transaction } from '@/lib/server/db';
+import { ownerScope } from '@/lib/server/own-records';
 import { route, body, query, asId, badRequest, conflict } from '@/lib/server/http';
 import { toPaiseFromSql } from '@/lib/server/money-sql';
 import { assertFresh } from '@/lib/server/concurrency';
@@ -44,8 +45,11 @@ export const GET = route(
       .execute();
 
     // Movement per account, so the screen can say which accounts are actually
-    // in use — and refuse to delete the ones that are.
-    const { rows: movement } = await sql<{ id: number; dr: string; cr: string; n: string }>`
+    // in use — and refuse to delete the ones that are. Not for someone who sees
+    // only their own records: an account's balance adds up everyone's entries
+    // (lib/server/own-records.ts), so they get the names to post to and no figures.
+    const hideFigures = ownerScope() !== null;
+    const { rows: movement } = hideFigures ? { rows: [] as { id: number; dr: string; cr: string; n: string }[] } : await sql<{ id: number; dr: string; cr: string; n: string }>`
       SELECT account_id AS id,
              COALESCE(SUM(debit), 0) AS dr,
              COALESCE(SUM(credit), 0) AS cr,
@@ -58,6 +62,7 @@ export const GET = route(
     const moveBy = new Map(movement.map((m) => [m.id, m]));
 
     return {
+      ...(hideFigures ? { figuresHidden: true } : {}),
       accounts: rows.map((a) => {
         const m = moveBy.get(a.id);
         const dr = toPaiseFromSql(m?.dr ?? '0');
