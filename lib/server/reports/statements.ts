@@ -515,6 +515,15 @@ export interface LedgerLine {
   creditPaise: Paise;
   runningPaise: Paise;
   contactName: string | null;
+  /**
+   * The document's own number and its reference, as Zoho's Transaction Summary
+   * prints them in its TRANSACTION# and REFERENCE# columns: an invoice's number
+   * and the customer's order number, a bill's internal number and the
+   * supplier's invoice number, a payment's number and its cheque or UTR
+   * reference. Null for an entry with no document behind it (a manual journal).
+   */
+  docNumber: string | null;
+  reference: string | null;
   /** This entry reverses another (an edit, a delete, an undone bank line): it is not edited by itself. */
   reversalOf: { entryId: string; entryNo: number } | null;
   /** This entry has been reversed already: editing or deleting it again would undo it twice. */
@@ -539,6 +548,47 @@ export const UNDONE_ENTRY = sql`(
   OR EXISTS (SELECT 1 FROM journal_entries og WHERE og.id = journal_entries.reversal_of_entry_id
            AND og.entry_date = journal_entries.entry_date)
 )`;
+
+/**
+ * Where each kind of entry's document keeps its number and its reference
+ * (Zoho's TRANSACTION# and REFERENCE#). Only documents that carry both or
+ * either are listed; anything else (a journal, a transfer) has neither.
+ */
+const DOC_REFS: Record<string, { table: string; number: string; reference: string | null }> = {
+  invoice: { table: 'invoices', number: 'number', reference: 'order_number' },
+  bill: { table: 'bills', number: 'internal_no', reference: 'vendor_invoice_no' },
+  credit_note: { table: 'credit_notes', number: 'number', reference: 'reference_number' },
+  credit_note_refund: { table: 'credit_notes', number: 'number', reference: 'reference_number' },
+  vendor_credit: { table: 'vendor_credits', number: 'number', reference: null },
+  vendor_credit_refund: { table: 'vendor_credits', number: 'number', reference: null },
+  payment_received: { table: 'payments', number: 'number', reference: 'reference' },
+  payment_made: { table: 'payments', number: 'number', reference: 'reference' },
+  expense: { table: 'expenses', number: 'number', reference: 'reference' },
+  retainer: { table: 'retainer_invoices', number: 'number', reference: 'reference' },
+  retainer_application: { table: 'retainer_invoices', number: 'number', reference: 'reference' },
+};
+
+/** Each document's number and reference, keyed `sourceType:sourceId`, one query per kind of document. */
+export async function documentRefs(
+  ex: Executor,
+  orgId: number,
+  rows: { sourceType: string; sourceId: number | null }[],
+): Promise<Map<string, { docNumber: string | null; reference: string | null }>> {
+  const wanted = new Map<string, Set<number>>();
+  for (const r of rows) {
+    if (!r.sourceId || !DOC_REFS[r.sourceType]) continue;
+    (wanted.get(r.sourceType) ?? wanted.set(r.sourceType, new Set()).get(r.sourceType)!).add(r.sourceId);
+  }
+  const out = new Map<string, { docNumber: string | null; reference: string | null }>();
+  for (const [type, ids] of wanted) {
+    const d = DOC_REFS[type];
+    const { rows: found } = await sql<{ id: number; num: string | null; ref: string | null }>`
+      SELECT id, ${sql.ref(d.number)} AS num, ${d.reference ? sql.ref(d.reference) : sql`NULL`} AS ref
+        FROM ${sql.table(d.table)} WHERE org_id = ${orgId} AND id IN (${sql.join([...ids])})`.execute(ex);
+    for (const f of found) out.set(`${type}:${f.id}`, { docNumber: f.num ?? null, reference: f.ref || null });
+  }
+  return out;
+}
 
 /** One account, in order, with a running balance — how an auditor reads it. */
 export async function generalLedger(
@@ -609,6 +659,10 @@ export async function generalLedger(
   const { missingSourceIds } = await import('./entry-refs');
   const sources = await missingSourceIds(ex, orgId, rows.map((r) => ({ entryId: r.entry_id, sourceType: r.source_type, sourceId: r.source_id })));
 
+  const refs = await documentRefs(ex, orgId, rows.map((r) => ({
+    sourceType: r.source_type, sourceId: r.source_id ? Number(r.source_id) : Number(sources.get(r.entry_id) ?? 0) || null,
+  })));
+
   let running = openingPaise;
   const lines: LedgerLine[] = rows.map((r) => {
     const debitPaise = toPaiseFromSql(r.debit);
@@ -626,6 +680,7 @@ export async function generalLedger(
       creditPaise,
       runningPaise: running,
       contactName: r.contact_name,
+      ...(refs.get(`${r.source_type}:${r.source_id ?? sources.get(r.entry_id) ?? ''}`) ?? { docNumber: null, reference: null }),
       reversalOf: r.reversal_of_entry_id ? { entryId: String(r.reversal_of_entry_id), entryNo: Number(r.reversal_of_no) } : null,
       reversedBy: r.reversed_by_id ? { entryId: String(r.reversed_by_id), entryNo: Number(r.reversed_by_no) } : null,
     };

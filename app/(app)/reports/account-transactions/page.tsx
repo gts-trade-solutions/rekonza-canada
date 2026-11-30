@@ -31,6 +31,8 @@ interface Row {
   accountCode: string;
   accountName: string;
   memo: string;
+  /** The customer or vendor: the line's own, else its entry's (the receivable or payable line of the same document). */
+  contact: string;
   sourceType: string;
   sourceId: string | null;
   debit: number;
@@ -42,6 +44,9 @@ interface Row {
 function flatten(d: JournalResponse): Row[] {
   const out: Row[] = [];
   for (const e of d.entries) {
+    // A sales or tax line carries no party of its own; the invoice's receivable line does. Every row
+    // of a document then says whose it is (the client, 2026-11-30: "customer and vendor name not reflected").
+    const party = e.lines.find((l) => l.contactName)?.contactName ?? '';
     for (const l of e.lines) {
       out.push({
         key: `${e.id}:${l.lineNo}`,
@@ -50,6 +55,7 @@ function flatten(d: JournalResponse): Row[] {
         accountCode: l.accountCode,
         accountName: l.accountName,
         memo: l.description ?? e.memo ?? '',
+        contact: l.contactName ?? party,
         sourceType: e.sourceType,
         sourceId: e.sourceId,
         debit: l.debitPaise,
@@ -75,6 +81,7 @@ const baseColumns: GridColumn<Row>[] = [
     csv: (r) => `${r.accountCode} ${r.accountName}`,
   },
   { key: 'memo', header: 'Narration', cell: (r) => <span className="text-xs">{r.memo}</span>, csv: (r) => r.memo },
+  { key: 'contact', header: 'Customer / vendor', cell: (r) => <span className="text-xs" data-slot="at-contact">{r.contact || '—'}</span>, csv: (r) => r.contact },
   {
     key: 'source', header: 'Source',
     cell: (r) =>

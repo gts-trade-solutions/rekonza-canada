@@ -100,6 +100,16 @@ let nextExport: { as: 'xlsx'; title: string } | { as: 'text'; delimiter: string 
 
 const NUMBER = /^-?\d+(\.\d+)?$/;
 
+/**
+ * What the Export menu is producing right now, read inside a report's onExport:
+ * a report that prints its own header block as rows (the General Ledger's
+ * company, basis and ledger name) leaves them out of a PDF, which prints the
+ * same lines above the table itself.
+ */
+export function exportingAs(): 'xlsx' | 'pdf' | 'text' | 'csv' {
+  return nextExport?.as ?? 'csv';
+}
+
 /** Download any table as CSV — or Excel, when chosen from the Export menu. */
 export function downloadCsv(filename: string, rows: (string | number)[][]) {
   if (!allowOutput('export', filename)) return;
