@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { transaction } from '@/lib/server/db';
+import { db, transaction } from '@/lib/server/db';
+import { assertOwnedDocument } from '@/lib/server/own-guard';
 import { route, body, asId, forbidden } from '@/lib/server/http';
 import { hasPermission } from '@/lib/rbac';
 import { logAudit, auditMeta } from '@/lib/server/audit';
@@ -13,6 +14,8 @@ export const POST = route(async ({ orgId, user, role, req }) => {
   const input = await body(req, z.object({ kind: z.enum(PRINT_KINDS as [PrintKind, ...PrintKind[]]), id: z.coerce.number().int().positive() }));
   const area = PRINT_SIDE[input.kind] === 'customer' ? 'sales' : 'purchases';
   if (!hasPermission(role, area, 'create', user.permissions ?? null)) throw forbidden(`Your role (${role}) cannot create in ${area}.`);
+  // Copying someone else's document: "not found" to a person who sees only their own (own-records.ts).
+  await assertOwnedDocument(db, orgId, input.kind, input.id);
   return transaction(async (trx) => {
     const made = await cloneDocument(trx, orgId, user.userId, input.kind, input.id);
     await logAudit({

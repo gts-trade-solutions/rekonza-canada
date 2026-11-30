@@ -1,4 +1,5 @@
-import { transaction } from '@/lib/server/db';
+import { db, transaction } from '@/lib/server/db';
+import { assertOwnedRow } from '@/lib/server/own-guard';
 import { route, body, idParam, asId } from '@/lib/server/http';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import { deleteBillOfEntry, updateBillOfEntry } from '@/lib/server/services/purchase-changes';
@@ -11,6 +12,7 @@ import { BillOfEntryBody, toBillOfEntryInput } from '@/lib/server/bill-of-entry-
 export const PUT = route(
   async ({ orgId, user, req, params }) => {
     const id = idParam(params);
+    await assertOwnedRow(db, 'bills_of_entry', orgId, id, 'bill of entry');
     const input = await body(req, BillOfEntryBody);
     const done = await transaction(async (trx) => {
       const made = await updateBillOfEntry(trx, orgId, user.userId, id, toBillOfEntryInput(input));
@@ -29,6 +31,7 @@ export const PUT = route(
 export const DELETE = route(
   async ({ orgId, user, req, params }) => {
     const id = idParam(params);
+    await assertOwnedRow(db, 'bills_of_entry', orgId, id, 'bill of entry');
     const reason = new URL(req.url).searchParams.get('reason');
     const done = await transaction(async (trx) => {
       const gone = await deleteBillOfEntry(trx, orgId, user.userId, id, reason);

@@ -1,4 +1,5 @@
-import { transaction } from '@/lib/server/db';
+import { db, transaction } from '@/lib/server/db';
+import { assertOwnedRow } from '@/lib/server/own-guard';
 import { route, body, idParam, asId } from '@/lib/server/http';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import { RecurringPurchaseBody } from '@/lib/server/recurring-purchase-input';
@@ -10,6 +11,7 @@ import { deleteRecurringPurchase, updateRecurringPurchase } from '@/lib/server/s
 export const PUT = route(
   async ({ orgId, user, req, params }) => {
     const id = idParam(params);
+    await assertOwnedRow(db, 'recurring_purchases', orgId, id, 'recurring profile');
     const input = await body(req, RecurringPurchaseBody);
     return transaction(async (trx) => {
       const r = await updateRecurringPurchase(trx, orgId, id, input);
@@ -27,6 +29,7 @@ export const PUT = route(
 export const DELETE = route(
   async ({ orgId, user, req, params }) => {
     const id = idParam(params);
+    await assertOwnedRow(db, 'recurring_purchases', orgId, id, 'recurring profile');
     const reason = new URL(req.url).searchParams.get('reason');
     return transaction(async (trx) => {
       const r = await deleteRecurringPurchase(trx, orgId, id);

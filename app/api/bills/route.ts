@@ -6,6 +6,7 @@ import { toPaiseFromSql } from '@/lib/server/money-sql';
 import { createBill } from '@/lib/server/services/purchases';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import { BillInput, toBillInput } from '@/lib/server/bill-input';
+import { ownedBy } from '@/lib/server/own-records';
 
 const ListQuery = z.object({
   from: z.string().optional(),
@@ -27,6 +28,10 @@ export const GET = route(
       .selectFrom('bills')
       .innerJoin('contacts', 'contacts.id', 'bills.vendor_id')
       .where('bills.org_id', '=', orgId);
+    // Someone who sees only their own records lists only the bills they
+    // recorded, and the footer adds up only those (own-records.ts). The
+    // payment screen's open-bill picker is this list, so it follows.
+    base = ownedBy(base, 'bills.created_by_user_id');
 
     if (q.from) base = base.where('bills.bill_date', '>=', q.from);
     if (q.to) base = base.where('bills.bill_date', '<=', q.to);

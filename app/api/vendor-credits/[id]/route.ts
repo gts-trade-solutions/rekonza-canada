@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { db, transaction } from '@/lib/server/db';
 import { route, body, idParam, asId } from '@/lib/server/http';
 import { logAudit, auditMeta } from '@/lib/server/audit';
+import { assertOwnedRow } from '@/lib/server/own-guard';
 import { deleteVendorCredit, updateVendorCredit, vendorCreditForEdit } from '@/lib/server/services/purchase-changes';
 
 const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a yyyy-mm-dd date.');
@@ -9,7 +10,11 @@ const toNum = (v: string | number | null | undefined) => (v === null || v === un
 
 /** One vendor credit as it was entered: what its Edit window opens with. */
 export const GET = route(
-  async ({ orgId, params }) => vendorCreditForEdit(db, orgId, idParam(params)),
+  async ({ orgId, params }) => {
+    // Someone else's vendor credit is "not found" to a person who sees only their own (own-records.ts).
+    await assertOwnedRow(db, 'vendor_credits', orgId, idParam(params), 'vendor credit');
+    return vendorCreditForEdit(db, orgId, idParam(params));
+  },
   { permission: { module: 'purchases', action: 'view' } },
 );
 
@@ -42,6 +47,7 @@ const EditInput = z.object({
 export const PUT = route(
   async ({ orgId, user, req, params }) => {
     const id = idParam(params);
+    await assertOwnedRow(db, 'vendor_credits', orgId, id, 'vendor credit');
     const input = await body(req, EditInput);
     const done = await transaction(async (trx) => {
       const made = await updateVendorCredit(trx, orgId, user.userId, id, {
@@ -69,6 +75,7 @@ export const PUT = route(
 export const DELETE = route(
   async ({ orgId, user, req, params }) => {
     const id = idParam(params);
+    await assertOwnedRow(db, 'vendor_credits', orgId, id, 'vendor credit');
     const reason = new URL(req.url).searchParams.get('reason');
     const done = await transaction(async (trx) => {
       const gone = await deleteVendorCredit(trx, orgId, user.userId, id, reason);

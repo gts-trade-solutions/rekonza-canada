@@ -5,14 +5,17 @@ import { toPaiseFromSql } from '@/lib/server/money-sql';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import { recordBillOfEntry, voidBillOfEntry } from '@/lib/server/services/bill-of-entry';
 import { BillOfEntryBody, toBillOfEntryInput } from '@/lib/server/bill-of-entry-input';
+import { ownedBy } from '@/lib/server/own-records';
+import { assertOwnedRow } from '@/lib/server/own-guard';
 
 // Bills of entry: what customs charged on goods imported (services/bill-of-entry.ts).
 
 export const GET = route(
   async ({ orgId }) => {
-    const rows = await db.selectFrom('bills_of_entry as e')
+    // Someone who sees only their own records lists only the entries they recorded (own-records.ts).
+    const rows = await ownedBy(db.selectFrom('bills_of_entry as e')
       .leftJoin('contacts as c', 'c.id', 'e.vendor_id').leftJoin('bills as b', 'b.id', 'e.bill_id')
-      .innerJoin('bank_accounts as k', 'k.id', 'e.paid_through_bank_account_id')
+      .innerJoin('bank_accounts as k', 'k.id', 'e.paid_through_bank_account_id'), 'e.created_by_user_id')
       .select(['e.id', 'e.boe_no', 'e.boe_date', 'e.port_code', 'e.assessable_value', 'e.customs_duty', 'e.igst', 'e.cess', 'e.itc_eligibility',
         'e.status', 'e.void_reason', 'e.bill_id', 'b.internal_no as bill_no', 'c.display_name as vendor_name', 'k.name as paid_through',
         'e.vendor_id', 'e.branch_id', 'e.duty_account_id', 'e.paid_through_bank_account_id', 'e.notes'])
@@ -54,6 +57,7 @@ export const POST = route(
 export const PATCH = route(
   async ({ orgId, user, req }) => {
     const input = await body(req, z.object({ action: z.literal('void'), id, reason: z.string().trim().max(300) }));
+    await assertOwnedRow(db, 'bills_of_entry', orgId, Number(input.id), 'bill of entry');
     await transaction(async (trx) => {
       await voidBillOfEntry(trx, orgId, user.userId, Number(input.id), input.reason);
       await logAudit({ trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'void', targetType: 'bill_of_entry', targetId: Number(input.id), detail: input.reason, reason: input.reason, ...auditMeta(req) });

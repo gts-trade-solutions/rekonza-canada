@@ -6,6 +6,8 @@ import { RecurringPurchaseBody, recurringPurchaseValues } from '@/lib/server/rec
 import { deleteRecurringPurchase } from '@/lib/server/services/recurring-purchases';
 import '@/lib/server/jobs/boot';
 import { logAudit, auditMeta } from '@/lib/server/audit';
+import { ownedBy } from '@/lib/server/own-records';
+import { assertOwnedRow } from '@/lib/server/own-guard';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Recurring bills and recurring expenses (services/recurring.ts).
@@ -26,6 +28,8 @@ export const GET = route(
       .selectAll('r')
       .select(['c.display_name as vendor_name', 'b.name as paid_through'])
       .where('r.org_id', '=', orgId);
+    // Someone who sees only their own records lists only the profiles they set up (own-records.ts).
+    q = ownedBy(q, 'r.created_by_user_id');
     if (kind) q = q.where('r.kind', '=', kind);
     const rows = await q.orderBy('r.next_run').execute();
     const today = new Date().toISOString().slice(0, 10);
@@ -101,6 +105,7 @@ export const PATCH = route(
   async ({ orgId, user, req }) => {
     const input = await body(req, ActionInput);
     const pid = Number(input.id);
+    await assertOwnedRow(db, 'recurring_purchases', orgId, pid, 'recurring profile');
     const profile = await db.selectFrom('recurring_purchases').select(['id', 'profile_name'])
       .where('id', '=', pid).where('org_id', '=', orgId).executeTakeFirst();
     if (!profile) throw badRequest('That profile does not exist.');
@@ -136,6 +141,7 @@ export const DELETE = route(
   async ({ orgId, user, req }) => {
     const { id: raw } = query(req, z.object({ id: z.string() }));
     const pid = Number(raw);
+    await assertOwnedRow(db, 'recurring_purchases', orgId, pid, 'recurring profile');
     return transaction(async (trx) => {
       const r = await deleteRecurringPurchase(trx, orgId, pid);
       await logAudit({

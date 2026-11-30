@@ -7,6 +7,8 @@ import { hasPermission } from '@/lib/rbac';
 import { toPaiseFromSql } from '@/lib/server/money-sql';
 import { receivePayment, makePayment, applyPayment, unapplyAllocation, voidPayment } from '@/lib/server/services/payments';
 import { logAudit, auditMeta } from '@/lib/server/audit';
+import { ownedBy } from '@/lib/server/own-records';
+import { assertOwnedRow } from '@/lib/server/own-guard';
 
 const ListQuery = z.object({
   kind: z.enum(['received', 'made']).optional(),
@@ -29,6 +31,8 @@ export const GET = route(
       .where('payments.org_id', '=', orgId);
 
     if (q.kind) base = base.where('payments.kind', '=', q.kind);
+    // Someone who sees only their own records lists only the payments they recorded, of either kind (own-records.ts).
+    base = ownedBy(base, 'payments.created_by_user_id');
     if (q.from) base = base.where('payments.payment_date', '>=', q.from);
     if (q.to) base = base.where('payments.payment_date', '<=', q.to);
     if (q.contactId) base = base.where('payments.contact_id', '=', Number(q.contactId));
@@ -204,6 +208,7 @@ export const PATCH = route(async ({ orgId, user, role, req }) => {
 
   if (input.action === 'void') {
     const paymentId = Number(input.paymentId);
+    await assertOwnedRow(db, 'payments', orgId, paymentId, 'payment');
     const p = await db.selectFrom('payments').select(['kind', 'number'])
       .where('id', '=', paymentId).where('org_id', '=', orgId).executeTakeFirst();
     if (!p) throw badRequest('That payment does not exist.');
@@ -231,6 +236,7 @@ export const PATCH = route(async ({ orgId, user, role, req }) => {
 
   if (input.action === 'apply') {
     const paymentId = Number(input.paymentId);
+    await assertOwnedRow(db, 'payments', orgId, paymentId, 'payment');
     const p = await db.selectFrom('payments').select(['kind', 'number'])
       .where('id', '=', paymentId).where('org_id', '=', orgId).executeTakeFirst();
     if (!p) throw badRequest('That payment does not exist.');
@@ -261,6 +267,7 @@ export const PATCH = route(async ({ orgId, user, role, req }) => {
     .where('payment_allocations.id', '=', allocationId).where('payment_allocations.org_id', '=', orgId)
     .executeTakeFirst();
   if (!a) throw badRequest('That application was not found.');
+  await assertOwnedRow(db, 'payments', orgId, Number(a.payment_id), 'payment');
   allowKind(role, a.kind, 'edit');
 
   const result = await transaction(async (trx) => {

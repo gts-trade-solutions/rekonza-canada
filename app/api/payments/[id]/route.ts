@@ -7,12 +7,15 @@ import { deletePayment, deletePaymentRefund, paymentRefunds, refundPayment, upda
 import { PaymentInput, toPaymentInput } from '@/lib/server/payment-input';
 import { hasPermission } from '@/lib/rbac';
 import { toPaiseFromSql } from '@/lib/server/money-sql';
+import { assertOwnedRow } from '@/lib/server/own-guard';
 
 // One payment: what it was, and every document it has been applied to, with
 // the date each was applied — which is what the Apply dialog shows and undoes.
 
 export const GET = route(async ({ orgId, role, params }) => {
   const id = idParam(params);
+  // Someone else's payment is "not found" to a person who sees only their own (own-records.ts).
+  await assertOwnedRow(db, 'payments', orgId, id, 'payment');
   const p = await db
     .selectFrom('payments')
     .innerJoin('contacts', 'contacts.id', 'payments.contact_id')
@@ -113,6 +116,8 @@ async function kindOf(orgId: number, id: number, role: Parameters<typeof hasPerm
 /** Zoho's Edit on a payment: taken off what it paid, reversed, and recorded again in place. */
 export const PUT = route(async ({ orgId, user, role, req, params }) => {
   const id = idParam(params);
+  // Someone else's payment is "not found" to a person who sees only their own (own-records.ts).
+  await assertOwnedRow(db, 'payments', orgId, id, 'payment');
   const input = await body(req, PaymentInput);
   const kind = await kindOf(orgId, id, role, 'edit');
   if (input.kind !== kind) throw badRequest('A receipt stays a receipt, and a payment made stays one.');
@@ -131,6 +136,8 @@ export const PUT = route(async ({ orgId, user, role, req, params }) => {
 /** Zoho's Delete on a payment: what it paid is owed again; its entry is reversed. */
 export const DELETE = route(async ({ orgId, user, role, req, params }) => {
   const id = idParam(params);
+  // Someone else's payment is "not found" to a person who sees only their own (own-records.ts).
+  await assertOwnedRow(db, 'payments', orgId, id, 'payment');
   const kind = await kindOf(orgId, id, role, 'void');
   const reason = new URL(req.url).searchParams.get('reason');
   const done = await transaction(async (trx) => {
@@ -159,6 +166,8 @@ const RefundInput = z.discriminatedUnion('action', [
 
 export const POST = route(async ({ orgId, user, role, req, params }) => {
   const id = idParam(params);
+  // Someone else's payment is "not found" to a person who sees only their own (own-records.ts).
+  await assertOwnedRow(db, 'payments', orgId, id, 'payment');
   const input = await body(req, RefundInput);
   const kind = await kindOf(orgId, id, role, input.action === 'refund' ? 'edit' : 'void');
   const area = kind === 'received' ? 'sales' : 'purchases';

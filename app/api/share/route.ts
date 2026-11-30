@@ -5,6 +5,7 @@ import { logAudit, auditMeta } from '@/lib/server/audit';
 import { createDocumentLink, createPayslipLink, createShareLink, listShareLinks, revokeDocumentLinks, revokePayslipLinks, revokeShareLinks } from '@/lib/server/services/sharing';
 import { PRINT_KINDS, PRINT_NOUN, PRINT_SIDE, type PrintKind } from '@/lib/print-doc';
 import { hasPermission } from '@/lib/rbac';
+import { assertOwnedDocument } from '@/lib/server/own-guard';
 
 // Links that open one invoice, one other document (a quote, an order, a
 // receipt …), or one payslip, without signing in: for sending it to the
@@ -33,6 +34,8 @@ export const POST = route(
       const d = input.document;
       const area = PRINT_SIDE[d.kind] === 'customer' ? 'sales' : 'purchases';
       if (!hasPermission(role, area, 'export')) throw forbidden(`Sharing a document needs the right to export in ${area}.`);
+      // Someone else's document: "not found" to a person who sees only their own (own-records.ts).
+      await assertOwnedDocument(db, orgId, d.kind, d.id);
       return transaction(async (trx) => {
         const proforma = d.kind === 'sales-order' && !!d.proforma;
         const link = await createDocumentLink(trx, orgId, user.userId, { kind: d.kind, id: d.id, days: input.days, proforma });
@@ -85,6 +88,7 @@ export const PATCH = route(
       const d = input.document;
       const area = PRINT_SIDE[d.kind] === 'customer' ? 'sales' : 'purchases';
       if (!hasPermission(role, area, 'edit')) throw forbidden(`Withdrawing links needs the right to edit in ${area}.`);
+      await assertOwnedDocument(db, orgId, d.kind, d.id);
       return transaction(async (trx) => {
         const n = await revokeDocumentLinks(trx, orgId, d.kind, d.id);
         await logAudit({ trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'update', targetType: d.kind, targetId: d.id, detail: `${n} link${n === 1 ? '' : 's'} to the ${PRINT_NOUN[d.kind]} withdrawn`, ...auditMeta(req) });

@@ -1,6 +1,7 @@
 import { db, transaction } from '@/lib/server/db';
 import { route, body, idParam, asId, notFound } from '@/lib/server/http';
 import { logAudit, auditMeta } from '@/lib/server/audit';
+import { assertOwnedRow } from '@/lib/server/own-guard';
 import { toPaiseFromSql } from '@/lib/server/money-sql';
 import { deleteExpense, updateExpense } from '@/lib/server/services/purchases';
 import { ExpenseInput, toExpenseInput } from '@/lib/server/expense-input';
@@ -10,6 +11,8 @@ import { ExpenseInput, toExpenseInput } from '@/lib/server/expense-input';
 export const GET = route(
   async ({ orgId, params }) => {
     const id = idParam(params);
+    // Someone else's expense is "not found" to a person who sees only their own (own-records.ts).
+    await assertOwnedRow(db, 'expenses', orgId, id, 'expense');
     const e = await db.selectFrom('expenses').selectAll().where('id', '=', id).where('org_id', '=', orgId).executeTakeFirst();
     if (!e) throw notFound('Expense not found.');
     return {
@@ -31,6 +34,8 @@ export const GET = route(
 export const PUT = route(
   async ({ orgId, user, req, params }) => {
     const id = idParam(params);
+    // Someone else's expense is "not found" to a person who sees only their own (own-records.ts).
+    await assertOwnedRow(db, 'expenses', orgId, id, 'expense');
     const input = await body(req, ExpenseInput);
     const done = await transaction(async (trx) => {
       const made = await updateExpense(trx, orgId, user.userId, id, toExpenseInput(input));
@@ -49,6 +54,8 @@ export const PUT = route(
 export const DELETE = route(
   async ({ orgId, user, req, params }) => {
     const id = idParam(params);
+    // Someone else's expense is "not found" to a person who sees only their own (own-records.ts).
+    await assertOwnedRow(db, 'expenses', orgId, id, 'expense');
     const reason = new URL(req.url).searchParams.get('reason');
     const done = await transaction(async (trx) => {
       const gone = await deleteExpense(trx, orgId, user.userId, id, reason);

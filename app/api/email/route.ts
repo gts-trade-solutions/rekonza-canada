@@ -7,6 +7,7 @@ import { documentRecipients, mailStatus, siteUrl } from '@/lib/server/mail/maile
 import { cancelScheduledEmail, scheduleInvoiceEmail, scheduledInvoiceEmails } from '@/lib/server/services/scheduled-email';
 import { emailDocument, emailInvoice, emailStatement } from '@/lib/server/mail/documents';
 import { PRINT_KINDS, PRINT_NOUN, PRINT_SIDE, type PrintKind } from '@/lib/print-doc';
+import { assertOwnedDocument } from '@/lib/server/own-guard';
 
 // Emailing documents (lib/server/mail): whether mail is set up, what was sent
 // about a document, and sending an invoice, any other document (a quote, an
@@ -76,6 +77,8 @@ export const POST = route(async ({ orgId, user, role, req }) => {
   if (input.kind === 'document') {
     const area = PRINT_SIDE[input.docKind] === 'customer' ? 'sales' : 'purchases';
     if (!hasPermission(role, area, 'create')) throw forbidden(`You cannot send documents in ${area}.`);
+    // Someone else's document is not sent for a person who sees only their own (own-records.ts).
+    await assertOwnedDocument(db, orgId, input.docKind, Number(input.id));
     const proforma = input.docKind === 'sales-order' && !!input.proforma;
     const r = await emailDocument(orgId, user.userId, input.docKind, Number(input.id), { to: input.to, cc: input.cc, message: input.message, baseUrl, proforma });
     await logAudit({ orgId, actorUserId: user.userId, actorName: user.name, action: 'send', targetType: input.docKind, targetId: Number(input.id), detail: `${proforma ? 'proforma invoice' : PRINT_NOUN[input.docKind]} emailed to ${r.to.join(', ')}`, ...auditMeta(req) });

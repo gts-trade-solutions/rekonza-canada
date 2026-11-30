@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { db, transaction } from '@/lib/server/db';
 import { route, body, idParam, asId } from '@/lib/server/http';
 import { logAudit, auditMeta } from '@/lib/server/audit';
+import { assertOwnedRow } from '@/lib/server/own-guard';
 import { deletePurchaseOrder, purchaseOrderForEdit, updatePurchaseOrder } from '@/lib/server/services/purchase-changes';
 
 // Zoho Books' Edit and Delete on a purchase order (services/purchase-changes.ts):
@@ -13,7 +14,11 @@ const toNum = (v: string | number | null | undefined) => (v === null || v === un
 
 /** The order as saved, for its Edit window. */
 export const GET = route(
-  async ({ orgId, params }) => purchaseOrderForEdit(db, orgId, idParam(params)),
+  async ({ orgId, params }) => {
+    // Someone else's purchase order is "not found" to a person who sees only their own (own-records.ts).
+    await assertOwnedRow(db, 'purchase_orders', orgId, idParam(params), 'purchase order');
+    return purchaseOrderForEdit(db, orgId, idParam(params));
+  },
   { permission: { module: 'purchases', action: 'view' } },
 );
 
@@ -40,6 +45,7 @@ const EditInput = z.object({
 export const PUT = route(
   async ({ orgId, user, req, params }) => {
     const id = idParam(params);
+    await assertOwnedRow(db, 'purchase_orders', orgId, id, 'purchase order');
     const input = await body(req, EditInput);
     const done = await transaction(async (trx) => {
       const made = await updatePurchaseOrder(trx, orgId, user.userId, id, {
@@ -63,6 +69,7 @@ export const PUT = route(
 export const DELETE = route(
   async ({ orgId, user, req, params }) => {
     const id = idParam(params);
+    await assertOwnedRow(db, 'purchase_orders', orgId, id, 'purchase order');
     const reason = new URL(req.url).searchParams.get('reason');
     const done = await transaction(async (trx) => {
       const gone = await deletePurchaseOrder(trx, orgId, user.userId, id, reason);

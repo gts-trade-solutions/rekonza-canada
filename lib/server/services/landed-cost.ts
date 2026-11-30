@@ -26,6 +26,7 @@ import type { Paise } from '../../types';
 import { postEntry, reverseEntry } from '../ledger/posting';
 import { accountIds, CODE, requireAccount } from '../ledger/chart-of-accounts';
 import { perpetualOn } from './stock-ledger';
+import { assertOwned, ownedBy } from '../own-records';
 
 export type LandedMethod = 'quantity' | 'value' | 'manual';
 const p = toPaiseFromSql;
@@ -37,8 +38,10 @@ const chargeCost = (l: { taxable: string; cgst: string; sgst: string; igst: stri
 
 /** Charges with something left to spread: lines with no item on bills that stand. */
 export async function chargeLines(ex: Executor, orgId: number) {
-  const rows = await ex.selectFrom('bill_lines as l').innerJoin('bills as b', 'b.id', 'l.bill_id').innerJoin('contacts as c', 'c.id', 'b.vendor_id')
-    .leftJoin('accounts as a', 'a.id', 'l.account_id')
+  // Someone who sees only their own records spreads only the charges on bills
+  // they recorded (own-records.ts).
+  const rows = await ownedBy(ex.selectFrom('bill_lines as l').innerJoin('bills as b', 'b.id', 'l.bill_id').innerJoin('contacts as c', 'c.id', 'b.vendor_id')
+    .leftJoin('accounts as a', 'a.id', 'l.account_id'), 'b.created_by_user_id')
     .select(['l.id', 'l.bill_id', 'l.description', 'l.taxable', 'l.cgst', 'l.sgst', 'l.igst', 'l.cess', 'l.itc_eligibility',
       'b.vendor_invoice_no', 'b.internal_no', 'b.bill_date', 'b.is_rcm', 'c.display_name', 'a.name as account_name', 'a.code as account_code'])
     .where('b.org_id', '=', orgId).where('b.status', 'not in', ['draft', 'void']).where('l.item_id', 'is', null)
@@ -127,15 +130,18 @@ export async function allocateLandedCost(trx: Trx, orgId: number, userId: number
   const charge = await trx.selectFrom('bill_lines as l').innerJoin('bills as b', 'b.id', 'l.bill_id')
     .leftJoin('accounts as a', 'a.id', 'l.account_id')
     .select(['l.id', 'l.bill_id', 'l.item_id', 'l.account_id', 'l.taxable', 'l.cgst', 'l.sgst', 'l.igst', 'l.cess', 'l.itc_eligibility', 'l.description',
-      'b.status', 'b.bill_date', 'b.branch_id', 'b.is_rcm', 'b.vendor_invoice_no', 'b.internal_no', 'a.code as account_code'])
+      'b.status', 'b.bill_date', 'b.branch_id', 'b.is_rcm', 'b.vendor_invoice_no', 'b.internal_no', 'a.code as account_code', 'b.created_by_user_id'])
     .where('l.id', '=', input.chargeLineId).where('b.org_id', '=', orgId).forUpdate().executeTakeFirst();
   if (!charge) throw notFound('That charge does not exist.');
+  // Both bills must be the person's own when they see only their own (own-records.ts).
+  assertOwned(charge.created_by_user_id, { what: 'charge' });
   if (charge.item_id) throw badRequest('A landed cost is a charge with no item on it — freight, duty, clearing — not goods.');
   if (charge.status === 'draft' || charge.status === 'void') throw badRequest(`That bill is ${charge.status}; only a bill that stands can carry a landed cost.`);
   if (charge.account_code === CODE.INVENTORY) throw badRequest('That line is already in the Inventory account.');
 
-  const goodsBill = await trx.selectFrom('bills').select(['id', 'status', 'bill_date', 'branch_id']).where('id', '=', input.goodsBillId).where('org_id', '=', orgId).executeTakeFirst();
+  const goodsBill = await trx.selectFrom('bills').select(['id', 'status', 'bill_date', 'branch_id', 'created_by_user_id']).where('id', '=', input.goodsBillId).where('org_id', '=', orgId).executeTakeFirst();
   if (!goodsBill) throw notFound('That bill does not exist.');
+  assertOwned(goodsBill.created_by_user_id, { what: 'bill' });
   if (goodsBill.status === 'draft' || goodsBill.status === 'void') throw badRequest(`That bill is ${goodsBill.status}; spread the cost over goods on a bill that stands.`);
   const goods = await goodsLines(trx, orgId, input.goodsBillId);
   if (!goods.length) throw badRequest('That bill has no stock items to carry a landed cost.');
@@ -190,8 +196,9 @@ export async function allocateLandedCost(trx: Trx, orgId: number, userId: number
 
 /** Take a landed cost off again; a perpetual book's entry is reversed, never deleted. */
 export async function removeLandedCost(trx: Trx, orgId: number, userId: number | null, id: number) {
-  const lc = await trx.selectFrom('landed_costs').select(['id', 'journal_entry_id', 'amount', 'goods_bill_id']).where('id', '=', id).where('org_id', '=', orgId).forUpdate().executeTakeFirst();
+  const lc = await trx.selectFrom('landed_costs').select(['id', 'journal_entry_id', 'amount', 'goods_bill_id', 'created_by_user_id']).where('id', '=', id).where('org_id', '=', orgId).forUpdate().executeTakeFirst();
   if (!lc) throw notFound('That landed cost does not exist.');
+  assertOwned(lc.created_by_user_id, { what: 'landed cost' });
   if (lc.journal_entry_id) await reverseEntry(trx, orgId, lc.journal_entry_id, { userId, memo: 'Landed cost taken off', module: 'purchases' });
   await trx.deleteFrom('landed_cost_lines').where('landed_cost_id', '=', id).execute();
   await trx.deleteFrom('landed_costs').where('id', '=', id).execute();

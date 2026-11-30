@@ -4,6 +4,7 @@ import { route, query, asId, forbidden } from '@/lib/server/http';
 import { hasPermission } from '@/lib/rbac';
 import { toPaiseFromSql } from '@/lib/server/money-sql';
 import { onOpenChallans } from '@/lib/server/services/order-flow';
+import { assertOwnedRow } from '@/lib/server/own-guard';
 
 // The lines of an order, challan or receipt note, with what is left to go on
 // from each: what the next step's dialog offers.
@@ -30,6 +31,9 @@ export const GET = route(async ({ orgId, role, req }) => {
   const q = query(req, Q);
   const area = q.doc === 'sales_order' || q.doc === 'challan' ? 'sales' : 'purchases';
   if (!hasPermission(role, area, 'view')) throw forbidden('You cannot see these lines.');
+  // The lines of someone else's order, challan or note: "not found" to a person who sees only their own (own-records.ts).
+  const table = ({ sales_order: 'sales_orders', challan: 'delivery_challans', purchase_order: 'purchase_orders', goods_receipt: 'goods_receipts' } as const)[q.doc];
+  await assertOwnedRow(db, table, orgId, q.id, q.doc.replace('_', ' '));
 
   let lines: OrderLine[] = [];
   if (q.doc === 'sales_order') {

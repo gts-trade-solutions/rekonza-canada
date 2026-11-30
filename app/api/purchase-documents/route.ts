@@ -8,6 +8,8 @@ import {
   createPurchaseOrder, createVendorCredit, refundVendorCredit, voidVendorCredit,
 } from '@/lib/server/services/purchase-documents';
 import { billFromPurchaseOrder, receiveFromPurchaseOrder } from '@/lib/server/services/order-flow';
+import { ownerScope } from '@/lib/server/own-records';
+import { assertOwnedRow } from '@/lib/server/own-guard';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Purchase orders and vendor credits — the buy-side mirror of
@@ -43,6 +45,11 @@ export const GET = route(
     const dateCol = sql.raw(`d.${spec.dateCol}`);
 
     const where: ReturnType<typeof sql>[] = [sql`d.org_id = ${orgId}`];
+    // Someone who sees only their own records lists only the orders and
+    // credits they raised; the counts and the footer follow (own-records.ts).
+    const scope = ownerScope();
+    const own = scope === null ? sql`1 = 1` : sql`d.created_by_user_id = ${scope}`;
+    where.push(own);
     if (q.from) where.push(sql`${dateCol} >= ${q.from}`);
     if (q.to) where.push(sql`${dateCol} <= ${q.to}`);
     if (q.status && q.status !== 'all') where.push(sql`d.status = ${q.status}`);
@@ -77,7 +84,7 @@ export const GET = route(
     `.execute(db);
 
     const { rows: counts } = await sql<{ status: string; n: string }>`
-      SELECT d.status, COUNT(*) AS n FROM ${t} d WHERE d.org_id = ${orgId} GROUP BY d.status
+      SELECT d.status, COUNT(*) AS n FROM ${t} d WHERE d.org_id = ${orgId} AND ${own} GROUP BY d.status
     `.execute(db);
 
     const statusCounts: Record<string, number> = { all: 0 };
@@ -267,6 +274,13 @@ export const PATCH = route(
   async ({ orgId, user, req }) => {
     const input = await body(req, ActionInput);
     const id = Number(input.id);
+    // Converting, receiving, refunding, voiding or closing someone else's
+    // order or credit: "not found", as its list does not show it.
+    if (input.action === 'refund-vendor-credit' || input.action === 'void-vendor-credit') {
+      await assertOwnedRow(db, 'vendor_credits', orgId, id, 'vendor credit');
+    } else {
+      await assertOwnedRow(db, 'purchase_orders', orgId, id, 'purchase order');
+    }
 
     switch (input.action) {
       case 'convert': {

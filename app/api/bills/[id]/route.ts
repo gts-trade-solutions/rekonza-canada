@@ -3,7 +3,9 @@ import { sql } from 'kysely';
 import { db, transaction } from '@/lib/server/db';
 import { hasPermission } from '@/lib/rbac';
 import { acceptBillMismatch } from '@/lib/server/services/order-flow';
-import { ruleFor } from '@/lib/server/services/approvals';
+import { mayApprove, ruleFor } from '@/lib/server/services/approvals';
+import { assertOwned } from '@/lib/server/own-records';
+import { assertOwnedRow } from '@/lib/server/own-guard';
 import { route, body, idParam, asId, notFound, forbidden } from '@/lib/server/http';
 import { toPaiseFromSql } from '@/lib/server/money-sql';
 import { voidBill, postBill } from '@/lib/server/services/purchases';
@@ -13,7 +15,7 @@ import { deleteBill, updateBill } from '@/lib/server/services/purchase-changes';
 
 /** One bill with its lines, payments and the journal entry behind it. */
 export const GET = route(
-  async ({ orgId, params }) => {
+  async ({ orgId, role, params }) => {
     const id = idParam(params);
 
     const bill = await db
@@ -30,7 +32,7 @@ export const GET = route(
         'bills.cost_centre_id', 'bills.warehouse_id', 'bills.currency', 'bills.exchange_rate',
         'bills.match_status', 'bills.match_note', 'bills.match_accepted_at', 'bills.source_po_id', 'bills.source_grn_id',
         'bills.approval_status', 'bills.rejection_reason', 'bills.submitted_by_user_id',
-        'bills.voided_at', 'bills.void_reason',
+        'bills.voided_at', 'bills.void_reason', 'bills.created_by_user_id',
         sql<string | null>`(SELECT u.name FROM users u WHERE u.id = bills.voided_by_user_id)`.as('voided_by_name'),
         'contacts.display_name as vendor_name', 'contacts.gstin as vendor_gstin',
         'contacts.is_msme', 'contacts.billing_address as vendor_address',
@@ -41,6 +43,14 @@ export const GET = route(
       .executeTakeFirst();
 
     if (!bill) throw notFound('Bill not found.');
+    // Someone else's bill is "not found" to a person who sees only their own
+    // (own-records.ts), unless it waits for their decision: an approver opens
+    // the bill held for approval, or the one held because it does not match
+    // its order, to decide it.
+    const rule = await ruleFor(db, orgId, 'bill', toPaiseFromSql(bill.total));
+    const waitsForMe = (bill.approval_status === 'pending' && !!rule && mayApprove(role, rule.approverRole))
+      || (bill.match_status === 'exception' && hasPermission(role, 'purchases', 'approve'));
+    assertOwned(bill.created_by_user_id, { what: 'bill', unless: waitsForMe });
 
     const [lines, payments, entry] = await Promise.all([
       db
@@ -97,7 +107,6 @@ export const GET = route(
     const day = (d: unknown) => (d ? String(d instanceof Date ? d.toISOString() : d).slice(0, 10) : null);
 
     const p = toPaiseFromSql;
-    const rule = await ruleFor(db, orgId, 'bill', toPaiseFromSql(bill.total));
     return {
       id: asId(bill.id),
       approval: {
@@ -211,6 +220,9 @@ export const POST = route(
   async ({ orgId, user, role, req, params }) => {
     const id = idParam(params);
     const { action, reason } = await body(req, ActionInput);
+    // Accepting a mismatch is the approver's decision on someone else's bill
+    // (the approver's exception); posting and voiding are the creator's own.
+    if (action !== 'accept-match') await assertOwnedRow(db, 'bills', orgId, id, 'bill');
 
     if (action === 'accept-match') {
       // Paying a bill that disagrees with its order is a decision, not a
@@ -265,6 +277,7 @@ export const POST = route(
 export const PUT = route(
   async ({ orgId, user, req, params }) => {
     const id = idParam(params);
+    await assertOwnedRow(db, 'bills', orgId, id, 'bill');
     const input = await body(req, BillInput);
     const done = await transaction(async (trx) => {
       const made = await updateBill(trx, orgId, user.userId, id, toBillInput(input, { keepSources: true }));
@@ -290,6 +303,7 @@ export const PUT = route(
 export const DELETE = route(
   async ({ orgId, user, req, params }) => {
     const id = idParam(params);
+    await assertOwnedRow(db, 'bills', orgId, id, 'bill');
     const reason = new URL(req.url).searchParams.get('reason');
     const done = await transaction(async (trx) => {
       const gone = await deleteBill(trx, orgId, user.userId, id, reason);

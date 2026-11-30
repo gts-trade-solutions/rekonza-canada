@@ -3,6 +3,7 @@ import { route, forbidden, notFound, idParam } from '@/lib/server/http';
 import { hasPermission } from '@/lib/rbac';
 import { printableDocument } from '@/lib/server/services/document-print';
 import { isPrintKind, PRINT_SIDE } from '@/lib/print-doc';
+import { assertOwnedDocument } from '@/lib/server/own-guard';
 
 // One document as it prints (lib/print-doc.ts): a quote, sales order, challan,
 // credit note, retainer, receipt, purchase order, vendor credit, payment
@@ -15,6 +16,8 @@ export const GET = route(async ({ orgId, role, user, params, req }) => {
   if (!hasPermission(role, area, 'view', user.permissions ?? null)) {
     throw forbidden(`Your role (${role}) cannot view ${area}. Ask an admin if you need this.`);
   }
+  // Someone else's document does not print for a person who sees only their own (own-records.ts).
+  await assertOwnedDocument(db, orgId, kind, idParam(params));
   // A sales order prints as its proforma invoice when asked: ?as=proforma.
   const proforma = kind === 'sales-order' && new URL(req.url).searchParams.get('as') === 'proforma';
   return printableDocument(db, orgId, kind, idParam(params), { proforma });

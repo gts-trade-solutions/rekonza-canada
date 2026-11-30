@@ -4,6 +4,8 @@ import { route, body, query, asId } from '@/lib/server/http';
 import { toPaiseFromSql } from '@/lib/server/money-sql';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import { billFromGoodsReceipt, cancelGoodsReceipt, receiveGoods } from '@/lib/server/services/order-flow';
+import { ownedBy } from '@/lib/server/own-records';
+import { assertOwnedRow } from '@/lib/server/own-guard';
 
 // Goods receipt notes: goods in the store whose bill may not have come yet.
 
@@ -17,9 +19,10 @@ const ListQuery = z.object({
 export const GET = route(
   async ({ orgId, req }) => {
     const q = query(req, ListQuery);
-    const rows = await db.selectFrom('goods_receipts as g')
+    // Someone who sees only their own records lists only the notes they made (own-records.ts).
+    const rows = await ownedBy(db.selectFrom('goods_receipts as g')
       .innerJoin('contacts as c', 'c.id', 'g.vendor_id')
-      .leftJoin('purchase_orders as po', 'po.id', 'g.source_po_id')
+      .leftJoin('purchase_orders as po', 'po.id', 'g.source_po_id'), 'g.created_by_user_id')
       .select([
         'g.id', 'g.number', 'g.receipt_date', 'g.status', 'g.total', 'g.vendor_challan_no', 'g.vendor_id',
         'c.display_name as vendor_name', 'po.number as po_number', 'g.source_po_id',
@@ -111,6 +114,7 @@ export const PATCH = route(
   async ({ orgId, user, req }) => {
     const input = await body(req, ActionInput);
     const id = Number(input.id);
+    await assertOwnedRow(db, 'goods_receipts', orgId, id, 'goods receipt');
     if (input.action === 'cancel') {
       await transaction(async (trx) => {
         await cancelGoodsReceipt(trx, orgId, user.userId, id, input.reason ?? undefined);

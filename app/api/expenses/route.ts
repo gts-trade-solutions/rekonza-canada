@@ -6,6 +6,7 @@ import { toPaiseFromSql } from '@/lib/server/money-sql';
 import { createExpense } from '@/lib/server/services/purchases';
 import { ExpenseInput, toExpenseInput } from '@/lib/server/expense-input';
 import { logAudit, auditMeta } from '@/lib/server/audit';
+import { ownedBy } from '@/lib/server/own-records';
 
 const ListQuery = z.object({
   from: z.string().optional(),
@@ -27,6 +28,9 @@ export const GET = route(
       .innerJoin('bank_accounts', 'bank_accounts.id', 'expenses.paid_through_bank_account_id')
       .leftJoin('contacts', 'contacts.id', 'expenses.vendor_id')
       .where('expenses.org_id', '=', orgId);
+    // Someone who sees only their own records lists only the expenses they
+    // recorded; the footer and the invoice's re-charge picker follow (own-records.ts).
+    base = ownedBy(base, 'expenses.created_by_user_id');
 
     if (q.from) base = base.where('expenses.expense_date', '>=', q.from);
     if (q.to) base = base.where('expenses.expense_date', '<=', q.to);
