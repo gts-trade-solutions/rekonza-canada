@@ -94,7 +94,7 @@ try {
   // ── Inside company A: a salesperson who sees only their own records ─────
   const salesEmail = `iso-sales-${tag}@example.test`;
   const salesPassword = 'Sales@2026Okay';
-  const made = (await api('POST', '/api/settings/users', { action: 'add', name: `Siva Sales ${tag}`, email: salesEmail, role: 'sales', homeBranchId: branchId })).body;
+  const made = (await api('POST', '/api/settings/users', { action: 'add', name: `Siva Sales ${tag}`, email: salesEmail, role: 'sales' })).body; // no home branch, as Settings → Users' "Primary" saves it
   const c0 = await t.browser.newContext({ extraHTTPHeaders: { 'X-Forwarded-For': '10.77.0.3' } });
   await c0.request.post(`${BASE}/api/auth/login`, { data: { email: salesEmail, password: made.temporaryPassword } });
   const changed = await c0.request.post(`${BASE}/api/auth/password`, { data: { current: made.temporaryPassword, next: salesPassword } });

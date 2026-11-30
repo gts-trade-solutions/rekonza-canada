@@ -93,3 +93,10 @@ test('Settings → Users: the admin turns "Sees all records" on and off, and the
   assert.equal(r.before.seesAllRecords, true, 'the change is kept for the audit trail, before → after');
   assert.equal((r.after as { seesAllRecords?: boolean }).seesAllRecords, false);
 });
+
+test('someone with no home branch ("Primary" in Settings → Users) acts in the primary branch, not in none', async () => {
+  const { allowedBranchIds } = await import('../../lib/server/auth/branches');
+  const primary = (await db.selectFrom('branches').select('id').where('org_id', '=', orgId).where('is_primary', '=', 1).executeTakeFirstOrThrow()).id;
+  const allowed = await allowedBranchIds({ userId: alice, orgId, role: 'accountant', homeBranchId: null });
+  assert.deepEqual([...allowed], [primary]);
+});

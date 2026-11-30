@@ -43,10 +43,23 @@ function Certificate() {
   const params = useSearchParams();
   const period = params.get('period') ?? '';
   const gstin = params.get('gstin') ?? '';
-  const state = useApi<Gstr7aResponse>(() => withholding.gstr7a(period, gstin), [period, gstin]);
+  // A certificate is one deductee's month: opened from that row on GSTR-7. Opened bare, the page says so
+  // instead of asking the server for a certificate of nobody.
+  const chosen = !!period && !!gstin;
+  const state = useApi<Gstr7aResponse | null>(() => (chosen ? withholding.gstr7a(period, gstin) : Promise.resolve(null)), [period, gstin]);
   const canEdit = usePermission('gst', 'edit');
   const [editing, setEditing] = useState(false);
   useDocumentTitle(state.data ? `GSTR-7A - ${state.data.deductee.legalName} - ${state.data.monthLabel}` : null);
+
+  if (!chosen) {
+    return (
+      <div className="space-y-3" data-slot="gstr7a-choose">
+        <h1 className="text-xl font-semibold">GSTR-7A certificate</h1>
+        <p className="text-sm text-muted-foreground">A GSTR-7A certificate is for one supplier and one month. Open GSTR-7 and choose the certificate on that supplier&apos;s row.</p>
+        <Button variant="outline" size="sm" asChild><Link href="/gst/gstr7"><ArrowLeft className="size-3.5" /> Go to GSTR-7</Link></Button>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4">

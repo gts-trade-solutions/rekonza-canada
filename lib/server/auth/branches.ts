@@ -25,8 +25,15 @@ export async function allowedBranchIds(
 
   const grants = await ex.selectFrom('user_branches').select('branch_id')
     .where('user_id', '=', user.userId).execute();
-  const ids = grants.length ? grants.map((g) => g.branch_id) : user.homeBranchId ? [user.homeBranchId] : [];
-  return new Set(ids.filter((id) => all.has(id)));
+  if (grants.length) return new Set(grants.map((g) => g.branch_id).filter((id) => all.has(id)));
+  if (user.homeBranchId && all.has(user.homeBranchId)) return new Set([user.homeBranchId]);
+  // No grants and no home branch: Settings → Users offers "Primary" as the home
+  // branch and saves it as none, so none means the company's primary branch.
+  // Without this, such a person could act in no branch at all, and could not
+  // even save an invoice (found on the live demo users, 2026-11-30).
+  const primary = await ex.selectFrom('branches').select('id')
+    .where('org_id', '=', user.orgId).where('is_active', '=', 1).orderBy('is_primary', 'desc').orderBy('id').executeTakeFirst();
+  return new Set(primary ? [primary.id] : []);
 }
 
 /**
