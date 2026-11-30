@@ -5,6 +5,7 @@ import { logAudit, auditMeta } from '@/lib/server/audit';
 import { createDocumentLink, createPayslipLink, createShareLink, listShareLinks, revokeDocumentLinks, revokePayslipLinks, revokeShareLinks } from '@/lib/server/services/sharing';
 import { PRINT_KINDS, PRINT_NOUN, PRINT_SIDE, type PrintKind } from '@/lib/print-doc';
 import { hasPermission } from '@/lib/rbac';
+import { assertOwnedDocument, assertOwnedRow } from '@/lib/server/own-rows';
 
 // Links that open one invoice, one other document (a quote, an order, a
 // receipt …), or one payslip, without signing in: for sending it to the
@@ -13,6 +14,8 @@ import { hasPermission } from '@/lib/rbac';
 export const GET = route(
   async ({ orgId, req }) => {
     const q = query(req, z.object({ invoiceId: z.coerce.number().int().positive() }));
+    // The links of one's own invoice only, for someone who sees only their own records (own-rows.ts).
+    await assertOwnedRow(db, 'invoices', orgId, q.invoiceId, 'invoice');
     return { links: await listShareLinks(db, orgId, q.invoiceId) };
   },
   { permission: { module: 'sales', action: 'view' } },
@@ -85,6 +88,7 @@ export const PATCH = route(
       const d = input.document;
       const area = PRINT_SIDE[d.kind] === 'customer' ? 'sales' : 'purchases';
       if (!hasPermission(role, area, 'edit')) throw forbidden(`Withdrawing links needs the right to edit in ${area}.`);
+      await assertOwnedDocument(db, orgId, d.kind, d.id);
       return transaction(async (trx) => {
         const n = await revokeDocumentLinks(trx, orgId, d.kind, d.id);
         await logAudit({ trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'update', targetType: d.kind, targetId: d.id, detail: `${n} link${n === 1 ? '' : 's'} to the ${PRINT_NOUN[d.kind]} withdrawn`, ...auditMeta(req) });
@@ -103,6 +107,7 @@ export const PATCH = route(
     if (!input.invoiceId) throw forbidden('Say which invoice, document or payslip.');
     if (!hasPermission(role, 'sales', 'edit')) throw forbidden('Withdrawing invoice links needs the right to edit in sales.');
     const invoiceId = input.invoiceId;
+    await assertOwnedRow(db, 'invoices', orgId, invoiceId, 'invoice');
     return transaction(async (trx) => {
       const n = await revokeShareLinks(trx, orgId, invoiceId);
       await logAudit({

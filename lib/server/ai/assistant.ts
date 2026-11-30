@@ -39,6 +39,10 @@ import { StandinProvider } from './standin';
 import { hiddenAreas, type ToolSource } from './tools';
 import { fyStartOf, istDate } from './time';
 import type { AiProvider } from './types';
+import { ownerScope } from '../own-records';
+
+/** Told to the model for someone who sees only their own records. */
+const OWN_ONLY_WORDS = "the whole company's figures (this person sees only the invoices, bills and payments they created; the statements, balances, GST, cash, payroll and ledger open only for an admin or someone an admin lets see all records)";
 
 /** Longest question accepted. A question, not a document. */
 export const MAX_QUESTION_CHARS = 4_000;
@@ -74,6 +78,8 @@ export interface QuestionInput {
 export interface BegunQuestion {
   orgId: number;
   userId: number;
+  /** Whose documents the assistant may read: this person's (they see only their own records), or null for all. */
+  ownerId?: number | null;
   userName: string;
   role: RoleName;
   orgName: string;
@@ -233,6 +239,8 @@ export async function beginQuestion(input: QuestionInput): Promise<BegunQuestion
   return {
     orgId,
     userId: user.userId,
+    // Taken while the request is in hand, so the answer, however long it streams, keeps to it (own-records.ts).
+    ownerId: ownerScope(),
     userName: user.name,
     role,
     orgName: settings.orgName,
@@ -295,7 +303,9 @@ export async function runQuestion(
   // on what came before it, so only a conversation's first question is
   // answered from the cache.
   const version = await booksVersion(db, q.orgId);
-  const key = answerKey({ orgId: q.orgId, role: q.role, today, version, model: `${q.provider.name}:${q.provider.model}` }, q.question);
+  // Someone who sees only their own records gets answers of their own, never one cached for an admin (own-records.ts).
+  const ownerId = q.ownerId ?? ownerScope();
+  const key = answerKey({ orgId: q.orgId, role: ownerId ? `${q.role}#own${ownerId}` : q.role, today, version, model: `${q.provider.name}:${q.provider.model}` }, q.question);
   const cached = q.history.length === 0 ? answerCache.get(key) : undefined;
   let result: AgentResult;
   if (cached) {
@@ -308,14 +318,14 @@ export async function runQuestion(
   } else {
     result = await runAgent({
       provider: q.provider,
-      tools: { ex: db, orgId: q.orgId, userId: q.userId, role: q.role, today, fyStart: fyStartOf(today) },
+      tools: { ex: db, orgId: q.orgId, userId: q.userId, role: q.role, today, fyStart: fyStartOf(today), ownerId },
       prompt: {
         orgName: q.orgName,
         userName: q.userName,
         role: q.role,
         today,
         fyStart: fyStartOf(today),
-        hidden: hiddenAreas(q.role),
+        hidden: ownerId ? [...hiddenAreas(q.role), OWN_ONLY_WORDS] : hiddenAreas(q.role),
       },
       history: q.history,
       question: q.question,

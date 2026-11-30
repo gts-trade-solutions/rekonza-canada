@@ -237,17 +237,17 @@ export async function contactIncome(
   if (basis === 'cash') {
     ({ rows } = await sql<{ m: string; v: string }>`
       SELECT DATE_FORMAT(payment_date, '%Y-%m') AS m, SUM(amount) AS v FROM payments
-       WHERE org_id = ${orgId} AND contact_id = ${id} AND kind = ${side === 'customer' ? 'received' : 'made'} AND ${mine} status <> 'void' AND payment_date >= ${from} AND payment_date <= ${to}
+       WHERE org_id = ${orgId} AND contact_id = ${id} AND kind = ${side === 'customer' ? 'received' : 'made'} AND ${mine} AND status <> 'void' AND payment_date >= ${from} AND payment_date <= ${to}
        GROUP BY m`.execute(ex));
   } else if (side === 'customer') {
     ({ rows } = await sql<{ m: string; v: string }>`
       SELECT DATE_FORMAT(invoice_date, '%Y-%m') AS m, SUM(subtotal) AS v FROM invoices
-       WHERE org_id = ${orgId} AND customer_id = ${id} AND ${mine} status NOT IN ('draft', 'void') AND invoice_date >= ${from} AND invoice_date <= ${to}
+       WHERE org_id = ${orgId} AND customer_id = ${id} AND ${mine} AND status NOT IN ('draft', 'void') AND invoice_date >= ${from} AND invoice_date <= ${to}
        GROUP BY m`.execute(ex));
   } else {
     ({ rows } = await sql<{ m: string; v: string }>`
       SELECT DATE_FORMAT(bill_date, '%Y-%m') AS m, SUM(subtotal) AS v FROM bills
-       WHERE org_id = ${orgId} AND vendor_id = ${id} AND ${mine} status NOT IN ('draft', 'void') AND bill_date >= ${from} AND bill_date <= ${to}
+       WHERE org_id = ${orgId} AND vendor_id = ${id} AND ${mine} AND status NOT IN ('draft', 'void') AND bill_date >= ${from} AND bill_date <= ${to}
        GROUP BY m`.execute(ex));
   }
   const by = new Map(rows.map((r) => [r.m, toPaiseFromSql(r.v)]));

@@ -59,6 +59,7 @@ import { listRuns as listPayrollRuns } from '../payroll/payroll';
 import { complianceCalendar } from '../tax/compliance-calendar';
 import { quarterRange, quarterReturn, type Quarter } from '../tax/tds-returns';
 import type { ToolCall, ToolSpec } from './types';
+import { COMPANY_WIDE_MESSAGE, withOwnerScope } from '../own-records';
 
 export interface ToolContext {
   /** Reads go through this, so a test can run the tools inside its own transaction. */
@@ -69,7 +70,21 @@ export interface ToolContext {
   /** 'YYYY-MM-DD', India. */
   today: string;
   fyStart: string;
+  /**
+   * The person whose documents this assistant may read, when they see only
+   * their own records (own-records.ts); null or absent, the whole company.
+   */
+  ownerId?: number | null;
 }
+
+/**
+ * The lookups that answer from one person's own documents (each narrows its
+ * query to them). Everything else adds up the whole company (the statements,
+ * balances, GST, cash, payroll, the ledger) and is refused to someone who sees
+ * only their own records, in the same words the screens use.
+ */
+const OWN_TOOLS = new Set(['search_invoices', 'search_bills', 'search_payments', 'get_party_statement', 'get_open_orders']);
+const ownClause = (ctx: ToolContext, column: string) => (ctx.ownerId ? sql`${sql.ref(column)} = ${ctx.ownerId}` : sql`1 = 1`);
 
 export interface ToolSource {
   label: string;
@@ -841,7 +856,7 @@ const TOOLS: AnyTool[] = [
     }),
     gate: 'sales',
     run: async (ctx, a) => {
-      const conds: RawBuilder<unknown>[] = [sql`i.org_id = ${ctx.orgId}`, sql`i.status <> 'void'`];
+      const conds: RawBuilder<unknown>[] = [sql`i.org_id = ${ctx.orgId}`, sql`i.status <> 'void'`, ownClause(ctx, 'i.created_by_user_id')];
       if (a.customer) conds.push(sql`c.display_name LIKE ${`%${a.customer}%`}`);
       if (a.from) conds.push(sql`i.invoice_date >= ${a.from}`);
       if (a.to) conds.push(sql`i.invoice_date <= ${a.to}`);
@@ -932,7 +947,7 @@ const TOOLS: AnyTool[] = [
     }),
     gate: 'purchases',
     run: async (ctx, a) => {
-      const conds: RawBuilder<unknown>[] = [sql`b.org_id = ${ctx.orgId}`, sql`b.status <> 'void'`];
+      const conds: RawBuilder<unknown>[] = [sql`b.org_id = ${ctx.orgId}`, sql`b.status <> 'void'`, ownClause(ctx, 'b.created_by_user_id')];
       if (a.vendor) conds.push(sql`c.display_name LIKE ${`%${a.vendor}%`}`);
       if (a.from) conds.push(sql`b.bill_date >= ${a.from}`);
       if (a.to) conds.push(sql`b.bill_date <= ${a.to}`);
@@ -1505,6 +1520,7 @@ const TOOLS: AnyTool[] = [
         .selectFrom('payments')
         .innerJoin('contacts', 'contacts.id', 'payments.contact_id')
         .where('payments.org_id', '=', ctx.orgId)
+        .$if(!!ctx.ownerId, (qb) => qb.where('payments.created_by_user_id', '=', ctx.ownerId!))
         .where('payments.kind', '=', direction)
         .where('payments.status', '<>', 'void')
         .where('payments.payment_date', '>=', w.from)
@@ -1959,10 +1975,13 @@ const TOOLS: AnyTool[] = [
           ? ctx.ex.selectFrom('estimates').innerJoin('contacts', 'contacts.id', 'estimates.customer_id')
               .select(['estimates.number', 'estimates.estimate_date', 'estimates.expiry_date', 'estimates.total', 'contacts.display_name'])
               .where('estimates.org_id', '=', ctx.orgId).where('estimates.status', '=', 'sent')
+              .$if(!!ctx.ownerId, (qb) => qb.where('estimates.created_by_user_id', '=', ctx.ownerId!))
               .orderBy('estimates.estimate_date', 'desc').limit(50).execute()
           : null,
-        want('sales_orders') ? pendingSalesOrders(ctx.ex, ctx.orgId, ctx.today) : null,
-        want('purchase_orders') ? pendingPurchaseOrders(ctx.ex, ctx.orgId, ctx.today) : null,
+        // The pending-order reports add up everyone's orders; someone who sees
+        // only their own records is answered from their own quotes.
+        want('sales_orders') && !ctx.ownerId ? pendingSalesOrders(ctx.ex, ctx.orgId, ctx.today) : null,
+        want('purchase_orders') && !ctx.ownerId ? pendingPurchaseOrders(ctx.ex, ctx.orgId, ctx.today) : null,
       ]);
       const openQuotes = quotes?.filter((x) => day(x.expiry_date) >= ctx.today) ?? [];
       const lapsed = quotes ? quotes.length - openQuotes.length : 0;
@@ -2203,8 +2222,8 @@ const TOOLS: AnyTool[] = [
 const BY_NAME = new Map(TOOLS.map((t) => [t.name, t]));
 
 /** The tools this role is offered. The rest are not mentioned to the model at all. */
-export function toolSpecsFor(role: RoleName): ToolSpec[] {
-  return TOOLS.filter((t) => allows(t.gate, role)).map((t) => ({
+export function toolSpecsFor(role: RoleName, ownerId?: number | null): ToolSpec[] {
+  return TOOLS.filter((t) => allows(t.gate, role) && (!ownerId || OWN_TOOLS.has(t.name))).map((t) => ({
     name: t.name,
     description: t.description,
     parameters: t.parameters,
@@ -2251,6 +2270,8 @@ export async function runTool(ctx: ToolContext, call: ToolCall): Promise<ToolRun
   // Checked again here, not only when the list was offered: the model can
   // name a tool it was never given, and this is where that is refused.
   if (!def || !allows(def.gate, ctx.role)) return fail(`The tool "${call.name}" is not available to this person.`);
+  // Someone who sees only their own records: their own documents, never the company's totals.
+  if (ctx.ownerId && !OWN_TOOLS.has(def.name)) return fail(COMPANY_WIDE_MESSAGE);
 
   let args: unknown;
   try {
@@ -2265,7 +2286,9 @@ export async function runTool(ctx: ToolContext, call: ToolCall): Promise<ToolRun
   }
 
   try {
-    const out = await def.run(ctx, parsed.data);
+    // Run under the person's own scope, so every service the tool calls
+    // (a statement, a contact's documents) narrows to their documents too.
+    const out = await withOwnerScope(ctx.ownerId ?? null, () => def.run(ctx, parsed.data));
     let content = JSON.stringify(out.data);
     if (content.length > MAX_RESULT_CHARS) {
       content = JSON.stringify({

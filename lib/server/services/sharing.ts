@@ -13,12 +13,15 @@ import type { Executor, Trx } from '../db';
 import { notFound } from '../http';
 import type { PrintKind } from '../../print-doc';
 import { documentParty } from './document-print';
+import { assertOwned } from '../own-records';
 
 const hash = (token: string) => createHash('sha256').update(token).digest('hex');
 
 export async function createShareLink(trx: Trx, orgId: number, userId: number | null, input: { invoiceId: number; days?: number }) {
-  const inv = await trx.selectFrom('invoices').select(['id', 'status']).where('id', '=', input.invoiceId).where('org_id', '=', orgId).executeTakeFirst();
+  const inv = await trx.selectFrom('invoices').select(['id', 'status', 'created_by_user_id']).where('id', '=', input.invoiceId).where('org_id', '=', orgId).executeTakeFirst();
   if (!inv) throw notFound('That invoice does not exist.');
+  // A share link hands the invoice to anyone holding it: only one's own is shared by someone who sees only their own (own-records.ts).
+  assertOwned(inv.created_by_user_id, { what: 'invoice' });
   if (inv.status === 'draft') throw notFound('A draft is not an invoice yet; issue it before sending it.');
   const token = randomBytes(24).toString('base64url');
   const expiresAt = new Date(Date.now() + Math.min(Math.max(input.days ?? 30, 1), 180) * 86_400_000);
