@@ -92,7 +92,9 @@ async function items6and7() {
   await page.locator('[data-slot="report-export"]').click();
   const [dl] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: /Excel/ }).click()]);
   const file = await dl.path();
-  const sheet = await readXlsxFile(readFileSync(file));
+  const book = await readXlsxFile(readFileSync(file));
+  // read-excel-file answers [{ sheet, data }] for a workbook (newer) or the first sheet's rows (older).
+  const sheet = (Array.isArray(book) && book[0]?.data) ? book[0].data : book;
   const firstCells = sheet.slice(0, 6).map((r) => String(r[0] ?? ''));
   check('item 7: the Excel export opens with the company, General Ledger, Basis, the ledger name and the period', firstCells[1] === 'General Ledger' && firstCells[2] === 'Basis : Accrual' && firstCells[3] === sales.name && firstCells[4] === `From ${dmy(from)} To ${dmy(to)}`, JSON.stringify(firstCells));
   const xrow = sheet.find((r) => String(r[4] ?? '') === invoiceNumber);
