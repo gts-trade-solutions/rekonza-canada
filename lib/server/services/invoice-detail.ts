@@ -15,9 +15,14 @@ import { registrationOn } from './statutory';
 import { environmentOf } from '../integrations/gst';
 import { irnCancelOpenUntil } from '../../tax/einvoice';
 import { queuedRetries } from '../jobs/queue';
+import { assertOwnedRow, pendingForMe } from '../own-rows';
 
 /** One invoice with its lines, its payments, and the journal entry behind it. */
 export async function invoiceDetail(orgId: number, id: number) {
+  // Someone who sees only their own records opens only their own invoices,
+  // unless it waits for their approval (own-rows.ts). A shared link has no
+  // session, so it is not narrowed: the link itself is the permission.
+  await assertOwnedRow(db, 'invoices', orgId, id, 'invoice', { unless: () => pendingForMe(db, orgId, 'invoice', id) });
   const inv = await db
     .selectFrom('invoices')
     .innerJoin('contacts', 'contacts.id', 'invoices.customer_id')

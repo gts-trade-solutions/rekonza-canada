@@ -135,10 +135,15 @@ const values = (input: ProfileInput) => ({
   auto_send: input.autoSend ? 1 : 0,
 });
 
-export async function createProfile(ex: Executor, orgId: number, input: ProfileInput): Promise<number> {
+/**
+ * A new profile. `createdBy` is who set it up (migration 139): someone who
+ * sees only their own records sees their own profiles, and the invoices the
+ * scheduler raises from them are theirs too.
+ */
+export async function createProfile(ex: Executor, orgId: number, input: ProfileInput, createdBy: number | null = null): Promise<number> {
   await checkProfile(ex, orgId, input);
   const r = await ex.insertInto('recurring_invoices')
-    .values({ org_id: orgId, round_off: 'none' as const, ...values(input), next_run: input.startDate, auto_run: input.autoRun ? 1 : 0, is_active: 1 })
+    .values({ org_id: orgId, round_off: 'none' as const, ...values(input), next_run: input.startDate, auto_run: input.autoRun ? 1 : 0, is_active: 1, created_by_user_id: createdBy })
     .executeTakeFirstOrThrow();
   return Number(r.insertId);
 }

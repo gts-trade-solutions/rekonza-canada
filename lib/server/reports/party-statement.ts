@@ -26,6 +26,8 @@ import type { Paise } from '../../types';
 import { toPaiseFromSql } from '../money-sql';
 import { CODE } from '../ledger/chart-of-accounts';
 import { notFound } from '../http';
+import { ownedBy, ownerScope } from '../own-records';
+
 
 export type StatementSide = 'customer' | 'vendor';
 
@@ -99,6 +101,25 @@ const NUMBERS: { types: string[]; table: string; column: string }[] = [
   { types: ['opening_document'], table: 'opening_documents', column: 'ref_no' },
 ];
 
+/**
+ * Someone who sees only their own records reads a statement of the documents
+ * they raised (own-records.ts): the entries of their own invoices, payments,
+ * credit notes, retainers (and bills and vendor credits on a vendor's), and
+ * the journals they posted. The opening balance is the same entries before the
+ * period, so the running balance adds up. Everyone else reads every entry.
+ */
+function ownEntries() {
+  const scope = ownerScope();
+  if (scope === null) return sql`1 = 1`;
+  const doc = (types: string[], table: string) =>
+    sql`(je.source_type IN (${sql.join(types)}) AND EXISTS (SELECT 1 FROM ${sql.table(table)} d WHERE d.id = je.source_id AND d.created_by_user_id = ${scope}))`;
+  return sql`(${sql.join([
+    doc(['invoice'], 'invoices'), doc(['bill'], 'bills'), doc(['payment_received', 'payment_made'], 'payments'),
+    doc(['credit_note'], 'credit_notes'), doc(['vendor_credit'], 'vendor_credits'), doc(['retainer'], 'retainer_invoices'),
+    sql`(je.source_type = 'manual' AND je.posted_by_user_id = ${scope})`,
+  ], sql` OR `)})`;
+}
+
 export async function partyStatement(
   ex: Executor,
   orgId: number,
@@ -127,8 +148,9 @@ export async function partyStatement(
   const { rows: open } = await sql<{ v: string }>`
     SELECT COALESCE(SUM(jl.debit - jl.credit), 0) AS v
       FROM journal_lines jl JOIN accounts a ON a.id = jl.account_id
+      JOIN journal_entries je ON je.id = jl.entry_id
      WHERE jl.org_id = ${orgId} AND a.code = ${control} AND jl.contact_id = ${contactId}
-       AND jl.entry_date < ${from}
+       AND jl.entry_date < ${from} AND ${ownEntries()}
   `.execute(ex);
   const openingPaise = sign * toPaiseFromSql(open[0]?.v ?? '0');
 
@@ -142,7 +164,7 @@ export async function partyStatement(
       JOIN accounts a ON a.id = jl.account_id
       JOIN journal_entries je ON je.id = jl.entry_id
      WHERE jl.org_id = ${orgId} AND a.code = ${control} AND jl.contact_id = ${contactId}
-       AND jl.entry_date >= ${from} AND jl.entry_date <= ${to}
+       AND jl.entry_date >= ${from} AND jl.entry_date <= ${to} AND ${ownEntries()}
      ORDER BY jl.entry_date, je.entry_no, jl.id
   `.execute(ex);
 
@@ -232,9 +254,11 @@ async function outstandingStatement(ex: Executor, orgId: number, contactId: numb
   const docs = side === 'customer'
     ? await ex.selectFrom('invoices').select(['id', 'number', 'invoice_date as date', 'due_date', 'total', 'amount_paid', 'doc_kind'])
       .where('org_id', '=', orgId).where('customer_id', '=', contactId).where('status', 'not in', ['draft', 'void'])
+      .$call((qb) => ownedBy(qb, 'created_by_user_id'))
       .where('invoice_date', '>=', from).where('invoice_date', '<=', to).orderBy('invoice_date').orderBy('id').execute()
     : await ex.selectFrom('bills').select(['id', 'internal_no as number', 'bill_date as date', 'due_date', 'total', 'amount_paid'])
       .where('org_id', '=', orgId).where('vendor_id', '=', contactId).where('status', 'not in', ['draft', 'void'])
+      .$call((qb) => ownedBy(qb, 'created_by_user_id'))
       .where('bill_date', '>=', from).where('bill_date', '<=', to).orderBy('bill_date').orderBy('id').execute();
   let running = 0;
   const lines: StatementLine[] = [];
@@ -242,7 +266,8 @@ async function outstandingStatement(ex: Executor, orgId: number, contactId: numb
   const openings = await ex.selectFrom('opening_documents').select(['id', 'ref_no', 'doc_date', 'due_date', 'amount', 'amount_paid'])
     .where('org_id', '=', orgId).where('contact_id', '=', contactId).where('kind', '=', side === 'customer' ? 'receivable' : 'payable')
     .where('status', '<>', 'void').where('doc_date', '<=', to).orderBy('doc_date').orderBy('id').execute();
-  for (const o of openings) {
+  // The balances brought forward are nobody's document: only those who see all records see them.
+  for (const o of ownerScope() === null ? openings : []) {
     const due = toPaiseFromSql(o.amount) - toPaiseFromSql(o.amount_paid);
     if (due <= 0) continue;
     running += due;

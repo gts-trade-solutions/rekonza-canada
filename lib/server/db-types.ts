@@ -3137,6 +3137,7 @@ export interface RecurringInvoices {
   branch_id: number;
   create_as_draft: Generated<number>;
   created_at: Generated<Date>;
+  created_by_user_id: number | null;
   customer_id: number;
   end_date: ColumnType<string | null, string | null, string | null>;
   entity_type: Generated<"bill_of_supply" | "invoice">;

@@ -10,6 +10,7 @@ import { chargeExpenses } from '@/lib/server/services/projects';
 import { queueIrns } from '@/lib/server/gst/auto-irn';
 import { hasPermission } from '@/lib/rbac';
 import { logAudit, auditMeta } from '@/lib/server/audit';
+import { ownedBy } from '@/lib/server/own-records';
 
 const ListQuery = z.object({
   from: z.string().optional(),
@@ -37,10 +38,12 @@ export const GET = route(
   async ({ orgId, req }) => {
     const q = query(req, ListQuery);
 
-    let base = db
+    // Someone who sees only their own records lists only the invoices they
+    // raised, and the tabs and the footer add up only those (own-records.ts).
+    let base = ownedBy(db
       .selectFrom('invoices')
       .innerJoin('contacts', 'contacts.id', 'invoices.customer_id')
-      .where('invoices.org_id', '=', orgId);
+      .where('invoices.org_id', '=', orgId), 'invoices.created_by_user_id');
 
     if (q.from) base = base.where('invoices.invoice_date', '>=', q.from);
     if (q.to) base = base.where('invoices.invoice_date', '<=', q.to);
@@ -68,10 +71,10 @@ export const GET = route(
     // tabs describe the same period the table is showing. Returned with the
     // data rather than fetched separately: two requests can disagree, and the
     // one that lands second wins regardless of which is right.
-    let countBase = db
+    let countBase = ownedBy(db
       .selectFrom('invoices')
       .innerJoin('contacts', 'contacts.id', 'invoices.customer_id')
-      .where('invoices.org_id', '=', orgId);
+      .where('invoices.org_id', '=', orgId), 'invoices.created_by_user_id');
     if (q.from) countBase = countBase.where('invoices.invoice_date', '>=', q.from);
     if (q.to) countBase = countBase.where('invoices.invoice_date', '<=', q.to);
     if (q.customerId) countBase = countBase.where('invoices.customer_id', '=', Number(q.customerId));

@@ -4,6 +4,10 @@ import { route, body, idParam } from '@/lib/server/http';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import { deleteRetainer, deleteRetainerRefund, refundRetainer, retainerDetail, updateRetainer } from '@/lib/server/services/retainers';
 import { RetainerInput, toRetainerInput } from '../input';
+import { assertOwnedRow } from '@/lib/server/own-rows';
+
+/** Someone who sees only their own records changes only their own retainers (own-rows.ts). */
+const own = (orgId: number, id: number) => assertOwnedRow(db, 'retainer_invoices', orgId, id, 'retainer invoice');
 
 // One retainer invoice: as saved (its record and its Edit form), Zoho's Edit
 // and Delete — both refused once money rests on it — and its ⋯ → Refund of
@@ -17,6 +21,7 @@ export const GET = route(
 export const PUT = route(
   async ({ orgId, user, req, params }) => {
     const id = idParam(params);
+    await own(orgId, id);
     const input = toRetainerInput(await body(req, RetainerInput));
     const r = await transaction((trx) => updateRetainer(trx, orgId, user.userId, id, input));
     await logAudit({ orgId, actorUserId: user.userId, actorName: user.name, action: 'update', targetType: 'retainer', targetId: id, detail: `Retainer ${r.number} edited`, ...auditMeta(req) });
@@ -28,6 +33,7 @@ export const PUT = route(
 export const DELETE = route(
   async ({ orgId, user, req, params }) => {
     const id = idParam(params);
+    await own(orgId, id);
     const reason = new URL(req.url).searchParams.get('reason');
     const r = await transaction((trx) => deleteRetainer(trx, orgId, user.userId, id, reason));
     await logAudit({ orgId, actorUserId: user.userId, actorName: user.name, action: 'delete', targetType: 'retainer', targetId: id, detail: `Retainer ${r.number} deleted${reason ? `: ${reason}` : ''}`, ...auditMeta(req) });
@@ -51,6 +57,7 @@ const Action = z.discriminatedUnion('action', [
 export const POST = route(
   async ({ orgId, user, req, params }) => {
     const id = idParam(params);
+    await own(orgId, id);
     const input = await body(req, Action);
     if (input.action === 'refund') {
       const r = await transaction((trx) => refundRetainer(trx, orgId, user.userId, id, {
