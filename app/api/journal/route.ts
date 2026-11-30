@@ -9,7 +9,7 @@ import { saveJournal } from '@/lib/server/services/held-journals';
 import { JournalInput, toJournalInput } from '@/lib/server/journal-input';
 import '@/lib/server/jobs/boot';
 import { entryLinks, missingSourceIds } from '@/lib/server/reports/entry-refs';
-import { ownedBy } from '@/lib/server/own-records';
+import { ownerScope } from '@/lib/server/own-records';
 
 const ListQuery = z.object({
   /** One entry, by id — what a document's "Journal" tab asks for. */
@@ -39,8 +39,24 @@ export const GET = route(
     const q = query(req, ListQuery);
 
     // Someone who sees only their own records (own-records.ts) lists the entries
-    // they posted: their own journals, and the entries their own documents posted.
-    let base = ownedBy(db.selectFrom('journal_entries').where('org_id', '=', orgId), 'posted_by_user_id');
+    // they posted, and the entries of their own documents whoever posted them (an
+    // approver posts the invoice they raised; an admin voids it), so a document's
+    // Journal tab shows its entry to its maker.
+    let base = db.selectFrom('journal_entries').where('org_id', '=', orgId);
+    const me = ownerScope();
+    if (me !== null) {
+      const mine = <T extends 'invoices' | 'bills' | 'credit_notes' | 'vendor_credits' | 'payments' | 'expenses'>(table: T) =>
+        db.selectFrom(table as 'invoices').select('id').where('org_id', '=', orgId).where('created_by_user_id', '=', me);
+      base = base.where((eb) => eb.or([
+        eb('posted_by_user_id', '=', me),
+        eb.and([eb('source_type', '=', 'invoice'), eb('source_id', 'in', mine('invoices'))]),
+        eb.and([eb('source_type', '=', 'bill'), eb('source_id', 'in', mine('bills'))]),
+        eb.and([eb('source_type', '=', 'credit_note'), eb('source_id', 'in', mine('credit_notes'))]),
+        eb.and([eb('source_type', '=', 'vendor_credit'), eb('source_id', 'in', mine('vendor_credits'))]),
+        eb.and([eb('source_type', 'in', ['payment_received', 'payment_made']), eb('source_id', 'in', mine('payments'))]),
+        eb.and([eb('source_type', '=', 'expense'), eb('source_id', 'in', mine('expenses'))]),
+      ]));
+    }
     if (q.entryId) base = base.where('id', '=', Number(q.entryId));
     if (q.from) base = base.where('entry_date', '>=', q.from);
     if (q.to) base = base.where('entry_date', '<=', q.to);
