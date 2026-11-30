@@ -71,9 +71,15 @@ export async function item5(t, { FRESH }) {
   check('item 5: Payments Made has an Uncategorised tab', await tab.isVisible());
   await tab.click();
   await idle(800);
+  // The tab's count shows "…" until its request answers (slow on a busy dev server): wait for the figure.
+  const tabCount = async () => {
+    const el = page.locator('[data-slot="payments-uncategorised-count"]');
+    await page.waitForFunction(() => /^\d+$/.test(document.querySelector('[data-slot="payments-uncategorised-count"]')?.textContent?.trim() ?? ''), null, { timeout: 60000 }).catch(() => {});
+    return Number((await el.innerText().catch(() => '0')).trim());
+  };
   const row = (narration) => page.locator('[data-slot="uncat-row"]').filter({ hasText: narration });
   await row(outNarr).waitFor({ state: 'visible', timeout: 60000 }).catch(() => {});
-  const countOut = Number((await page.locator('[data-slot="payments-uncategorised-count"]').innerText().catch(() => '0')).trim());
+  const countOut = (await tabCount());
   const apiOut = (await api('GET', '/api/banking/uncategorised?direction=out&limit=1')).body?.count;
   check('item 5: the tab counts the money-out lines', countOut >= 2 && countOut === apiOut, `tab ${countOut}, API ${apiOut}`);
   check('item 5: the vendor line is listed with its bank account and amount', await row(outNarr).isVisible() && /2,517\.37/.test(await row(outNarr).innerText()) && (await row(outNarr).innerText()).includes(bankName),
@@ -95,7 +101,7 @@ export async function item5(t, { FRESH }) {
   await row(matchNarr).waitFor({ state: 'detached', timeout: 60000 }).catch(() => {});
   check('item 5: once matched, the line leaves the tab', (await row(matchNarr).count()) === 0);
   await page.waitForTimeout(1200);
-  const countAfterMatch = Number((await page.locator('[data-slot="payments-uncategorised-count"]').innerText().catch(() => '0')).trim());
+  const countAfterMatch = (await tabCount());
   check('item 5: the tab’s count drops by one', countAfterMatch === countOut - 1, `${countOut} → ${countAfterMatch}`);
   const matched = (await api('GET', `/api/banking/transactions/${matchId}`)).body;
   check('item 5: banking shows the line matched to that payment', matched?.line?.status === 'matched' && matched?.links?.some((l) => l.type === 'payment' && l.id === String(existing.body?.id)),
@@ -137,7 +143,7 @@ export async function item5(t, { FRESH }) {
   check('item 5: Payments Received has an Uncategorised tab', await rtab.isVisible());
   await rtab.click();
   await row(inNarr).waitFor({ state: 'visible', timeout: 60000 }).catch(() => {});
-  const countIn = Number((await page.locator('[data-slot="payments-uncategorised-count"]').innerText().catch(() => '0')).trim());
+  const countIn = (await tabCount());
   check('item 5: the tab counts the money-in lines', countIn >= 1 && countIn === (await api('GET', '/api/banking/uncategorised?direction=in&limit=1')).body?.count, String(countIn));
   check('item 5: the deposit is listed; the withdrawals are not', await row(inNarr).isVisible() && /7,043\.19/.test(await row(inNarr).innerText()) && (await row(outNarr).count()) === 0);
   await shot('item5-payments-received-uncategorised');
