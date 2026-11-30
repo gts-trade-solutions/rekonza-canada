@@ -2,6 +2,7 @@ import { sql } from 'kysely';
 import type { Executor } from '@/lib/server/db';
 import { asId } from '@/lib/server/http';
 import { toPaiseFromSql } from '@/lib/server/money-sql';
+import { ownedBy, ownerScope } from '../own-records';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // A customer's or vendor's record, as Zoho shows it beyond the master: the
@@ -49,32 +50,32 @@ export async function contactTransactions(
   if (sides.sales) {
     const [inv, pay, est, ret, so, ch, rec, exp, prj, jv, cn] = await Promise.all([
       ex.selectFrom('invoices').select(['id', 'number', 'invoice_date', 'due_date', 'order_number', 'total', 'amount_paid', 'status'])
-        .where('org_id', '=', orgId).where('customer_id', '=', id).orderBy('invoice_date', 'desc').orderBy('id', 'desc').limit(LIMIT).execute(),
+        .where('org_id', '=', orgId).$call((q) => ownedBy(q, 'created_by_user_id')).where('customer_id', '=', id).orderBy('invoice_date', 'desc').orderBy('id', 'desc').limit(LIMIT).execute(),
       ex.selectFrom('payments').select(['id', 'number', 'payment_date', 'mode', 'reference', 'amount', 'unapplied_amount', 'status'])
-        .where('org_id', '=', orgId).where('contact_id', '=', id).where('kind', '=', 'received').orderBy('payment_date', 'desc').orderBy('id', 'desc').limit(LIMIT).execute(),
+        .where('org_id', '=', orgId).$call((q) => ownedBy(q, 'created_by_user_id')).where('contact_id', '=', id).where('kind', '=', 'received').orderBy('payment_date', 'desc').orderBy('id', 'desc').limit(LIMIT).execute(),
       ex.selectFrom('estimates').select(['id', 'number', 'estimate_date', 'expiry_date', 'total', 'status'])
-        .where('org_id', '=', orgId).where('customer_id', '=', id).orderBy('estimate_date', 'desc').limit(LIMIT).execute(),
+        .where('org_id', '=', orgId).$call((q) => ownedBy(q, 'created_by_user_id')).where('customer_id', '=', id).orderBy('estimate_date', 'desc').limit(LIMIT).execute(),
       ex.selectFrom('retainer_invoices').select(['id', 'number', 'retainer_date', 'amount', 'amount_paid', 'status'])
-        .where('org_id', '=', orgId).where('customer_id', '=', id).orderBy('retainer_date', 'desc').limit(LIMIT).execute(),
+        .where('org_id', '=', orgId).$call((q) => ownedBy(q, 'created_by_user_id')).where('customer_id', '=', id).orderBy('retainer_date', 'desc').limit(LIMIT).execute(),
       ex.selectFrom('sales_orders').select(['id', 'number', 'order_date', 'expected_ship_date', 'total', 'status'])
-        .where('org_id', '=', orgId).where('customer_id', '=', id).orderBy('order_date', 'desc').limit(LIMIT).execute(),
+        .where('org_id', '=', orgId).$call((q) => ownedBy(q, 'created_by_user_id')).where('customer_id', '=', id).orderBy('order_date', 'desc').limit(LIMIT).execute(),
       ex.selectFrom('delivery_challans').select(['id', 'number', 'challan_date', 'total', 'status'])
-        .where('org_id', '=', orgId).where('customer_id', '=', id).orderBy('challan_date', 'desc').limit(LIMIT).execute(),
+        .where('org_id', '=', orgId).$call((q) => ownedBy(q, 'created_by_user_id')).where('customer_id', '=', id).orderBy('challan_date', 'desc').limit(LIMIT).execute(),
       ex.selectFrom('recurring_invoices').select(['id', 'profile_name', 'frequency', 'next_run', 'last_generated_at', 'is_active', 'end_date', 'template'])
-        .where('org_id', '=', orgId).where('customer_id', '=', id).limit(LIMIT).execute(),
+        .where('org_id', '=', orgId).$call((q) => ownedBy(q, 'created_by_user_id')).where('customer_id', '=', id).limit(LIMIT).execute(),
       // Expenses billed on to the customer (Zoho's billable expenses).
       ex.selectFrom('expenses as e').innerJoin('accounts as a', 'a.id', 'e.account_id').leftJoin('invoices as i', 'i.id', 'e.billed_invoice_id')
         .select(['e.id', 'e.number', 'e.expense_date', 'e.total', 'e.status', 'e.is_billable', 'e.billed_invoice_id', 'e.receipt_file_id', 'a.name as category', 'i.number as invoice_number'])
-        .where('e.org_id', '=', orgId).where('e.billable_customer_id', '=', id).orderBy('e.expense_date', 'desc').limit(LIMIT).execute(),
+        .where('e.org_id', '=', orgId).$call((q) => ownedBy(q, 'e.created_by_user_id')).where('e.billable_customer_id', '=', id).orderBy('e.expense_date', 'desc').limit(LIMIT).execute(),
       ex.selectFrom('projects').select(['id', 'name', 'billing_method', 'rate', 'fixed_amount', 'status', 'created_at'])
-        .where('org_id', '=', orgId).where('customer_id', '=', id).limit(LIMIT).execute(),
+        .where('org_id', '=', orgId).$call((q) => ownedBy(q, 'created_by_user_id')).where('customer_id', '=', id).limit(LIMIT).execute(),
       // Journals that name the customer on a line: the manual ones, as Zoho lists them.
       ex.selectFrom('journal_entries as je').innerJoin('journal_lines as jl', 'jl.entry_id', 'je.id')
         .select(['je.id', 'je.entry_no', 'je.entry_date', 'je.memo', sql<string>`SUM(jl.debit)`.as('debit'), sql<string>`SUM(jl.credit)`.as('credit')])
-        .where('je.org_id', '=', orgId).where('jl.contact_id', '=', id).where('je.source_type', 'in', ['manual', 'recurring', 'write_off'])
+        .where('je.org_id', '=', orgId).$call((q) => ownedBy(q, 'je.posted_by_user_id')).where('jl.contact_id', '=', id).where('je.source_type', 'in', ['manual', 'recurring', 'write_off'])
         .groupBy(['je.id', 'je.entry_no', 'je.entry_date', 'je.memo']).orderBy('je.entry_date', 'desc').limit(LIMIT).execute(),
       ex.selectFrom('credit_notes').select(['id', 'number', 'note_date', 'total', 'applied_amount', 'status'])
-        .where('org_id', '=', orgId).where('customer_id', '=', id).orderBy('note_date', 'desc').limit(LIMIT).execute(),
+        .where('org_id', '=', orgId).$call((q) => ownedBy(q, 'created_by_user_id')).where('customer_id', '=', id).orderBy('note_date', 'desc').limit(LIMIT).execute(),
     ]);
     const SO: Record<string, string[]> = { open: ['confirmed'], partially_invoiced: ['partially invoiced'], invoiced: ['invoiced'], closed: ['closed'], cancelled: ['void'] };
     const DC: Record<string, string[]> = { open: ['open'], partially_invoiced: ['open'], invoiced: ['delivered'], returned: ['returned'], cancelled: [] };
@@ -127,9 +128,9 @@ export async function contactTransactions(
     const [me, bills, pay, exp, recur, po, vc, jv] = await Promise.all([
       ex.selectFrom('contacts').select('display_name').where('id', '=', id).where('org_id', '=', orgId).executeTakeFirst(),
       ex.selectFrom('bills').select(['id', 'internal_no', 'vendor_invoice_no', 'bill_date', 'due_date', 'total', 'amount_paid', 'status'])
-        .where('org_id', '=', orgId).where('vendor_id', '=', id).orderBy('bill_date', 'desc').orderBy('id', 'desc').limit(LIMIT).execute(),
+        .where('org_id', '=', orgId).$call((q) => ownedBy(q, 'created_by_user_id')).where('vendor_id', '=', id).orderBy('bill_date', 'desc').orderBy('id', 'desc').limit(LIMIT).execute(),
       ex.selectFrom('payments').select(['id', 'number', 'payment_date', 'mode', 'reference', 'amount', 'unapplied_amount', 'status'])
-        .where('org_id', '=', orgId).where('contact_id', '=', id).where('kind', '=', 'made').orderBy('payment_date', 'desc').limit(LIMIT).execute(),
+        .where('org_id', '=', orgId).$call((q) => ownedBy(q, 'created_by_user_id')).where('contact_id', '=', id).where('kind', '=', 'made').orderBy('payment_date', 'desc').limit(LIMIT).execute(),
       // The vendor's expenses, with what Zoho shows of each: the account, the
       // bank it was paid from, and the customer it is billed on to.
       ex.selectFrom('expenses as e').innerJoin('accounts as a', 'a.id', 'e.account_id')
@@ -138,17 +139,17 @@ export async function contactTransactions(
         .leftJoin('invoices as i', 'i.id', 'e.billed_invoice_id')
         .select(['e.id', 'e.number', 'e.expense_date', 'e.total', 'e.status', 'e.is_billable', 'e.billed_invoice_id', 'e.receipt_file_id',
           'a.name as account', 'b.name as paid_through', 'cu.display_name as customer', 'i.number as invoice_number'])
-        .where('e.org_id', '=', orgId).where('e.vendor_id', '=', id).orderBy('e.expense_date', 'desc').limit(LIMIT).execute(),
+        .where('e.org_id', '=', orgId).$call((q) => ownedBy(q, 'e.created_by_user_id')).where('e.vendor_id', '=', id).orderBy('e.expense_date', 'desc').limit(LIMIT).execute(),
       ex.selectFrom('recurring_purchases').select(['id', 'kind', 'profile_name', 'frequency', 'next_run', 'last_generated_at', 'is_active', 'end_date', 'template'])
-        .where('org_id', '=', orgId).where('vendor_id', '=', id).limit(LIMIT).execute(),
+        .where('org_id', '=', orgId).$call((q) => ownedBy(q, 'created_by_user_id')).where('vendor_id', '=', id).limit(LIMIT).execute(),
       ex.selectFrom('purchase_orders').select(['id', 'number', 'order_date', 'expected_date', 'total', 'status'])
-        .where('org_id', '=', orgId).where('vendor_id', '=', id).orderBy('order_date', 'desc').limit(LIMIT).execute(),
+        .where('org_id', '=', orgId).$call((q) => ownedBy(q, 'created_by_user_id')).where('vendor_id', '=', id).orderBy('order_date', 'desc').limit(LIMIT).execute(),
       ex.selectFrom('vendor_credits as v').leftJoin('bills as bl', 'bl.id', 'v.against_bill_id')
         .select(['v.id', 'v.number', 'v.credit_date', 'v.total', 'v.applied_amount', 'v.status', 'bl.vendor_invoice_no', 'bl.internal_no'])
-        .where('v.org_id', '=', orgId).where('v.vendor_id', '=', id).orderBy('v.credit_date', 'desc').limit(LIMIT).execute(),
+        .where('v.org_id', '=', orgId).$call((q) => ownedBy(q, 'v.created_by_user_id')).where('v.vendor_id', '=', id).orderBy('v.credit_date', 'desc').limit(LIMIT).execute(),
       ex.selectFrom('journal_entries as je').innerJoin('journal_lines as jl', 'jl.entry_id', 'je.id')
         .select(['je.id', 'je.entry_no', 'je.entry_date', 'je.memo', sql<string>`SUM(jl.debit)`.as('debit'), sql<string>`SUM(jl.credit)`.as('credit')])
-        .where('je.org_id', '=', orgId).where('jl.contact_id', '=', id).where('je.source_type', 'in', ['manual', 'recurring', 'write_off'])
+        .where('je.org_id', '=', orgId).$call((q) => ownedBy(q, 'je.posted_by_user_id')).where('jl.contact_id', '=', id).where('je.source_type', 'in', ['manual', 'recurring', 'write_off'])
         .groupBy(['je.id', 'je.entry_no', 'je.entry_date', 'je.memo']).orderBy('je.entry_date', 'desc').limit(LIMIT).execute(),
     ]);
     // The account a recurring expense is made against, by name.
@@ -230,20 +231,23 @@ export async function contactIncome(
   const [ly, lm] = last.split('-').map(Number);
   const to = new Date(Date.UTC(ly, lm, 0)).toISOString().slice(0, 10);
   let rows: { m: string; v: string }[];
+  // Someone who sees only their own records is charted their own documents (own-records.ts).
+  const scope = ownerScope();
+  const mine = scope === null ? sql`1 = 1` : sql`created_by_user_id = ${scope}`;
   if (basis === 'cash') {
     ({ rows } = await sql<{ m: string; v: string }>`
       SELECT DATE_FORMAT(payment_date, '%Y-%m') AS m, SUM(amount) AS v FROM payments
-       WHERE org_id = ${orgId} AND contact_id = ${id} AND kind = ${side === 'customer' ? 'received' : 'made'} AND status <> 'void' AND payment_date >= ${from} AND payment_date <= ${to}
+       WHERE org_id = ${orgId} AND contact_id = ${id} AND kind = ${side === 'customer' ? 'received' : 'made'} AND ${mine} status <> 'void' AND payment_date >= ${from} AND payment_date <= ${to}
        GROUP BY m`.execute(ex));
   } else if (side === 'customer') {
     ({ rows } = await sql<{ m: string; v: string }>`
       SELECT DATE_FORMAT(invoice_date, '%Y-%m') AS m, SUM(subtotal) AS v FROM invoices
-       WHERE org_id = ${orgId} AND customer_id = ${id} AND status NOT IN ('draft', 'void') AND invoice_date >= ${from} AND invoice_date <= ${to}
+       WHERE org_id = ${orgId} AND customer_id = ${id} AND ${mine} status NOT IN ('draft', 'void') AND invoice_date >= ${from} AND invoice_date <= ${to}
        GROUP BY m`.execute(ex));
   } else {
     ({ rows } = await sql<{ m: string; v: string }>`
       SELECT DATE_FORMAT(bill_date, '%Y-%m') AS m, SUM(subtotal) AS v FROM bills
-       WHERE org_id = ${orgId} AND vendor_id = ${id} AND status NOT IN ('draft', 'void') AND bill_date >= ${from} AND bill_date <= ${to}
+       WHERE org_id = ${orgId} AND vendor_id = ${id} AND ${mine} status NOT IN ('draft', 'void') AND bill_date >= ${from} AND bill_date <= ${to}
        GROUP BY m`.execute(ex));
   }
   const by = new Map(rows.map((r) => [r.m, toPaiseFromSql(r.v)]));
@@ -257,7 +261,7 @@ export async function contactMails(ex: Executor, orgId: number, id: number): Pro
   const [c, persons, inv] = await Promise.all([
     ex.selectFrom('contacts').select('email').where('id', '=', id).where('org_id', '=', orgId).executeTakeFirst(),
     ex.selectFrom('contact_persons').select('email').where('contact_id', '=', id).where('org_id', '=', orgId).execute(),
-    ex.selectFrom('invoices').select('id').where('customer_id', '=', id).where('org_id', '=', orgId).execute(),
+    ex.selectFrom('invoices').select('id').where('customer_id', '=', id).where('org_id', '=', orgId).$call((q) => ownedBy(q, 'created_by_user_id')).execute(),
   ]);
   const emails = [c?.email, ...persons.map((x) => x.email)].filter((e): e is string => !!e).map((e) => e.toLowerCase());
   const invoiceIds = inv.map((x) => x.id);
@@ -269,6 +273,11 @@ export async function contactMails(ex: Executor, orgId: number, id: number): Pro
       ...(emails.length ? [eb(sql`LOWER(to_address)`, 'in', emails)] : []),
       ...(invoiceIds.length ? [eb.and([eb('doc_type', '=', 'invoice'), eb('doc_id', 'in', invoiceIds)])] : []),
     ]))
+    // Someone who sees only their own records: what they sent, and what was sent about their own invoices.
+    .$if(ownerScope() !== null, (q) => q.where((eb) => eb.or([
+      eb('sent_by_user_id', '=', ownerScope()!),
+      ...(invoiceIds.length ? [eb.and([eb('doc_type', '=', 'invoice'), eb('doc_id', 'in', invoiceIds)])] : []),
+    ])))
     .orderBy('created_at', 'desc').limit(200).execute();
   return rows.map((r) => ({
     id: asId(r.id), at: new Date(r.created_at).toISOString(), to: r.to_address, subject: r.subject, status: r.status,

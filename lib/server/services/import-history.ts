@@ -19,6 +19,9 @@ import type { Executor, Trx } from '../db';
 import { badRequest, conflict, notFound } from '../http';
 import type { ImportOutcome, ImportRowError } from '../imports/run';
 import { itemUses } from './item-activity';
+import { ownedBy } from '../own-records';
+import { assertOwnedRow } from '../own-rows';
+
 
 const MASTER_TABLES = ['contacts', 'items', 'accounts'] as const;
 
@@ -68,6 +71,8 @@ export async function listImportBatches(ex: Executor, orgId: number, opts: { mod
     .select(['b.id', 'b.module', 'b.kind', 'b.file_name', 'b.file_format', 'b.mode', 'b.rows_total', 'b.imported', 'b.skipped', 'b.failed', 'b.note', 'b.status',
       'u.name as by', 'b.created_at', 'v.name as undone_by', 'b.undone_at', 'b.created_ids'])
     .where('b.org_id', '=', orgId).$if(!!opts.module, (q) => q.where('b.module', '=', opts.module!))
+    // Someone who sees only their own records sees only the imports they ran (own-records.ts).
+    .$call((q) => ownedBy(q, 'b.created_by_user_id'))
     .orderBy('b.created_at', 'desc').orderBy('b.id', 'desc').limit(500).execute();
   return rows.map((r) => {
     const ids = json<Record<string, number[]>>(r.created_ids, {});
@@ -82,6 +87,7 @@ export async function listImportBatches(ex: Executor, orgId: number, opts: { mod
 }
 
 export async function importBatch(ex: Executor, orgId: number, id: number) {
+  await assertOwnedRow(ex, 'import_batches', orgId, id, 'import');
   const list = await listImportBatches(ex, orgId);
   const b = list.find((x) => x.id === String(id));
   if (!b) throw notFound('That import is not in the history.');
@@ -92,6 +98,7 @@ export async function importBatch(ex: Executor, orgId: number, id: number) {
 
 /** Change the note kept on an import (its Edit). */
 export async function updateImportNote(trx: Trx, orgId: number, id: number, note: string | null) {
+  await assertOwnedRow(trx, 'import_batches', orgId, id, 'import');
   const r = await trx.updateTable('import_batches').set({ note: note?.trim().slice(0, 500) || null }).where('id', '=', id).where('org_id', '=', orgId).executeTakeFirst();
   if (!Number(r.numUpdatedRows)) throw notFound('That import is not in the history.');
 }
@@ -102,6 +109,7 @@ export async function updateImportNote(trx: Trx, orgId: number, id: number, note
  * otherwise. The history entry stays, marked undone, with who and when.
  */
 export async function undoImport(trx: Trx, orgId: number, userId: number, id: number): Promise<{ deleted: Record<string, number> }> {
+  await assertOwnedRow(trx, 'import_batches', orgId, id, 'import');
   const b = await trx.selectFrom('import_batches').selectAll().where('id', '=', id).where('org_id', '=', orgId).forUpdate().executeTakeFirst();
   if (!b) throw notFound('That import is not in the history.');
   if (b.status === 'undone') throw conflict('That import was undone already.');

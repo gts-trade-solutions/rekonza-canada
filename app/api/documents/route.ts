@@ -3,6 +3,7 @@ import { sql } from 'kysely';
 import { db } from '@/lib/server/db';
 import { route, body, query, asId } from '@/lib/server/http';
 import { logAudit, auditMeta } from '@/lib/server/audit';
+import { ownedBy } from '@/lib/server/own-records';
 
 // The document library: contracts, agreements, certificates, licences and the
 // like that belong to the business rather than to one voucher. Each holds its
@@ -18,6 +19,8 @@ export const GET = route(async ({ orgId, req }) => {
     .select(['d.id', 'd.title', 'd.category', 'd.reference', 'd.issued_on', 'd.expires_on', 'd.notes', 'd.contact_id', 'd.created_at', 'd.archived_at', 'c.display_name as party',
       sql<string>`(SELECT COUNT(*) FROM files f WHERE f.org_id = d.org_id AND f.attached_to_type = 'document' AND f.attached_to_id = d.id AND f.deleted_at IS NULL)`.as('files')])
     .where('d.org_id', '=', orgId)
+    // Someone who sees only their own records lists only the documents they added (own-records.ts).
+    .$call((b) => ownedBy(b, 'd.created_by_user_id'))
     .$if(!q.archived, (b) => b.where('d.archived_at', 'is', null))
     .$if(!!q.category, (b) => b.where('d.category', '=', q.category!))
     .$if(!!q.search, (b) => b.where((eb) => eb.or([eb('d.title', 'like', `%${q.search}%`), eb('d.reference', 'like', `%${q.search}%`), eb('c.display_name', 'like', `%${q.search}%`)])))

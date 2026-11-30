@@ -8,6 +8,15 @@ import { parseSections } from '@/lib/tax/tds';
 import { vendorFyTaxable } from '@/lib/server/services/purchases';
 import { outstandingBeyondDocuments } from '@/lib/server/services/party-outstanding';
 import { zohoFields } from '@/lib/server/services/contact-fields';
+import { ownedBy, ownerScope } from '@/lib/server/own-records';
+
+// Customers and vendors are shared, but everything a contact's page adds up or
+// lists is documents, and someone who sees only their own records is shown
+// only theirs (own-records.ts): their invoices, bills, payments and credits,
+// and totals made of those. Opening balances and journals belong to no one
+// document, so only those who see all are shown them.
+const ownBeyond = (orgId: number, id: number) =>
+  ownerScope() === null ? outstandingBeyondDocuments(db, orgId, [id]).then((m) => m.get(id)) : Promise.resolve(undefined);
 
 /**
  * One party, with the running story of its account.
@@ -43,15 +52,15 @@ export const GET = route(
       const [ar, ap, fyTaxable, beyond] = await Promise.all([
         db.selectFrom('invoices')
           .select(sql<string>`COALESCE(SUM(total - amount_paid), 0)`.as('v'))
-          .where('org_id', '=', orgId).where('customer_id', '=', id)
+          .where('org_id', '=', orgId).$call((q) => ownedBy(q, 'created_by_user_id')).where('customer_id', '=', id)
           .where('status', 'not in', ['draft', 'void']).executeTakeFirst(),
         db.selectFrom('bills')
           .select(sql<string>`COALESCE(SUM(total - amount_paid), 0)`.as('v'))
-          .where('org_id', '=', orgId).where('vendor_id', '=', id)
+          .where('org_id', '=', orgId).$call((q) => ownedBy(q, 'created_by_user_id')).where('vendor_id', '=', id)
           .where('status', 'not in', ['draft', 'void']).executeTakeFirst(),
         db.transaction().execute((trx) => vendorFyTaxable(trx, orgId, id, today)),
         // Opening bills and journals (a Tally import's vouchers among them) owe too.
-        outstandingBeyondDocuments(db, orgId, [id]).then((m) => m.get(id)),
+        ownBeyond(orgId, id),
       ]);
 
       return {
@@ -78,11 +87,11 @@ export const GET = route(
     const [unused, portal] = await Promise.all([
       Promise.all([
         db.selectFrom('payments').select(['kind', sql<string>`COALESCE(SUM(unapplied_amount), 0)`.as('amt')])
-          .where('org_id', '=', orgId).where('contact_id', '=', id).where('status', '<>', 'void').groupBy('kind').execute(),
+          .where('org_id', '=', orgId).$call((q) => ownedBy(q, 'created_by_user_id')).where('contact_id', '=', id).where('status', '<>', 'void').groupBy('kind').execute(),
         db.selectFrom('credit_notes').select(sql<string>`COALESCE(SUM(total - applied_amount), 0)`.as('amt'))
-          .where('org_id', '=', orgId).where('customer_id', '=', id).where('status', '=', 'open').executeTakeFirst(),
+          .where('org_id', '=', orgId).$call((q) => ownedBy(q, 'created_by_user_id')).where('customer_id', '=', id).where('status', '=', 'open').executeTakeFirst(),
         db.selectFrom('vendor_credits').select(sql<string>`COALESCE(SUM(total - applied_amount), 0)`.as('amt'))
-          .where('org_id', '=', orgId).where('vendor_id', '=', id).where('status', '=', 'open').executeTakeFirst(),
+          .where('org_id', '=', orgId).$call((q) => ownedBy(q, 'created_by_user_id')).where('vendor_id', '=', id).where('status', '=', 'open').executeTakeFirst(),
       ]),
       db.selectFrom('portal_access').select('id').where('org_id', '=', orgId).where('contact_id', '=', id)
         .where('revoked_at', 'is', null).where('expires_at', '>', new Date()).executeTakeFirst(),
@@ -101,9 +110,9 @@ export const GET = route(
     const linkedOpen = linkedRow
       ? await Promise.all([
         db.selectFrom('invoices').select(sql<string>`COALESCE(SUM(total - amount_paid), 0)`.as('v'))
-          .where('org_id', '=', orgId).where('customer_id', '=', linkedRow.id).where('status', 'not in', ['draft', 'void']).executeTakeFirst(),
+          .where('org_id', '=', orgId).$call((q) => ownedBy(q, 'created_by_user_id')).where('customer_id', '=', linkedRow.id).where('status', 'not in', ['draft', 'void']).executeTakeFirst(),
         db.selectFrom('bills').select(sql<string>`COALESCE(SUM(total - amount_paid), 0)`.as('v'))
-          .where('org_id', '=', orgId).where('vendor_id', '=', linkedRow.id).where('status', 'not in', ['draft', 'void']).executeTakeFirst(),
+          .where('org_id', '=', orgId).$call((q) => ownedBy(q, 'created_by_user_id')).where('vendor_id', '=', linkedRow.id).where('status', 'not in', ['draft', 'void']).executeTakeFirst(),
       ])
       : null;
     const pct = priceList ? Number(priceList.percent) : 0;
@@ -116,7 +125,7 @@ export const GET = route(
           'id', 'number', 'invoice_date', 'due_date', 'status',
           'subtotal', 'total', 'amount_paid',
         ])
-        .where('org_id', '=', orgId)
+        .where('org_id', '=', orgId).$call((q) => ownedBy(q, 'created_by_user_id'))
         .where('customer_id', '=', id)
         .orderBy('invoice_date', 'desc')
         .orderBy('id', 'desc')
@@ -128,7 +137,7 @@ export const GET = route(
           'id', 'internal_no', 'vendor_invoice_no', 'bill_date', 'due_date', 'status',
           'subtotal', 'total', 'amount_paid',
         ])
-        .where('org_id', '=', orgId)
+        .where('org_id', '=', orgId).$call((q) => ownedBy(q, 'created_by_user_id'))
         .where('vendor_id', '=', id)
         .orderBy('bill_date', 'desc')
         .orderBy('id', 'desc')
@@ -143,12 +152,13 @@ export const GET = route(
           'payments.unapplied_amount', 'payments.reference', 'bank_accounts.name as bank_name',
         ])
         .where('payments.org_id', '=', orgId)
+        .$call((q) => ownedBy(q, 'payments.created_by_user_id'))
         .where('payments.contact_id', '=', id)
         .orderBy('payments.payment_date', 'desc')
         .orderBy('payments.id', 'desc')
         .limit(200)
         .execute(),
-      outstandingBeyondDocuments(db, orgId, [id]).then((m) => m.get(id)),
+      ownBeyond(orgId, id),
     ]);
     const payments = allPayments.filter((p) => (p.kind === 'received' ? seeSales : seePurchases));
 
