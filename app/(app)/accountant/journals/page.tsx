@@ -27,6 +27,7 @@ import { DataTable, type Column } from '@/components/shared/data-table';
 import { Money } from '@/components/shared/money';
 import { AsyncPage } from '@/components/shared/async-state';
 import { Field, MoneyInput } from '@/components/shared/form-bits';
+import { NextNumberField } from '@/components/forms/next-number-field';
 import { JournalEntryTable } from '@/components/shared/journal-table';
 import { Attachments } from '@/components/shared/attachments';
 import { TagsPanel } from '@/components/shared/tags-panel';
@@ -368,6 +369,11 @@ export default function JournalsPage() {
                 <div className="grid gap-4 sm:grid-cols-3">
                   <Field label="Date" required>
                     <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+                  </Field>
+                  {/* Zoho's Journal#: the entry number the save will give it (query list item 3). Every posting
+                      shares the one counter, so the hint under it matters most here. An edit keeps its own. */}
+                  <Field label="Journal#">
+                    <NextNumberField kind="journal" date={date} existing={editing ? `#${editing.entryNo}` : null} />
                   </Field>
                   <Field label="Narration" required className="sm:col-span-2">
                     <Input

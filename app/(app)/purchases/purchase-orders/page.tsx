@@ -28,6 +28,7 @@ import { StatusBadge } from '@/components/shared/status-badge';
 import { EmptyState } from '@/components/shared/empty-state';
 import { AsyncPage } from '@/components/shared/async-state';
 import { Field, MoneyInput } from '@/components/shared/form-bits';
+import { NextNumberField } from '@/components/forms/next-number-field';
 import { orderFlow, purchaseDocuments, purchaseOrders, type PurchaseDocListResponse, type PurchaseDocRow } from '@/lib/api/client';
 import { LinePickDialog } from '@/components/shared/line-pick-dialog';
 import { useApi, useApiAction } from '@/lib/api/use-api';
@@ -209,6 +210,10 @@ export default function PurchaseOrdersPage() {
                 </DialogHeader>
                 <div className="space-y-4">
                   <VoucherTypePicker docType="PO" ordinary="Ordinary PO series" value={voucherTypeId} onChange={setVoucherTypeId} />
+                  {/* Zoho's Purchase Order#: the number the save will give it, in the series chosen above (query list item 3). */}
+                  <Field label="Purchase Order#">
+                    <NextNumberField kind="purchase-order" branchId={branchId} voucherTypeId={voucherTypeId || null} />
+                  </Field>
                   <Field label="Vendor" required>
                     <ContactPicker
                       kind="vendor"

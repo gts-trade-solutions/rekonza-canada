@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
+import { NextNumberField } from '@/components/forms/next-number-field';
 import { Combobox } from '@/components/ui/combobox';
 import { ContactPicker } from '@/components/forms/quick-create';
 import { PageHeader } from '@/components/shared/page-header';
@@ -260,6 +261,10 @@ function PayInner() {
                 </Field>
                 <Field label="Payment date" required>
                   <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+                </Field>
+                {/* Zoho's Payment #: the number the save will give it, peeked (query list item 3); an edit keeps its own. */}
+                <Field label="Payment #" required>
+                  <NextNumberField kind="payment-made" date={date} existing={editId ? editing?.number ?? '' : null} />
                 </Field>
                 <Field label="Mode">
                   <Combobox

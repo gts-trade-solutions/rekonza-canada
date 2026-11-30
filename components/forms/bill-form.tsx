@@ -19,6 +19,7 @@ import {
 } from '@/components/forms/document-lines';
 import { toastWarnings } from '@/lib/api/warnings';
 import { QuickContactDialog } from '@/components/forms/quick-create';
+import { NextNumberHint, useNextNumber } from '@/components/forms/next-number-field';
 import { useAppStore } from '@/lib/store';
 import { today } from '@/lib/selectors';
 import {
@@ -154,7 +155,9 @@ export function BillForm({ editing }: { editing?: BillDetail } = {}) {
   const branches = useMemo(() => branchOptionsForUser(s), [s]);
   // Peeked from the real sequence by /api/masters. Bills are numbered once for
   // the organisation, so the figure does not depend on the branch.
-  const internalNo = editing?.internalNo ?? s.nextNumbers.bill ?? '';
+  // The next in the series for the bill's date (query list item 3, GET /api/numbering/next); /api/masters' stands in while it loads.
+  const peekedBill = useNextNumber({ kind: editing ? null : 'bill', date });
+  const internalNo = editing?.internalNo ?? peekedBill.next?.number ?? s.nextNumbers.bill ?? '';
 
   // What this vendor has already been billed this financial year. TDS
   // thresholds are annual, so a bill is only correctly deducted in the context
@@ -558,8 +561,8 @@ export function BillForm({ editing }: { editing?: BillDetail } = {}) {
           />
         </FormRow>
 
-        <FormRow label="Reference No." width="lg" hint="Our internal bill number in the series">
-          <Input value={internalNo} readOnly className="bg-muted/40 font-mono" />
+        <FormRow label="Reference No." width="lg" hint={editing ? 'Our internal bill number in the series' : <>Our internal bill number in the series. <NextNumberHint /></>}>
+          <Input value={internalNo} readOnly className="bg-muted/40 font-mono" data-slot="doc-number-next" />
         </FormRow>
       </div>
 

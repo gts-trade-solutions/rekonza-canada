@@ -18,9 +18,10 @@ import 'server-only';
 // ─────────────────────────────────────────────────────────────────────────────
 
 import type { Executor, Trx } from '../db';
-import { GST_SERIES, format } from '../ledger/posting';
+import { GST_SERIES, format, peekNumber, peekOrgNumber } from '../ledger/posting';
 import { badRequest, notFound } from '../http';
 import { fyLabelFor } from './sales';
+import { seriesFor, type VoucherDocType } from './voucher-types';
 
 export const SERIES_LABEL: Record<string, string> = {
   INV: 'Tax invoices', CN: 'Credit notes', DC: 'Delivery challans', EST: 'Estimates', SO: 'Sales orders',
@@ -152,4 +153,90 @@ export async function setSeriesStyle(
 
   const all = await listSeries(trx, orgId, today);
   return all.find((s) => s.scope === 'branch' && s.branchId === String(input.branchId) && s.docType === input.docType)!;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// The next number, for a new document's form (the client's query list, item 3:
+// "Service Invoice Number not auto filled").
+//
+// Zoho Books shows the number a document is about to get in its form before it
+// is saved. The form asks here; nothing is allocated. Taking a number to show it
+// would leave a gap in the series for every form someone opens and abandons,
+// and an unbroken series is what rule 46(b) asks of an invoice. The cost of not
+// taking it is that two people raising the same kind of document at once may
+// both be shown the same number; the first to save gets it and the second gets
+// the one after, which the form says in a line under the box.
+//
+// The answer is what the save will assign, so it follows the save's own rules:
+// GST documents and the orders around them per branch (number_series, with the
+// branch's prefix and padding and the voucher type's series when one is
+// chosen), internal documents once for the organisation (sequences), journals
+// by the entry counter every posting shares, and the financial year of the
+// document's date.
+//
+// `editable` says whether the save accepts a number typed in its place. There
+// is no "manual numbering" switch in Settings: a tax invoice (and a debit note,
+// which shares its input) takes a typed number, checked against the GST rules
+// and the series; every other document is numbered by its series only, so its
+// box is shown read-only.
+// ─────────────────────────────────────────────────────────────────────────────
+
+type NextScope = 'branch' | 'org' | 'journal';
+interface NextKind { scope: NextScope; docType: string; editable: boolean; voucher?: VoucherDocType }
+
+export const NEXT_NUMBER_KINDS = {
+  invoice: { scope: 'branch', docType: 'INV', editable: true, voucher: 'INV' },
+  'debit-note': { scope: 'branch', docType: 'DN', editable: true },
+  estimate: { scope: 'branch', docType: 'EST', editable: false, voucher: 'EST' },
+  'sales-order': { scope: 'branch', docType: 'SO', editable: false, voucher: 'SO' },
+  challan: { scope: 'branch', docType: 'DC', editable: false, voucher: 'DC' },
+  'credit-note': { scope: 'branch', docType: 'CN', editable: false, voucher: 'CN' },
+  'purchase-order': { scope: 'branch', docType: 'PO', editable: false, voucher: 'PO' },
+  'vendor-credit': { scope: 'branch', docType: 'VC', editable: false },
+  'goods-receipt': { scope: 'branch', docType: 'GRN', editable: false },
+  retainer: { scope: 'org', docType: 'RET', editable: false },
+  'payment-received': { scope: 'org', docType: 'RCPT', editable: false },
+  'payment-made': { scope: 'org', docType: 'PAY', editable: false },
+  bill: { scope: 'org', docType: 'BILL', editable: false },
+  expense: { scope: 'org', docType: 'EXP', editable: false },
+  journal: { scope: 'journal', docType: 'JE', editable: false },
+} as const satisfies Record<string, NextKind>;
+export type NextNumberKind = keyof typeof NEXT_NUMBER_KINDS;
+export const NEXT_NUMBER_KIND_NAMES = Object.keys(NEXT_NUMBER_KINDS) as NextNumberKind[];
+
+export interface NextNumber {
+  kind: NextNumberKind;
+  /** The number the next save will assign, as it will be printed (a journal: "#123"). */
+  number: string;
+  /** Whether the form may send a number of its own instead. */
+  editable: boolean;
+  /** 'branch' when the series depends on the branch chosen on the form. */
+  scope: NextScope;
+}
+
+/**
+ * The number the next document of this kind will be given, read without taking
+ * it. `branchId` matters for the per-branch series, `voucherTypeId` for a
+ * document raised under a voucher type, `date` for the financial year.
+ */
+export async function peekNextNumber(
+  trx: Trx, orgId: number,
+  input: { kind: NextNumberKind; branchId: number; date?: string; voucherTypeId?: number | null },
+): Promise<NextNumber> {
+  const k: NextKind = NEXT_NUMBER_KINDS[input.kind];
+  const fy = fyLabelFor(input.date ?? new Date().toISOString().slice(0, 10));
+  let number: string;
+  if (k.scope === 'journal') {
+    const row = await trx.selectFrom('sequences').select('next_value')
+      .where('org_id', '=', orgId).where('name', '=', 'journal_entry').executeTakeFirst();
+    number = `#${Number(row?.next_value ?? 1)}`;
+  } else if (k.scope === 'org') {
+    number = await peekOrgNumber(trx, orgId, k.docType, fy, k.docType);
+  } else {
+    const series = k.voucher && input.voucherTypeId
+      ? await seriesFor(trx, orgId, k.voucher, input.voucherTypeId)
+      : { docType: k.docType, prefix: k.docType };
+    number = await peekNumber(trx, orgId, input.branchId, series.docType, fy, series.prefix);
+  }
+  return { kind: input.kind, number, editable: k.editable, scope: k.scope };
 }

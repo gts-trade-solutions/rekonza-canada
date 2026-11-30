@@ -38,6 +38,7 @@ import { api, ApiError, invoices as invoiceApi, openingBalances, payments as pay
 import { useApi } from '@/lib/api/use-api';
 import { useSession } from '@/components/layout/session-provider';
 import { cn } from '@/lib/utils';
+import { NextNumberField } from '@/components/forms/next-number-field';
 import type { PaymentMode } from '@/lib/types';
 import { advanceGstField, advanceProblem, advanceQuestionApplies, advanceTaxPaise, defaultAdvanceFor, type AdvanceFor } from '@/lib/gst/advance-for';
 
@@ -314,7 +315,8 @@ function NewPaymentInner() {
           <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
         </FormRow>
         <FormRow label="Payment #" required width="lg">
-          <Input value={editing?.number ?? ''} readOnly placeholder="Given the next number in the series when saved" />
+          {/* The number the save will give it, peeked (query list item 3); an edit keeps its own. */}
+          <NextNumberField kind="payment-received" date={date} existing={editId ? editing?.number ?? '' : null} />
         </FormRow>
         <FormRow label="Payment Mode" width="lg">
           <Combobox options={MODES} value={mode} onChange={(v) => setMode(v as PaymentMode)} showAvatar={false} placeholder="Choose the payment mode" searchPlaceholder="Search modes" />

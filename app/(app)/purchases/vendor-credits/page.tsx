@@ -30,6 +30,7 @@ import { StatusBadge } from '@/components/shared/status-badge';
 import { EmptyState } from '@/components/shared/empty-state';
 import { AsyncPage } from '@/components/shared/async-state';
 import { Field, MoneyInput } from '@/components/shared/form-bits';
+import { NextNumberField } from '@/components/forms/next-number-field';
 import { Input } from '@/components/ui/input';
 import {
   ApiError, bills as billsApi, items as itemsApi, purchaseDocuments, vendorCredits,
@@ -263,6 +264,10 @@ export default function VendorCreditsPage() {
                 <div className="space-y-4">
                   <Field label="Date" required>
                     <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} data-slot="vendor-credit-date" />
+                  </Field>
+                  {/* Zoho's Credit Note#: the number the save will give it (query list item 3); an edit keeps its own. */}
+                  <Field label="Credit Note#">
+                    <NextNumberField kind="vendor-credit" date={date} branchId={branchId} existing={editing ? editing.number : null} />
                   </Field>
                   <Field label="Vendor" required>
                     <ContactPicker

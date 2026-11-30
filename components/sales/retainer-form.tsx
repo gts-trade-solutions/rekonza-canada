@@ -18,6 +18,7 @@ import { Combobox } from '@/components/ui/combobox';
 import { ContactPicker } from '@/components/forms/quick-create';
 import { DocumentForm, FormErrors, FormRow, FormRowPair } from '@/components/shared/form-layout';
 import { MoneyInput } from '@/components/shared/form-bits';
+import { NextNumberField } from '@/components/forms/next-number-field';
 import { Money } from '@/components/shared/money';
 import { useAppStore } from '@/lib/store';
 import { localDay } from '@/lib/selectors';
@@ -119,7 +120,8 @@ export function RetainerForm({ editing }: { editing?: RetainerDetail }) {
         </FormRow>
         <FormRowPair>
           <FormRow label="Service Invoice Number" required>
-            <Input value={editing?.number ?? ''} readOnly placeholder="Given the next number in the series when saved" />
+            {/* The number the save will give it, peeked (query list item 3); an edit keeps its own. */}
+            <NextNumberField kind="retainer" date={date} branchId={editing?.branchId ?? branchId} existing={editing?.number} />
           </FormRow>
           <FormRow label="Reference#">
             <Input value={reference} onChange={(e) => setReference(e.target.value)} />
