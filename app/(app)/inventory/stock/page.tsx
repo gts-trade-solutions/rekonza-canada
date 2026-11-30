@@ -73,8 +73,11 @@ function GodownTable() {
 }
 
 export default function StockPage() {
-  const canSeeCosts = useCanSeeCosts();
-  const state = useApi<StockResponse>(() => inventory.stock(), []);
+  const costRight = useCanSeeCosts();
+  const state = useApi<StockResponse & { valuesHidden?: boolean }>(() => inventory.stock(), []);
+  // The valuation is company-wide: someone who sees only their own records is
+  // sent quantities without values (own-records.ts), so no value column for them.
+  const canSeeCosts = costRight && !state.data?.valuesHidden;
   const [view, setView] = useState<'items' | 'godowns'>('items');
   const [group, setGroup] = useState('');
   const groups = useApi(() => api.get<{ groups: { id: string; name: string; parentId: string | null }[] }>('/api/stock-groups'), []);
