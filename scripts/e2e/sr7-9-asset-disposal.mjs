@@ -335,7 +335,8 @@ try {
   let checkerPassword = 'Rekonza@2026';
   if (FRESH) {
     checkerEmail = `checker+${Date.now().toString(36)}@example.in`;
-    const made = await api('POST', '/api/settings/users', { action: 'add', name: 'Checker Accountant', email: checkerEmail, role: 'accountant' });
+    // The checker approves disposals in the company-wide asset register, so the admin ticks "Sees all records" (own-records.ts).
+    const made = await api('POST', '/api/settings/users', { action: 'add', name: 'Checker Accountant', email: checkerEmail, role: 'accountant', seesAll: true });
     checkerPassword = made.temporaryPassword;
   }
   const ctx2 = await t.browser.newContext({ viewport: { width: 1440, height: 900 } });

@@ -40,7 +40,8 @@ if (process.env.FRESH === '1') {
   check(t, '1. an invoice: 10 at ₹1,000 + 18% GST = ₹11,800', inv.status === 200 && inv.json.totalPaise === 1_180_000, `${inv.status} ${inv.json?.totalPaise}`);
   const inv2 = await api(t, 'POST', '/api/invoices', { customerId: buyer, date: d, dueDate: addDays(d, 30), status: 'approved', lines: [{ description: 'Fitting labour', qty: 1, ratePaise: 200_000, gstRatePct: 18 }] });
   const approverEmail = `approver-${stamp}-${Math.floor(Math.random() * 1e6)}@example.test`;
-  const acct = await api(t, 'POST', '/api/settings/users', { action: 'add', name: 'Priya Approver', email: approverEmail, role: 'accountant' });
+  // The approver reads the credit notes others raised, so the admin ticks "Sees all records" (own-records.ts).
+  const acct = await api(t, 'POST', '/api/settings/users', { action: 'add', name: 'Priya Approver', email: approverEmail, role: 'accountant', seesAll: true });
   check(t, 'an accountant is added to approve', acct.status === 200 && !!acct.json.temporaryPassword);
 
   // 3. The approval rule: Settings → Approvals → credit notes of ₹1,000 and above need an accountant.

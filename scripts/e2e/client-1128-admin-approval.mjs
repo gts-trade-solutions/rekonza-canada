@@ -42,7 +42,8 @@ try {
   const branchId = String(((await api('GET', '/api/settings')).body?.branches ?? [])[0]?.id ?? '');
   const clerkEmail = `clerk-${tag}@example.test`;
   const clerkPassword = 'Clerk@2026Okay';
-  const made = (await api('POST', '/api/settings/users', { action: 'add', name: `Kumar Clerk ${tag}`, email: clerkEmail, role: 'accountant', homeBranchId: branchId })).body;
+  // The clerk works on the admin's invoices, so the admin ticks "Sees all records" (own-records.ts).
+  const made = (await api('POST', '/api/settings/users', { action: 'add', name: `Kumar Clerk ${tag}`, email: clerkEmail, role: 'accountant', homeBranchId: branchId, seesAll: true })).body;
   const c0 = await t.browser.newContext({ extraHTTPHeaders: { 'X-Forwarded-For': '10.8.8.8' } });
   await c0.request.post(`${BASE}/api/auth/login`, { data: { email: clerkEmail, password: made.temporaryPassword } });
   const changed = await c0.request.post(`${BASE}/api/auth/password`, { data: { current: made.temporaryPassword, next: clerkPassword } });

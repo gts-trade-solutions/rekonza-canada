@@ -46,7 +46,8 @@ try {
   let viewerEmail = 'deepa@raceautospares.in', viewerPassword = 'Rekonza@2026';
   if (FRESH) {
     viewerEmail = `viewer-${tag}@example.test`;
-    const made = (await api('POST', '/api/settings/users', { action: 'add', name: `Viewer ${tag}`, email: viewerEmail, role: 'accountant' })).body;
+    // An auditor reads the whole company's trail, so the admin ticks "Sees all records" (own-records.ts).
+    const made = (await api('POST', '/api/settings/users', { action: 'add', name: `Viewer ${tag}`, email: viewerEmail, role: 'accountant', seesAll: true })).body;
     const role = await api('POST', '/api/settings/users', { action: 'update', id: made.id, role: 'viewer' });
     check('a user\'s role changed (accountant → viewer)', role.status === 200);
     viewerPassword = 'Viewer@2026Okay';

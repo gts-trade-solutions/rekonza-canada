@@ -167,6 +167,10 @@ export async function bootstrap(trx: Trx, options: BootstrapOptions = {}): Promi
         role: u.role,
         home_branch_id: branches[u.branchId] ?? null,
         is_active: 1,
+        // The demo's accountant and viewer approve and audit everyone's work, so
+        // an admin has ticked "Sees all records" on them (own-records.ts); the
+        // salesperson sees his own (seed/demo-own-records.ts).
+        sees_all_records: !options.admin && (u.id === 'u_priya' || u.id === 'u_deepa') ? 1 : 0,
       })
       .executeTakeFirstOrThrow();
     const userId = Number(row.insertId);

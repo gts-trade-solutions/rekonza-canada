@@ -16,6 +16,7 @@ import { bootstrap } from '../lib/server/seed/bootstrap';
 import { seedDemoBook } from '../lib/server/seed/demo-book';
 import { seedDemoDocuments } from '../lib/server/seed/demo-documents';
 import { seedDemoCoverage, seedDemoHistory, seedDemoIrns } from '../lib/server/seed/demo-coverage';
+import { seedDemoOwnRecords } from '../lib/server/seed/demo-own-records';
 import { seedDemoSr7A } from '../lib/server/seed/demo-sr7-a';
 import { turnOnDemoControls } from '../lib/server/seed/demo-controls';
 import { seedDemoSr7B } from '../lib/server/seed/demo-sr7-b';
@@ -79,6 +80,8 @@ async function main() {
     if (!masters) await seedDemoSr7B(trx, created);
     if (!masters) await seedSr7c(trx, created); // status review 7, items 9/10/14: disposals, deposits, an import, the stock true-up
     if (!masters) await seedDemoFxC(trx, created); // fixes from the independent check (fx-c): adjustment values, reasons, a discarded journal
+    // Who sees whose records: Priya, Deepa and Meena all, Vikram his own documents.
+    if (!masters) await seedDemoOwnRecords(trx, created);
     // And the reminders and audit trail the book would carry by its date.
     if (!masters) await seedDemoHistory(trx, created);
     if (!masters) await seedDemoFxB(trx, created); // fixes after the auditor check: audit-trail edits with old → new and the IP

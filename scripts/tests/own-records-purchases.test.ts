@@ -418,3 +418,88 @@ test("admin requests: a restricted person's request naming someone else's entry 
   const kept = await db.selectFrom('admin_requests').select('label').where('org_id', '=', orgId).execute();
   assert.deepEqual(kept.map((k) => k.label), ['reverse journal entry #9002'], "only his own; Ravi's number is nowhere");
 });
+
+// ── The company-wide gate, the screens, Home and the vendor's year to date (builder B) ──
+
+import { ownHome } from '../../lib/server/reports/own-home';
+import { vendorFyTaxable } from '../../lib/server/services/purchases';
+import { isCompanyWideScreen, OWN_REPORTS as SHARED_OWN_REPORTS } from '../../lib/own-reports';
+import { readFileSync } from 'node:fs';
+
+test("Home for a restricted person adds up only the documents they raised; the company's totals are not in it", async () => {
+  await withBook(async (b) => {
+    const a = await ownHome(b.trx, b.orgId, b.alice, W, '2026-11-30');
+    assert.equal(a.own, true);
+    assert.equal(a.receivables.outstandingPaise, 1_000_00, "Alice's customers owe her ₹1,000 invoice, not Bob's ₹2,500");
+    assert.equal(a.receivables.overduePaise, 1_000_00, 'due on 31 August, so overdue by 30 November');
+    assert.equal(a.payables.outstandingPaise, 100_00, 'her own ₹100 bill');
+    assert.equal(a.raised.invoicedPaise, 1_000_00);
+    assert.equal(a.recentInvoices.length, 1);
+    assert.equal(a.recentBills.length, 1);
+    const bob = await ownHome(b.trx, b.orgId, b.bob, W, '2026-11-30');
+    assert.equal(bob.receivables.outstandingPaise, 2_500_00);
+    assert.ok(!('position' in a) && !('profitAndLoss' in a) && !('cash' in a), 'no control-account, P&L or bank figures');
+  });
+});
+
+test("the vendor page's year-to-date billing counts the person's own bills; the TDS deduction still counts every bill", async () => {
+  await withBook(async (b) => {
+    assert.equal(await vendorFyTaxable(b.trx, b.orgId, b.vendor, '2026-11-30'), 350_00, 'the law: everything billed this year');
+    assert.equal(await vendorFyTaxable(b.trx, b.orgId, b.vendor, '2026-11-30', undefined, b.alice), 100_00, "Alice's own bill only");
+  });
+});
+
+test('the company-wide gate: reviewed areas are refused; what a restricted person needs to raise their own documents stays open', () => {
+  const q = (s = '') => new URLSearchParams(s);
+  for (const p of ['/api/payment-batches', '/api/payments/bulk', '/api/duplicate-reviews', '/api/exceptions', '/api/report-schedules', '/api/report-files/4',
+    '/api/job-work', '/api/reminders', '/api/inbound/statements', '/api/inventory/reports', '/api/settings/backups', '/api/dashboard/extras']) {
+    assert.equal(isCompanyWide(p, q()), true, p);
+  }
+  assert.equal(isCompanyWide('/api/collections', q()), true, "the workbench of everyone's overdue invoices");
+  assert.equal(isCompanyWide('/api/collections', q('contactId=4')), false, "a customer page's follow-up notes");
+  assert.equal(isCompanyWide('/api/cost-centres', q('from=2026-04-01&to=2026-11-30')), true, "the cost centres' profit and loss");
+  assert.equal(isCompanyWide('/api/cost-centres', q()), false, 'the list of centres to post to');
+  assert.equal(isCompanyWide('/api/audit/output', q(), 'POST'), false, 'their own prints still go in the audit trail');
+  assert.equal(isCompanyWide('/api/audit', q()), true);
+  // GST: the returns are company-wide; one document's IRN and e-way bill are not (the route checks the document is theirs).
+  assert.equal(isCompanyWide('/api/gst', q('view=gstr1&period=2026-11')), true);
+  assert.equal(isCompanyWide('/api/gst', q('view=einvoices')), true, 'the IRN register of everyone');
+  assert.equal(isCompanyWide('/api/gst', q('view=eway-bills')), true);
+  assert.equal(isCompanyWide('/api/gst', q('view=einvoice-preview&invoiceId=9')), false);
+  assert.equal(isCompanyWide('/api/gst', q('view=eway-check&invoiceId=9')), false);
+  assert.equal(isCompanyWide('/api/gst', q(), 'POST'), false, 'submit or cancel an IRN, generate or change an e-way bill');
+  assert.equal(isCompanyWide('/api/gst/returns', q(), 'POST'), true, 'filing a return is not one document');
+  for (const p of ['/api/masters', '/api/accounts', '/api/tax-rates', '/api/items', '/api/contacts', '/api/settings/numbering', '/api/company-lookup', '/api/hsn-codes', '/api/print/bill/4', '/api/dashboard']) {
+    assert.equal(isCompanyWide(p, q()), false, p);
+  }
+  // The GST route checks the document's creator on every per-document view and action.
+  const src = readFileSync('app/api/gst/route.ts', 'utf8');
+  for (const a of ["'submit-einvoice'", "'cancel-einvoice'", "'update-eway-vehicle'", "'extend-eway-bill'", "'cancel-eway-bill'"]) {
+    const at = src.indexOf(`input.action === ${a}`);
+    assert.ok(at > 0 && /assertOwn(Doc|EwayBill)\(/.test(src.slice(at, at + 260)), a);
+  }
+  assert.match(src.slice(src.indexOf("case 'einvoice-preview'"), src.indexOf("case 'eway-bills'")), /assertOwnDoc[\s\S]*assertOwnDoc/);
+  // The chart of accounts and the bank accounts reach them without figures.
+  assert.match(readFileSync('app/api/accounts/route.ts', 'utf8'), /hideFigures = ownerScope\(\) !== null/);
+  assert.match(readFileSync('app/api/masters/route.ts', 'utf8'), /openingBalancePaise: ownerScope\(\) === null/);
+});
+
+test('the screens: the menu and the Reports centre read the same list as the server', () => {
+  assert.equal(SHARED_OWN_REPORTS, OWN_REPORTS, 'one list, not a copy');
+  for (const p of ['/reports/balance-sheet', '/reports/profit-and-loss', '/reports/general-ledger', '/reports/trial-balance', '/reports/stock-ageing',
+    '/reports/scheduled', '/banking', '/banking/reconcile', '/gst/gstr1', '/payroll/runs', '/accountant/audit-trail', '/accountant/budgets?tab=costing',
+    '/purchases/payment-batches', '/purchases/duplicate-bills', '/sales/collections', '/exceptions', '/checklist', '/analytics', '/tally/import']) {
+    assert.equal(isCompanyWideScreen(p), true, p);
+  }
+  for (const p of ['/dashboard', '/reports', '/reports/sales-by-customer', '/reports/ar-ageing', '/reports/invoice-details', '/reports/payments-made',
+    '/reports/journal-report', '/sales/invoices', '/sales/invoices/4', '/purchases/bills', '/accountant/journals', '/accountant/reversed-vouchers',
+    '/accountant/chart-of-accounts', '/approvals', '/projects', '/settings', '/documents']) {
+    assert.equal(isCompanyWideScreen(p), false, p);
+  }
+  for (const r of OWN_REPORTS) assert.equal(isCompanyWideScreen(`/reports/${r}`), false, r);
+  // The shell shows the plain-words message with a slot the tests read; the sidebar and Reports centre filter by the same list.
+  assert.match(readFileSync('components/layout/company-wide-guard.tsx', 'utf8'), /data-slot="company-wide-message"/);
+  assert.match(readFileSync('components/layout/sidebar.tsx', 'utf8'), /isCompanyWideScreen/);
+  assert.match(readFileSync('app/(app)/reports/page.tsx', 'utf8'), /isCompanyWideScreen/);
+  assert.match(readFileSync('app/(app)/dashboard/page.tsx', 'utf8'), /seesAll === false\) return <OwnHome/);
+});

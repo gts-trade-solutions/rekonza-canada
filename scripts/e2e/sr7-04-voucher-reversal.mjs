@@ -28,7 +28,8 @@ try {
   let checkerEmail = 'priya@raceautospares.in', checkerPassword = 'Rekonza@2026';
   if (FRESH) {
     checkerEmail = `checker-${tag}@example.test`;
-    const made = (await api('POST', '/api/settings/users', { action: 'add', name: `Checker ${tag}`, email: checkerEmail, role: 'accountant' })).body;
+    // The checker reviews other people's reversals, so the admin ticks "Sees all records" (own-records.ts).
+    const made = (await api('POST', '/api/settings/users', { action: 'add', name: `Checker ${tag}`, email: checkerEmail, role: 'accountant', seesAll: true })).body;
     checkerPassword = 'Checker@2026Ok';
     const c0 = await t.browser.newContext({ extraHTTPHeaders: { 'X-Forwarded-For': '10.9.9.9' } });
     await c0.request.post(`${BASE}/api/auth/login`, { data: { email: checkerEmail, password: made.temporaryPassword } });
