@@ -82,7 +82,8 @@ export async function item2(t, { FRESH }) {
   await go('/sales/items/new');
   await page.locator('#item-name').fill(`Brake pad set ${tag}`);
   await typeIn('item-hsn-picker', '8708');
-  const goodsTexts = await options().allInnerTexts();
+  // The "Use this HSN code" row at the foot is an action, not a code.
+  const goodsTexts = (await options().allInnerTexts()).filter((x) => !/^\s*\+?\s*Use this/i.test(x));
   check('item 2: typing 8708 for goods lists the heading and the codes under it', goodsTexts.length > 5 && goodsTexts.every((x) => x.trim().startsWith('8708')), `${goodsTexts.length} options`);
   const eight = options().filter({ hasText: /^\s*8708\d{4}/ }).first();
   check('item 2: 8-digit tariff items are offered', (await eight.count()) > 0);

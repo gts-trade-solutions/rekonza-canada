@@ -338,7 +338,10 @@ export function LineItemsEditor({
                   <td className="px-2 py-2">
                     <HsnCodePicker
                       slot="line-hsn-picker"
-                      kind={supplyKind}
+                      // Any code on a line: a goods invoice may still carry a service (freight,
+                      // installation) and a service one a product, as Zoho allows. The item form
+                      // keeps the goods / service rule, where it belongs.
+                      kind="both"
                       savedOptions={codes}
                       value={line.hsnSac}
                       onPick={(v, hit) => {
