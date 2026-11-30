@@ -5,6 +5,7 @@ import { hasPermission } from '@/lib/rbac';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import { CUSTOM_FIELD_ENTITIES, getValues, setValues, type CustomFieldEntity } from '@/lib/server/services/custom-fields';
 import type { RoleName } from '@/lib/types';
+import { assertOwnedRow } from '@/lib/server/own-guard';
 
 // A record's custom field values. Reading or changing them needs the rights
 // on the record itself: a customer's are sales', a bill's purchasing's.
@@ -22,6 +23,11 @@ async function check(orgId: number, role: RoleName, entity: CustomFieldEntity, i
   if (!MODULES[entity].some((m) => hasPermission(role, m, action))) throw forbidden(action === 'view' ? 'You cannot see that record.' : 'You cannot change that record.');
   const found = await db.selectFrom(TABLE[entity]).select('id').where('id', '=', id).where('org_id', '=', orgId).executeTakeFirst();
   if (!found) throw notFound('That record does not exist.');
+  // A document's fields follow the document: someone else's is "not found" to
+  // a person who sees only their own (own-records.ts). Customers, vendors and
+  // items are shared, so theirs stay open.
+  const table = TABLE[entity];
+  if (table !== 'contacts' && table !== 'items') await assertOwnedRow(db, table, orgId, id, 'record');
 }
 
 export const GET = route(async ({ orgId, role, req }) => {
