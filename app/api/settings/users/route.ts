@@ -23,11 +23,11 @@ const Role = z.enum(['admin', 'accountant', 'sales', 'staff', 'viewer']);
 const Input = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('add'), name: z.string().trim().min(1).max(150), email: z.string().trim().email('Enter a valid email address.'),
-    phone: z.string().max(20).nullish(), role: Role, customRoleId: Id.nullish(), homeBranchId: Id.nullish(),
+    phone: z.string().max(20).nullish(), role: Role, customRoleId: Id.nullish(), homeBranchId: Id.nullish(), seesAll: z.boolean().optional(),
   }),
   z.object({
     action: z.literal('update'), id: Id, name: z.string().trim().min(1).max(150).optional(), role: Role.optional(),
-    customRoleId: Id.nullish(), homeBranchId: Id.nullish(), isActive: z.boolean().optional(),
+    customRoleId: Id.nullish(), homeBranchId: Id.nullish(), isActive: z.boolean().optional(), seesAll: z.boolean().optional(),
   }),
   z.object({ action: z.literal('reset-password'), id: Id }),
   z.object({ action: z.literal('reset-mfa'), id: Id }),

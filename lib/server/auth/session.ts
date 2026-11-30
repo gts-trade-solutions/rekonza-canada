@@ -44,6 +44,8 @@ export interface SessionUser {
   /** A custom role's grants, which replace the built-in role's matrix. Null for the built-in roles. */
   permissions?: CustomPermissions | null;
   customRoleName?: string | null;
+  /** An admin ticked "Sees all records" on them (own-records.ts); admins see all regardless. */
+  seesAll?: boolean;
 }
 
 /** How often last_seen_at is written. Idle sign-out is measured in minutes, so a write per request buys nothing. */
@@ -111,6 +113,7 @@ export async function resolveSession(token: string | undefined): Promise<Session
       'users.name',
       'users.email',
       'users.role',
+      'users.sees_all_records',
       'users.home_branch_id',
       'users.is_active',
       'users.mfa_enabled_at',
@@ -155,6 +158,7 @@ export async function resolveSession(token: string | undefined): Promise<Session
       ? (typeof row.custom_permissions === 'string' ? JSON.parse(row.custom_permissions) : row.custom_permissions) as CustomPermissions
       : null,
     customRoleName: row.role !== 'admin' ? row.custom_role_name : null,
+    seesAll: row.role === 'admin' || !!row.sees_all_records,
     mfaSetupRequired: !row.mfa_enabled_at && (policy.requireMfa === 'everyone' || (policy.requireMfa === 'admins' && row.role === 'admin')),
     passwordChangeRequired: passwordExpired(row.password_changed_at, policy.passwordExpiryDays),
   };

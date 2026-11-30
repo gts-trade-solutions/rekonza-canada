@@ -194,7 +194,7 @@ export async function approvedRequestUser(req: Request, path: string): Promise<S
   const spent = await db.updateTable('admin_requests').set({ exec_token_hash: null }).where('id', '=', r.id).where('exec_token_hash', '=', sha(pass)).executeTakeFirst();
   if (!Number(spent.numUpdatedRows)) return null;
   const u = await db.selectFrom('users').leftJoin('custom_roles', 'custom_roles.id', 'users.custom_role_id')
-    .select(['users.id', 'users.org_id', 'users.name', 'users.email', 'users.role', 'users.home_branch_id', 'users.is_active', 'custom_roles.name as custom_role_name', 'custom_roles.permissions'])
+    .select(['users.id', 'users.org_id', 'users.name', 'users.email', 'users.role', 'users.sees_all_records', 'users.home_branch_id', 'users.is_active', 'custom_roles.name as custom_role_name', 'custom_roles.permissions'])
     .where('users.id', '=', r.requested_by_user_id).where('users.org_id', '=', r.org_id).executeTakeFirst();
   if (!u || !u.is_active) return null;
   const branch = u.home_branch_id ?? (await db.selectFrom('branches').select('id').where('org_id', '=', u.org_id).orderBy('is_primary', 'desc').limit(1).executeTakeFirst())?.id ?? null;
@@ -203,6 +203,7 @@ export async function approvedRequestUser(req: Request, path: string): Promise<S
     homeBranchId: branch ? Number(branch) : null, activeBranchId: branch ? Number(branch) : null,
     permissions: u.role !== 'admin' && u.permissions ? (typeof u.permissions === 'string' ? JSON.parse(u.permissions) : u.permissions) as CustomPermissions : null,
     customRoleName: u.custom_role_name ?? null,
+    seesAll: u.role === 'admin' || !!u.sees_all_records,
   };
 }
 

@@ -24,7 +24,7 @@ type Role = 'admin' | 'accountant' | 'sales' | 'staff' | 'viewer';
 type BaseRole = Exclude<Role, 'admin'>;
 interface User {
   id: string; name: string; email: string; phone: string | null; role: Role; customRoleId: string | null; customRoleName: string | null;
-  homeBranchId: string | null; branchName: string | null; isActive: boolean; lastLoginAt: string | null; mfaOn: boolean; locked: boolean;
+  homeBranchId: string | null; branchName: string | null; isActive: boolean; lastLoginAt: string | null; mfaOn: boolean; locked: boolean; seesAll: boolean;
 }
 interface CustomRole { id: string; name: string; baseRole: BaseRole; permissions: CustomPermissions; description: string | null; userCount: number }
 
@@ -253,7 +253,7 @@ export function UsersPanel({ canEdit, currentUserId, branches }: {
 }) {
   const state = useApi(() => api.get<{ users: User[]; roles: CustomRole[] }>('/api/settings/users'), []);
   const [adding, setAdding] = useState(false);
-  const [draft, setDraft] = useState({ name: '', email: '', phone: '', roleValue: 'role:staff', homeBranchId: '' });
+  const [draft, setDraft] = useState({ name: '', email: '', phone: '', roleValue: 'role:staff', homeBranchId: '', seesAll: false });
   const [shown, setShown] = useState<{ who: string; password: string } | null>(null);
   const [editingRole, setEditingRole] = useState<CustomRole | 'new' | 'auditor' | null>(null);
   const [editingUser, setEditingUser] = useState<User | null>(null);
@@ -300,6 +300,9 @@ export function UsersPanel({ canEdit, currentUserId, branches }: {
               <div>
                 <h3 className="text-sm font-semibold">Users</h3>
                 <p className="text-xs text-muted-foreground">Unlimited users on every plan.</p>
+                <p className="mt-1 max-w-2xl text-xs text-muted-foreground" data-slot="users-own-records-note">
+                  Admins see every record. Anyone else sees only what they created themselves (their invoices, bills, payments, expenses, journals and uploaded files), unless you turn on <b>Sees all records</b> for them, as you would for the accountant who keeps the books or an auditor. The company-wide reports (statements, ledgers, GST returns, banking, payroll, the audit trail) open only for admins and those users. Customers, vendors, items and accounts are shared by everyone.
+                </p>
               </div>
               <div className="flex items-center gap-2">
                 <Badge variant="outline" className="border-emerald-500/40 text-[10px]">{d.users.filter((u) => u.isActive).length} active</Badge>
@@ -320,15 +323,19 @@ export function UsersPanel({ canEdit, currentUserId, branches }: {
                     </select>
                   </div>
                 </Field>
+                <label className="flex items-center gap-2 text-xs sm:col-span-5" data-slot="user-add-sees-all">
+                  <input type="checkbox" checked={draft.seesAll} onChange={(e) => setDraft({ ...draft, seesAll: e.target.checked })} />
+                  Sees all records (not only the ones they create): for an accountant or an auditor
+                </label>
                 <div className="flex gap-2">
                   <Button size="sm" disabled={busy === 'add' || !draft.name.trim() || !draft.email.trim()}
                     onClick={() => void post<{ temporaryPassword: string }>('add', {
-                      action: 'add', name: draft.name, email: draft.email, ...fromRoleValue(draft.roleValue, d.roles), homeBranchId: draft.homeBranchId || null,
+                      action: 'add', name: draft.name, email: draft.email, ...fromRoleValue(draft.roleValue, d.roles), homeBranchId: draft.homeBranchId || null, seesAll: draft.seesAll,
                     }, `${draft.name} added`).then((r) => {
                       if (!r) return;
                       setShown({ who: draft.name, password: r.temporaryPassword });
                       setAdding(false);
-                      setDraft({ name: '', email: '', phone: '', roleValue: 'role:staff', homeBranchId: '' });
+                      setDraft({ name: '', email: '', phone: '', roleValue: 'role:staff', homeBranchId: '', seesAll: false });
                     })}>
                     {busy === 'add' && <Loader2 className="size-3.5 animate-spin" />} Add
                   </Button>
@@ -354,6 +361,17 @@ export function UsersPanel({ canEdit, currentUserId, branches }: {
                       {u.email}{u.branchName ? ` · ${u.branchName}` : ''} · {u.lastLoginAt ? `last in ${new Date(u.lastLoginAt).toLocaleDateString('en-IN')}` : 'never signed in'}
                     </p>
                   </div>
+                  {u.role === 'admin' ? (
+                    <Badge variant="outline" className="text-[10px]" data-slot="user-sees-all" data-sees-all="true">Admin: sees all records</Badge>
+                  ) : canEdit ? (
+                    <label className="flex items-center gap-1.5 text-xs" data-slot="user-sees-all" data-sees-all={u.seesAll ? 'true' : 'false'}>
+                      <Switch checked={u.seesAll} disabled={busy === u.id} aria-label={`${u.name} sees all records`}
+                        onCheckedChange={(v) => void post(u.id, { action: 'update', id: u.id, seesAll: v }, v ? `${u.name} now sees all records` : `${u.name} now sees only their own records`)} />
+                      Sees all records
+                    </label>
+                  ) : (
+                    <Badge variant="outline" className="text-[10px]" data-slot="user-sees-all" data-sees-all={u.seesAll ? 'true' : 'false'}>{u.seesAll ? 'Sees all records' : 'Own records only'}</Badge>
+                  )}
                   {canEdit ? (
                     <div className="w-40">
                       <RoleSelect value={roleValue(u)} roles={d.roles}

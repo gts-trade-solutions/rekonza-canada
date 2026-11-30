@@ -149,6 +149,14 @@ export function route(handler: Handler, options: RouteOptions = {}) {
         if (asked !== null && !(await allowedBranchIds(user)).has(asked)) {
           throw forbidden('You do not have access to that branch. Ask an admin to grant it.');
         }
+
+        // Inside a company, someone who is not an admin sees only their own records
+        // unless an admin lets them see all (own-records.ts). The screens that add up
+        // everyone's work are refused them outright.
+        const own = await import('./own-records');
+        if (!own.seesAllRecords(user) && own.isCompanyWide(path, new URL(req.url).searchParams)) {
+          throw new ApiError(403, own.COMPANY_WIDE_MESSAGE, 'company_wide');
+        }
       }
 
       // Why: kept in the audit trail beside who and when. A book can insist on
@@ -180,14 +188,15 @@ export function route(handler: Handler, options: RouteOptions = {}) {
       const origin = { ip: auditIp(req), userAgent: req.headers.get('user-agent') };
       let result: unknown;
       try {
-        result = await requestRole.run((user?.role ?? 'viewer') as RoleName, () => requestPermissions.run(user?.permissions ?? null, () => withChangeReason(reason, () => withRequestOrigin(origin, () => handler({
+        const ownScope = user && !(await import('./own-records')).seesAllRecords(user) ? user.userId : null;
+        result = await (await import('./own-records')).withOwnerScope(ownScope, () => requestRole.run((user?.role ?? 'viewer') as RoleName, () => requestPermissions.run(user?.permissions ?? null, () => withChangeReason(reason, () => withRequestOrigin(origin, () => handler({
           user: user as SessionUser,
           orgId: user?.orgId ?? 0,
           branchId: user?.activeBranchId ?? user?.homeBranchId ?? 0,
           role: (user?.role ?? 'viewer') as RoleName,
           req,
           params,
-        })))));
+        }))))));
       } catch (err) {
         if (user && idem) await releaseKey(user.orgId, user.userId, idem);
         throw err;

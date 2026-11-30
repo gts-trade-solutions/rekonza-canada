@@ -167,6 +167,8 @@ export interface SessionResponse {
     /** A custom role's grants, which replace the built-in role's. */
     permissions?: Record<string, ('view' | 'create' | 'edit' | 'approve' | 'void')[]> | null;
     customRoleName?: string | null;
+    /** Sees every record of the company; otherwise only what they created (own-records.ts). */
+    seesAll?: boolean;
   };
   org: {
     id: string;

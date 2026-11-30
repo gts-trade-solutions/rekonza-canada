@@ -39,6 +39,8 @@ export const GET = route(async ({ user }) => {
       /** A custom role's grants; null means the built-in role's. */
       permissions: user.permissions ?? null,
       customRoleName: user.customRoleName ?? null,
+      /** Sees every record of the company (an admin, or ticked by one); otherwise only their own (own-records.ts). */
+      seesAll: user.role === 'admin' || !!user.seesAll,
     },
     org: org && {
       id: asId(org.id),

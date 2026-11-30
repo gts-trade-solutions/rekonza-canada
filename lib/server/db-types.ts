@@ -3856,6 +3856,7 @@ export interface Users {
   password_hash: string | null;
   phone: string | null;
   role: Generated<"accountant" | "admin" | "sales" | "staff" | "viewer">;
+  sees_all_records: Generated<number>;
   updated_at: Generated<Date>;
 }
 

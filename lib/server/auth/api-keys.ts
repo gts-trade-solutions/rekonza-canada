@@ -115,6 +115,9 @@ export async function apiKeyUser(req: Request, ex: Executor = db): Promise<(Sess
   return {
     userId: k.user_id, orgId: k.org_id, name: `API key: ${k.name}`, email: '', role: k.role as RoleName,
     homeBranchId: branch, activeBranchId: branch, apiKeyId: k.id,
+    // An API key is made by an admin for a feed or an integration (Tally, Tableau, OneStream),
+    // which reads the whole book: it is not one person's slice of it.
+    seesAll: true,
     permissions: k.role !== 'admin' && k.permissions ? (typeof k.permissions === 'string' ? JSON.parse(k.permissions) : k.permissions) as CustomPermissions : null,
   };
 }

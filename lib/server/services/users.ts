@@ -92,7 +92,7 @@ export async function deleteCustomRole(trx: Trx, orgId: number, id: number) {
 export async function listUsers(ex: Executor, orgId: number) {
   const rows = await ex.selectFrom('users as u').leftJoin('branches as b', 'b.id', 'u.home_branch_id').leftJoin('custom_roles as r', 'r.id', 'u.custom_role_id')
     .select(['u.id', 'u.name', 'u.email', 'u.phone', 'u.role', 'u.custom_role_id', 'r.name as custom_role', 'u.home_branch_id', 'b.name as branch',
-      'u.is_active', 'u.last_login_at', 'u.mfa_enabled_at', 'u.locked_until'])
+      'u.is_active', 'u.last_login_at', 'u.mfa_enabled_at', 'u.locked_until', 'u.sees_all_records'])
     .where('u.org_id', '=', orgId).orderBy('u.is_active', 'desc').orderBy('u.name').execute();
   return rows.map((u) => ({
     id: String(u.id), name: u.name, email: u.email, phone: u.phone, role: u.role as RoleName,
@@ -100,6 +100,8 @@ export async function listUsers(ex: Executor, orgId: number) {
     homeBranchId: u.home_branch_id ? String(u.home_branch_id) : null, branchName: u.branch,
     isActive: !!u.is_active, lastLoginAt: u.last_login_at ? new Date(u.last_login_at).toISOString() : null,
     mfaOn: !!u.mfa_enabled_at, locked: !!u.locked_until && new Date(u.locked_until) > new Date(),
+    // Admins see every record whatever the tick says (own-records.ts).
+    seesAll: u.role === 'admin' || !!u.sees_all_records,
   }));
 }
 
@@ -120,7 +122,7 @@ async function branchOk(trx: Trx, orgId: number, branchId: number | null | undef
 
 export async function addUser(
   trx: Trx, orgId: number,
-  input: { name: string; email: string; phone?: string | null; role: RoleName; customRoleId?: number | null; homeBranchId?: number | null },
+  input: { name: string; email: string; phone?: string | null; role: RoleName; customRoleId?: number | null; homeBranchId?: number | null; seesAll?: boolean },
 ) {
   const email = input.email.trim().toLowerCase();
   // Sign-in finds a user by email alone, so an email belongs to one account anywhere.
@@ -132,6 +134,7 @@ export async function addUser(
     org_id: orgId, name: input.name.trim(), email, phone: input.phone?.trim() || null,
     ...(await roleFor(trx, orgId, input.role, input.customRoleId)),
     home_branch_id: await branchOk(trx, orgId, input.homeBranchId), password_hash: await hashPassword(temporary),
+    sees_all_records: input.seesAll ? 1 : 0,
   }).executeTakeFirstOrThrow()).insertId);
   // Theirs to replace at the first sign-in: an admin knows this one.
   await recordPasswordSet(trx, id, '', { temporary: true });
@@ -146,9 +149,9 @@ async function otherActiveAdmins(trx: Trx, orgId: number, id: number) {
 
 export async function updateUser(
   trx: Trx, orgId: number, id: number,
-  patch: { name?: string; role?: RoleName; customRoleId?: number | null; homeBranchId?: number | null; isActive?: boolean },
+  patch: { name?: string; role?: RoleName; customRoleId?: number | null; homeBranchId?: number | null; isActive?: boolean; seesAll?: boolean },
 ) {
-  const u = await trx.selectFrom('users').select(['id', 'name', 'role', 'is_active', 'custom_role_id']).where('id', '=', id).where('org_id', '=', orgId).forUpdate().executeTakeFirst();
+  const u = await trx.selectFrom('users').select(['id', 'name', 'role', 'is_active', 'custom_role_id', 'sees_all_records']).where('id', '=', id).where('org_id', '=', orgId).forUpdate().executeTakeFirst();
   if (!u) throw notFound('That user was not found.');
   const role = patch.role ?? (u.role as RoleName);
   const custom = patch.customRoleId === undefined ? u.custom_role_id : patch.customRoleId;
@@ -162,10 +165,15 @@ export async function updateUser(
     ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
     ...(patch.homeBranchId !== undefined ? { home_branch_id: await branchOk(trx, orgId, patch.homeBranchId) } : {}),
     ...(patch.isActive !== undefined ? { is_active: patch.isActive ? 1 : 0 } : {}),
+    ...(patch.seesAll !== undefined ? { sees_all_records: patch.seesAll ? 1 : 0 } : {}),
   }).where('id', '=', id).execute();
   // Switched off: out of every device at once.
   if (patch.isActive === false) await endSessions(trx, id, 'disabled');
-  return { name: u.name, before: { role: u.role, customRoleId: u.custom_role_id, isActive: !!u.is_active }, after: next };
+  return {
+    name: u.name,
+    before: { role: u.role, customRoleId: u.custom_role_id, isActive: !!u.is_active, seesAllRecords: !!u.sees_all_records },
+    after: { ...next, ...(patch.seesAll !== undefined ? { seesAllRecords: patch.seesAll } : {}) },
+  };
 }
 
 async function endSessions(trx: Trx, userId: number, reason: string) {
