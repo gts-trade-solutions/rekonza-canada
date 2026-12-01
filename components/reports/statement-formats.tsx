@@ -2,7 +2,8 @@
 
 // The profit and loss and the balance sheet in the formats Zoho Books offers:
 // General (grouped by category), Horizontal (the T-form, two sides that agree)
-// and Schedule III (the Companies Act layout, on its own page).
+// and Schedule III (the Companies Act layout, on its own page). US GAAP is a
+// separate page of its own (/reports/us-gaap); the switch only links to it.
 //
 // General and Horizontal read the same grouped figures
 // (lib/server/reports/statement-groups.ts); only the drawing differs.
@@ -18,20 +19,24 @@ import type { GroupedBalanceSheetReport, GroupedProfitAndLossReport, StatementGr
 
 export type StatementFormat = 'general' | 'horizontal';
 
-export const FORMAT_LABEL: Record<StatementFormat | 'schedule-iii', string> = {
+/** The formats with a page of their own, reached from the switch. */
+type PageFormat = 'schedule-iii' | 'us-gaap';
+
+export const FORMAT_LABEL: Record<StatementFormat | PageFormat, string> = {
   general: 'General',
   horizontal: 'Horizontal (T-form)',
   'schedule-iii': 'Schedule III',
+  'us-gaap': 'US GAAP',
 };
 
 export function readFormat(v: string | null): StatementFormat {
   return v === 'horizontal' ? 'horizontal' : 'general';
 }
 
-/** The three formats; Schedule III opens its own page, on the matching statement. */
-export function FormatSwitch({ value, statement, base }: { value: StatementFormat | 'schedule-iii'; statement: 'pl' | 'bs'; base: string }) {
+/** The formats; Schedule III and US GAAP open their own pages, on the matching statement. */
+export function FormatSwitch({ value, statement, base }: { value: StatementFormat | PageFormat; statement: 'pl' | 'bs'; base: string }) {
   const router = useRouter();
-  const items: (StatementFormat | 'schedule-iii')[] = ['general', 'horizontal', 'schedule-iii'];
+  const items: (StatementFormat | PageFormat)[] = ['general', 'horizontal', 'schedule-iii', 'us-gaap'];
   return (
     <div role="tablist" aria-label="Report format" className="inline-flex flex-wrap gap-1 rounded-lg border bg-muted/40 p-1 print:hidden">
       {items.map((f) => (
@@ -43,10 +48,11 @@ export function FormatSwitch({ value, statement, base }: { value: StatementForma
           onClick={() => {
             if (f === value) return;
             if (f === 'schedule-iii') router.push(`/reports/schedule-iii?tab=${statement}`);
+            else if (f === 'us-gaap') router.push(`/reports/us-gaap?tab=${statement === 'pl' ? 'is' : 'bs'}`);
             else {
               const href = f === 'general' ? base : `${base}?format=${f}`;
-              // Between General and Horizontal the page stays; from Schedule III it changes.
-              if (value === 'schedule-iii') router.push(href);
+              // Between General and Horizontal the page stays; from Schedule III or US GAAP it changes.
+              if (value === 'schedule-iii' || value === 'us-gaap') router.push(href);
               else router.replace(href);
             }
           }}

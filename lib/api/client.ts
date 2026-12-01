@@ -2805,6 +2805,85 @@ export interface ScheduleIIIProfitAndLossReport {
   profitForThePeriod: [number, number];
 }
 
+/** A line of the US GAAP statements (lib/server/reports/us-gaap.ts), with the accounts behind it. */
+export interface UsGaapLine {
+  key: string;
+  section: string;
+  label: string;
+  currentPaise: number;
+  previousPaise: number;
+  /** code is empty for a figure worked out rather than posted (closing stock, earnings). */
+  accounts: { accountId: string; code: string; name: string; currentPaise: number; previousPaise: number }[];
+}
+
+type UsGaapPair = [number, number];
+
+export interface UsGaapBalanceSheetReport {
+  report: 'us-gaap-balance-sheet';
+  asOf: string;
+  previousAsOf: string;
+  fyStart: string;
+  lines: UsGaapLine[];
+  totals: {
+    currentAssets: UsGaapPair; totalAssets: UsGaapPair; currentLiabilities: UsGaapPair;
+    totalLiabilities: UsGaapPair; equity: UsGaapPair; liabilitiesAndEquity: UsGaapPair;
+  };
+  currentRatio: [number | null, number | null];
+  balanced: boolean;
+}
+
+export interface UsGaapIncomeStatementReport {
+  report: 'us-gaap-income-statement';
+  from: string;
+  to: string;
+  previous: { from: string; to: string };
+  /** "Other income (expense)" lines are signed as their effect on income. */
+  lines: UsGaapLine[];
+  totals: {
+    revenue: UsGaapPair; costOfRevenue: UsGaapPair; grossProfit: UsGaapPair; operatingExpenses: UsGaapPair;
+    operatingIncome: UsGaapPair; otherIncomeExpense: UsGaapPair; incomeBeforeTax: UsGaapPair; incomeTax: UsGaapPair; netIncome: UsGaapPair;
+  };
+  margins: { gross: [number | null, number | null]; net: [number | null, number | null] };
+  ties: boolean;
+  noTaxPosted: boolean;
+}
+
+export interface UsGaapCashFlowLine { key: string; label: string; currentPaise: number; previousPaise: number; change?: boolean }
+
+export interface UsGaapCashFlowsReport {
+  report: 'us-gaap-cash-flows';
+  from: string;
+  to: string;
+  previous: { from: string; to: string };
+  operating: UsGaapCashFlowLine[];
+  investing: UsGaapCashFlowLine[];
+  financing: UsGaapCashFlowLine[];
+  totals: {
+    operating: UsGaapPair; investing: UsGaapPair; financing: UsGaapPair;
+    netChange: UsGaapPair; cashAtBeginning: UsGaapPair; cashAtEnd: UsGaapPair;
+  };
+  ties: boolean;
+}
+
+type UsGaapEquityRow = [number, number, number, number];
+
+export interface UsGaapEquityPeriod {
+  from: string;
+  to: string;
+  openingAsOf: string;
+  opening: UsGaapEquityRow;
+  rows: { key: string; label: string; amounts: UsGaapEquityRow }[];
+  closing: UsGaapEquityRow;
+  ties: boolean;
+}
+
+export interface UsGaapEquityReport {
+  report: 'us-gaap-equity';
+  columns: string[];
+  previous: UsGaapEquityPeriod;
+  current: UsGaapEquityPeriod;
+}
+
 /** A category of a grouped statement (lib/server/reports/statement-groups.ts). */
 export interface StatementGroup {
   key: string;
@@ -2850,6 +2929,15 @@ export const reports = {
     api.get<ScheduleIIIBalanceSheetReport>('/api/reports', { report: 'schedule-iii-balance-sheet', to, branchId, basis }),
   scheduleIIIProfitAndLoss: (from: string, to: string, branchId?: string, basis?: 'accrual' | 'cash') =>
     api.get<ScheduleIIIProfitAndLossReport>('/api/reports', { report: 'schedule-iii-profit-and-loss', from, to, branchId, basis }),
+  // The same books in the US GAAP layout, separately from Schedule III.
+  usGaapBalanceSheet: (to: string, branchId?: string, basis?: 'accrual' | 'cash') =>
+    api.get<UsGaapBalanceSheetReport>('/api/reports', { report: 'us-gaap-balance-sheet', to, branchId, basis }),
+  usGaapIncomeStatement: (from: string, to: string, branchId?: string, basis?: 'accrual' | 'cash') =>
+    api.get<UsGaapIncomeStatementReport>('/api/reports', { report: 'us-gaap-income-statement', from, to, branchId, basis }),
+  usGaapCashFlows: (from: string, to: string, branchId?: string, basis?: 'accrual' | 'cash') =>
+    api.get<UsGaapCashFlowsReport>('/api/reports', { report: 'us-gaap-cash-flows', from, to, branchId, basis }),
+  usGaapEquity: (from: string, to: string, branchId?: string, basis?: 'accrual' | 'cash') =>
+    api.get<UsGaapEquityReport>('/api/reports', { report: 'us-gaap-equity', from, to, branchId, basis }),
   trialBalance: (to: string, branchId?: string, basis?: 'accrual' | 'cash') =>
     api.get<TrialBalanceReport>('/api/reports', { report: 'trial-balance', to, branchId, basis }),
   profitAndLoss: (from: string, to: string, branchId?: string, basis?: 'accrual' | 'cash') =>

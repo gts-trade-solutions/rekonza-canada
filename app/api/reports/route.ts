@@ -12,6 +12,7 @@ import {
   movementOfEquity, partyBalances, purchasesByVendor, refundHistory, salesBy, timeToGetPaid,
 } from '@/lib/server/reports/analysis';
 import { scheduleIIIBalanceSheet, scheduleIIIProfitAndLoss } from '@/lib/server/reports/schedule-iii';
+import { usGaapBalanceSheet, usGaapCashFlows, usGaapEquity, usGaapIncomeStatement } from '@/lib/server/reports/us-gaap';
 import { pendingPurchaseOrders, pendingSalesOrders } from '@/lib/server/reports/orders';
 import { fundFlow } from '@/lib/server/reports/fund-flow';
 import { groupedBalanceSheet, groupedProfitAndLoss } from '@/lib/server/reports/statement-groups';
@@ -29,6 +30,8 @@ const ReportQuery = z.object({
     'trial-balance', 'profit-and-loss', 'balance-sheet',
     // The same, laid out as Schedule III to the Companies Act requires.
     'schedule-iii-balance-sheet', 'schedule-iii-profit-and-loss',
+    // And separately in the US GAAP layout (lib/server/reports/us-gaap.ts), with cash flows and equity.
+    'us-gaap-balance-sheet', 'us-gaap-income-statement', 'us-gaap-cash-flows', 'us-gaap-equity',
     // And grouped by category, as Zoho Books groups them (also the T-form's source).
     'profit-and-loss-grouped', 'balance-sheet-grouped',
     'general-ledger', 'ar-ageing', 'ap-ageing',
@@ -100,6 +103,17 @@ export const GET = route(
 
       case 'schedule-iii-balance-sheet':
         return { report: q.report, ...(await scheduleIIIBalanceSheet(db, orgId, q.to, branchId, q.basis)), belowZero: await belowZero(db, orgId, q.to, branchId) };
+
+      case 'us-gaap-balance-sheet':
+        return { report: q.report, ...(await usGaapBalanceSheet(db, orgId, q.to, branchId, q.basis)) };
+
+      case 'us-gaap-income-statement':
+      case 'us-gaap-cash-flows':
+      case 'us-gaap-equity': {
+        if (!q.from) throw badRequest('This statement needs a start date — it covers a period.');
+        const run = q.report === 'us-gaap-income-statement' ? usGaapIncomeStatement : q.report === 'us-gaap-cash-flows' ? usGaapCashFlows : usGaapEquity;
+        return { report: q.report, ...(await run(db, orgId, q.from, q.to, branchId, q.basis)) };
+      }
 
       case 'pending-sales-orders':
         return { report: q.report, ...(await pendingSalesOrders(db, orgId, q.to, branchId)) };

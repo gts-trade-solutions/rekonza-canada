@@ -15,6 +15,7 @@ export const REPORT_GROUP_LABEL: Record<ReportGroup, string> = {
 const GROUP: Record<string, ReportGroup> = {
   'trial-balance': 'financial', 'profit-and-loss': 'financial', 'balance-sheet': 'financial', 'schedule-iii': 'financial',
   'schedule-iii-balance-sheet': 'financial', 'schedule-iii-profit-and-loss': 'financial',
+  'us-gaap': 'financial', 'us-gaap-balance-sheet': 'financial', 'us-gaap-income-statement': 'financial', 'us-gaap-cash-flows': 'financial', 'us-gaap-equity': 'financial',
   'profit-and-loss-grouped': 'financial', 'balance-sheet-grouped': 'financial', 'general-ledger': 'financial',
   'account-transactions': 'financial', 'account-type-summary': 'financial', 'cash-flow': 'financial', 'fund-flow': 'financial', 'profit-by-tag': 'financial', 'cash-forecast': 'financial',
   'business-ratios': 'financial', 'inventory-valuation': 'financial', 'realised-fx': 'financial', 'unrealised-fx': 'financial', 'system-mails': 'financial', 'movement-of-equity': 'financial', 'consolidated': 'financial', 'journal-report': 'financial', 'day-book': 'financial',
