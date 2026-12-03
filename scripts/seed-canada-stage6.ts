@@ -96,9 +96,13 @@ async function main() {
       const b = await trx.selectFrom('bills').select(['id', 'total', 'amount_paid']).where('org_id', '=', orgId).where('vendor_invoice_no', '=', no).executeTakeFirstOrThrow();
       return { billId: b.id, amountPaise: Math.round((Number(b.total) - Number(b.amount_paid)) * 100) };
     };
+    // The forklift lease's first two rent bills (seed-canada-leases.ts): numbered LEASE-<lease id>-<period>, and the id depends on the database.
+    const forklift = await trx.selectFrom('bills').select(['vendor_invoice_no']).where('org_id', '=', orgId)
+      .where('vendor_id', '=', await contact('Lift Rentals Ontario')).where('vendor_invoice_no', 'like', 'LEASE-%').orderBy('id').limit(2).execute();
+    if (forklift.length < 2) throw new Error('The forklift lease bills are missing: run scripts/seed-canada-leases.ts first.');
     const made = await createBatch(trx, orgId, admin.id, {
       branchId: branch.id, bankAccountId: rbc, payDate: '2026-12-04', notes: 'Supplier run: brakes and the forklift rental',
-      lines: [await bill('OBS-8034'), await bill('LEASE-10-1'), await bill('LEASE-10-2')],
+      lines: [await bill('OBS-8034'), ...(await Promise.all(forklift.map((f) => bill(f.vendor_invoice_no))))],
     });
     await submitBatch(trx, orgId, admin.id, made.id);
     console.log(`${COMPANY}: stage-6 records added (payment batch ${made.number} released).`);
