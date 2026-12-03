@@ -159,6 +159,9 @@ export function route(handler: Handler, options: RouteOptions = {}) {
         }
       }
 
+      // A company whose trial is over is read-only (lib/server/trial.ts).
+      if (user) await (await import('./trial')).assertTrialOpen(user.orgId, req.method, path);
+
       // Why: kept in the audit trail beside who and when. A book can insist on
       // it for every change, and the browser then asks before sending again.
       const reason = await readReason(req);

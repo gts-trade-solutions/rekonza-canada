@@ -261,6 +261,14 @@ export function Topbar() {
               empty: a permanent "demo data" label over somebody's actual ledger
               teaches them to distrust what the screen says.
             */}
+            {/* A trial: how long is left, and once over, that the books are read-only. */}
+            {serverSession.org?.trial && (
+              <span data-slot="trial-banner" className={`mr-1 hidden rounded px-2 py-0.5 text-[12px] xl:inline ${serverSession.org.trial.ended ? 'bg-red-600 text-white' : 'bg-white/15 text-topbar-foreground'}`}>
+                {serverSession.org.trial.ended
+                  ? `Trial ended ${serverSession.org.trial.until}: read-only until the subscription is set up`
+                  : `Trial: ${serverSession.org.trial.daysLeft} day${serverSession.org.trial.daysLeft === 1 ? '' : 's'} left (until ${serverSession.org.trial.until})`}
+              </span>
+            )}
             {serverSession.org?.isDemo && (
               <span
                 data-slot="demo-banner"

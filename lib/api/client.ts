@@ -180,6 +180,8 @@ export interface SessionResponse {
     baseCurrency: string;
     /** India or Canada (migration 140). */
     country?: 'IN' | 'CA';
+    /** On trial: the last day, days left (negative once over) and whether it is over, when the books are read-only. */
+    trial?: { until: string; daysLeft: number; ended: boolean } | null;
     address: string | null;
     email: string | null;
     phone: string | null;

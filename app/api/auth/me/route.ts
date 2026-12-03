@@ -1,6 +1,7 @@
 import { db } from '@/lib/server/db';
 import { route, asId } from '@/lib/server/http';
 import { allowedBranchIds } from '@/lib/server/auth/branches';
+import { trialState } from '@/lib/server/trial';
 
 /**
  * Who am I, and what may I act on?
@@ -67,6 +68,8 @@ export const GET = route(async ({ user }) => {
       onboarded: !!org.onboarded_at,
       // The app says different things on a demo book than on a real one.
       isDemo: !!org.is_demo,
+      // On trial (migration 160): until when, and whether it is over (then read-only).
+      trial: trialState(org.trial_until ? String(org.trial_until).slice(0, 10) : null),
     },
     // Admins work in every branch; others in their grants, or their home branch.
     branches: branches

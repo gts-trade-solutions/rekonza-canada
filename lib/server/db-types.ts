@@ -3071,6 +3071,7 @@ export interface Organizations {
   tds_rp_name: string | null;
   tds_rp_pan: string | null;
   trade_scope: Generated<"both" | "domestic" | "international">;
+  trial_until: ColumnType<string | null, string | null, string | null>;
   updated_at: Generated<Date>;
   upi_id: string | null;
   upi_payee_name: string | null;
