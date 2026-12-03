@@ -7,6 +7,7 @@ import {
 } from '@/lib/server/tax/tds-certificates';
 import type { Quarter } from '@/lib/server/tax/tds-returns';
 import { deleteCertificate, deleteLowerCertificate, updateCertificate, updateLowerCertificate } from '@/lib/server/gst/changes';
+import { currencySymbol } from '@/lib/money';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Around the TDS return: the certificates sent to deductees and received from
@@ -117,7 +118,7 @@ export const POST = route(
             fileId: input.fileId ? Number(input.fileId) : null, notes: input.notes,
           });
           await logAudit({ trx, ...audit('create', 'tds_certificate', r.id, input.certificateNo,
-            `${input.direction === 'issued' ? 'Sent' : 'Received'} for FY ${input.fy} Q${input.quarter}, tax ₹${(input.taxPaise / 100).toFixed(2)}`) });
+            `${input.direction === 'issued' ? 'Sent' : 'Received'} for FY ${input.fy} Q${input.quarter}, tax ${currencySymbol()}${(input.taxPaise / 100).toFixed(2)}`) });
           return { id: asId(r.id) };
         }
         case 'pan-status': {
@@ -155,7 +156,7 @@ export const PUT = route(
       await logAudit({
         trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'update',
         targetType: input.kind === 'certificate' ? 'tds_certificate' : 'tds_lower_certificate', targetId: input.id, targetLabel: r.certificateNo,
-        detail: input.kind === 'certificate' ? `Certificate changed: tax ₹${(input.taxPaise / 100).toFixed(2)}, dated ${input.issuedOn}`
+        detail: input.kind === 'certificate' ? `Certificate changed: tax ${currencySymbol()}${(input.taxPaise / 100).toFixed(2)}, dated ${input.issuedOn}`
           : `${input.sectionCode} at ${input.ratePct}% from ${input.validFrom} to ${input.validTo}`,
         ...auditMeta(req),
       });

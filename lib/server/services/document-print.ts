@@ -21,6 +21,8 @@ import { readTemplate } from '../../print-template';
 import { registrationOn } from './statutory';
 import type { PrintDoc, PrintKind, PrintLine, PrintParty } from '../../print-doc';
 import { assertOwnedDocument } from '../own-rows';
+import { taxProfile } from './tax-profile';
+import { caTaxLabels } from '../../tax/canada';
 
 
 const p = toPaiseFromSql;
@@ -99,13 +101,25 @@ const singleLine = (description: string | null, paise: number): PrintLine => ({
 });
 
 function taxColumns(registration: string, supplyType: string | null, igst: number): PrintDoc['taxColumns'] {
+  // A Canadian document has no CGST/SGST/IGST columns: its GST, PST/QST and HST print as totals (taxTotals).
+  if (supplyType === 'ca_domestic' || supplyType === 'ca_export') return 'none';
   if (registration !== 'regular' || supplyType === 'nil_or_exempt') return 'none';
   if (supplyType === 'intra') return 'split';
   return igst > 0 || supplyType === 'inter' || supplyType === 'export_with_tax' || supplyType === 'sez' ? 'integrated' : 'none';
 }
 
-function taxTotals(cols: PrintDoc['taxColumns'], subtotal: number, t: { cgst: number; sgst: number; igst: number; cess: number }) {
+function taxTotals(
+  cols: PrintDoc['taxColumns'], subtotal: number, t: { cgst: number; sgst: number; igst: number; cess: number },
+  /** The document's supply: a Canadian one (migration 140) prints its GST, PST/QST and HST, by the province. */
+  supply?: { supply_type?: unknown; place_of_supply?: unknown },
+) {
   const out: { label: string; paise: number }[] = [{ label: 'Taxable value', paise: subtotal }];
+  if (supply?.supply_type === 'ca_domestic' || supply?.supply_type === 'ca_export') {
+    if (t.cgst) out.push({ label: 'GST', paise: t.cgst });
+    if (t.sgst) out.push({ label: caTaxLabels(supply.place_of_supply as string | null).sgst, paise: t.sgst });
+    if (t.igst) out.push({ label: 'HST', paise: t.igst });
+    return out;
+  }
   if (cols === 'split') out.push({ label: 'CGST', paise: t.cgst }, { label: 'SGST', paise: t.sgst });
   if (cols === 'integrated') out.push({ label: 'IGST', paise: t.igst });
   if (t.cess) out.push({ label: 'Cess', paise: t.cess });
@@ -151,6 +165,16 @@ export async function printableDocument(
   /** A sales order printed as its proforma invoice (services/order-stages.ts). */
   opts: { proforma?: boolean } = {},
 ): Promise<PrintDoc> {
+  const doc = await documentOf(ex, orgId, kind, id, opts);
+  // Which country's taxes it carries (migration 140): the customer portal and a
+  // shared link have no session to tell the page, so the document says.
+  return { ...doc, country: (await taxProfile(ex, orgId)).country };
+}
+
+async function documentOf(
+  ex: Executor, orgId: number, kind: PrintKind, id: number,
+  opts: { proforma?: boolean } = {},
+): Promise<PrintDoc> {
   const missing = () => notFound('That document does not exist.');
   // Someone who sees only their own records prints (and so emails and
   // shares) only their own documents (own-rows.ts). A shared link and the
@@ -178,7 +202,7 @@ export async function printableDocument(
             ? [{ label: 'Special offer', value: `${Number(lines[0].discount_pct)}% off` }] : []),
         ],
         lines: lines.map(taxedLine),
-        totals: withRoundOff(withExtras(taxTotals(cols, p(d.subtotal), { cgst: p(d.cgst), sgst: p(d.sgst), igst: p(d.igst), cess: p(d.cess) }), d), p(d.total)),
+        totals: withRoundOff(withExtras(taxTotals(cols, p(d.subtotal), { cgst: p(d.cgst), sgst: p(d.sgst), igst: p(d.igst), cess: p(d.cess) }, d), d), p(d.total)),
         totalLabel: 'Total', totalPaise: p(d.total), after: reverseChargeAfter(d, lines), allocations: null, notes: d.notes, terms: d.terms,
       };
     }
@@ -206,7 +230,7 @@ export async function printableDocument(
             ...(d.expected_ship_date ? [{ label: 'Expected delivery', value: day(d.expected_ship_date) }] : []),
           ],
           lines: lines.map(taxedLine),
-          totals: withRoundOff(withExtras(taxTotals(cols, p(d.subtotal), { cgst: p(d.cgst), sgst: p(d.sgst), igst: p(d.igst), cess: p(d.cess) }), d), p(d.total)),
+          totals: withRoundOff(withExtras(taxTotals(cols, p(d.subtotal), { cgst: p(d.cgst), sgst: p(d.sgst), igst: p(d.igst), cess: p(d.cess) }, d), d), p(d.total)),
           totalLabel: 'Amount payable', totalPaise: p(d.total), after: reverseChargeAfter(d, lines), allocations: null, notes: null, terms: null,
         };
       }
@@ -221,7 +245,7 @@ export async function printableDocument(
           ...(d.delivery_method ? [{ label: 'Delivery method', value: d.delivery_method }] : []),
         ],
         lines: lines.map(taxedLine),
-        totals: withRoundOff(withExtras(taxTotals(cols, p(d.subtotal), { cgst: p(d.cgst), sgst: p(d.sgst), igst: p(d.igst), cess: p(d.cess) }), d), p(d.total)),
+        totals: withRoundOff(withExtras(taxTotals(cols, p(d.subtotal), { cgst: p(d.cgst), sgst: p(d.sgst), igst: p(d.igst), cess: p(d.cess) }, d), d), p(d.total)),
         totalLabel: 'Total', totalPaise: p(d.total),
         after: [...reverseChargeAfter(d, lines), ...(p(d.invoiced_amount) ? [{ label: 'Invoiced', paise: p(d.invoiced_amount) }] : [])],
         allocations: null, notes: d.notes, terms: d.terms,
@@ -301,7 +325,7 @@ export async function printableDocument(
           ...refFact(d.reference_number),
         ],
         lines: lines.map(taxedLine),
-        totals: withRoundOff(withExtras(taxTotals(cols, p(d.subtotal), { cgst: p(d.cgst), sgst: p(d.sgst), igst: p(d.igst), cess: p(d.cess) }), d), p(d.total)),
+        totals: withRoundOff(withExtras(taxTotals(cols, p(d.subtotal), { cgst: p(d.cgst), sgst: p(d.sgst), igst: p(d.igst), cess: p(d.cess) }, d), d), p(d.total)),
         totalLabel: 'Credit total', totalPaise: p(d.total),
         after: applied ? [{ label: d.status === 'refunded' ? 'Refunded or applied' : 'Applied', paise: applied }, { label: 'Credit remaining', paise: p(d.total) - applied }] : [],
         allocations: null, notes: d.notes, terms: d.terms,
@@ -409,7 +433,7 @@ export async function printableDocument(
           ...(d.expected_date ? [{ label: 'Expected delivery', value: day(d.expected_date) }] : []),
         ],
         lines: lines.map(taxedLine),
-        totals: withRoundOff(taxTotals(cols, p(d.subtotal), { cgst: p(d.cgst), sgst: p(d.sgst), igst: p(d.igst), cess: p(d.cess) }), p(d.total)),
+        totals: withRoundOff(taxTotals(cols, p(d.subtotal), { cgst: p(d.cgst), sgst: p(d.sgst), igst: p(d.igst), cess: p(d.cess) }, d), p(d.total)),
         totalLabel: 'Total', totalPaise: p(d.total),
         after: p(d.billed_amount) ? [{ label: 'Billed', paise: p(d.billed_amount) }] : [],
         allocations: null, notes: d.notes, terms: null,
@@ -451,7 +475,7 @@ export async function printableDocument(
       const total = p(d.total);
       const paid = p(d.amount_paid);
       const tds = p(d.tds_amount);
-      const totals = taxTotals(cols, p(d.subtotal), { cgst: p(d.cgst), sgst: p(d.sgst), igst: p(d.igst), cess: p(d.cess) });
+      const totals = taxTotals(cols, p(d.subtotal), { cgst: p(d.cgst), sgst: p(d.sgst), igst: p(d.igst), cess: p(d.cess) }, d);
       return {
         kind, id: asId(d.id), number: d.vendor_invoice_no || d.internal_no || `Bill ${d.id}`, title: 'Bill',
         endorsement: d.is_rcm ? 'Tax payable on reverse charge' : null, date, status: d.status,

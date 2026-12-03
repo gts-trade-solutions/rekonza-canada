@@ -23,6 +23,7 @@ import 'server-only';
 import type { Trx } from '../db';
 import { runImport, type ImportContext, type ImportOutcome, type Row } from './run';
 import type { PdfImportDoc } from '../../imports/pdf-invoices';
+import { taxProfile } from '../services/tax-profile';
 
 const plain = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
 const rupees = (paise: number) => (paise / 100).toFixed(2);
@@ -31,6 +32,7 @@ interface Known { id: number; name: string; kind: string; gstin: string | null; 
 
 /** The rows each import takes, which file each row came from, and what was left out. */
 export async function pdfImportRows(trx: Trx, orgId: number, docs: PdfImportDoc[]) {
+  const canadian = (await taxProfile(trx, orgId)).country === 'CA';
   const contacts = (await trx.selectFrom('contacts').select(['id', 'display_name', 'legal_name', 'gstin', 'kind']).where('org_id', '=', orgId).execute())
     .map((c): Known => ({ id: c.id, name: c.display_name, kind: c.kind, gstin: c.gstin, legal: c.legal_name }));
   const byGstin = new Map(contacts.filter((c) => c.gstin).map((c) => [c.gstin!.toUpperCase(), c]));
@@ -111,7 +113,8 @@ export async function pdfImportRows(trx: Trx, orgId: number, docs: PdfImportDoc[
 
   const contactRows: Row[] = [...fresh.values()].map((f) => ({
     type: f.sale && f.purchase ? 'both' : f.sale ? 'customer' : 'vendor',
-    name: f.name, gstin: f.gstin ?? '', state: f.gstin ? '' : f.state ?? '',
+    // An Indian GSTIN carries its state; a Canadian GST/HST number does not, so the province read is kept.
+    name: f.name, gstin: f.gstin ?? '', state: f.gstin && !canadian ? '' : f.state ?? '',
   }));
   // Known companies now needed on a side they are not set up for.
   const widened = [...widen.entries()]

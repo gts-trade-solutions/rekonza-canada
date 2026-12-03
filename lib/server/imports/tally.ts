@@ -31,6 +31,7 @@ import {
   parseTallyMastersXml, NON_ACCOUNTING_TYPES, postsToBooks,
   type TallyMasters, type TallyFileVoucher,
 } from '../../tally/xml';
+import { currencySymbol } from '../../money';
 
 export type { TallyLedger, TallyStockItem, TallyMasters } from '../../tally/xml';
 export { parseTallyMastersXml };
@@ -190,7 +191,7 @@ export async function importTally(trx: Trx, ctx: ImportContext, masters: TallyMa
       for (const b of bills) {
         const owed = sign * b.amountPaise;
         if (owed <= 0) {
-          notes.push(`${l.name}, ${b.ref}: ${p.kind === 'debtor' ? 'a credit balance (an advance from the customer)' : 'a debit balance (an advance to the vendor)'} of ₹${(Math.abs(owed) / 100).toFixed(2)} was not brought in; enter it as an advance.`);
+          notes.push(`${l.name}, ${b.ref}: ${p.kind === 'debtor' ? 'a credit balance (an advance from the customer)' : 'a debit balance (an advance to the vendor)'} of ${currencySymbol()}${(Math.abs(owed) / 100).toFixed(2)} was not brought in; enter it as an advance.`);
           continue;
         }
         const billDate = b.date && b.date < start ? b.date : lastDay;

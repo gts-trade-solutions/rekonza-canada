@@ -9,8 +9,8 @@ import { BillInput, toBillInput } from '@/lib/server/bill-input';
 import { ownedBy } from '@/lib/server/own-records';
 
 const ListQuery = z.object({
-  from: z.string().optional(),
-  to: z.string().optional(),
+  from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Give dates as yyyy-mm-dd.').optional(),
+  to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Give dates as yyyy-mm-dd.').optional(),
   status: z.string().optional(),
   /** Issued and not yet fully settled — what a payment screen can be applied to. */
   open: z.coerce.boolean().optional(),
@@ -96,7 +96,7 @@ export const GET = route(
         balancePaise: toPaiseFromSql(r.total) - toPaiseFromSql(r.amount_paid),
         currency: r.currency,
         // In the bill's own currency, for one priced in another.
-        fcBalancePaise: r.currency === 'INR' ? null : toPaiseFromSql(r.fc_total ?? '0') - toPaiseFromSql(r.fc_amount_paid),
+        fcBalancePaise: r.fc_total === null || r.fc_total === undefined ? null : toPaiseFromSql(r.fc_total ?? '0') - toPaiseFromSql(r.fc_amount_paid),
         tdsPaise: toPaiseFromSql(r.tds_amount),
         tdsSection: r.tds_section,
       })),
@@ -115,7 +115,8 @@ export const POST = route(
     const input = await body(req, BillInput);
 
     const created = await transaction(async (trx) =>
-      createBill(trx, orgId, user.userId, toBillInput(input)),
+      // A bill an approval rule catches goes into its approval chain, not back to the person with an error (approvals.ts).
+      createBill(trx, orgId, user.userId, { ...toBillInput(input), holdForApproval: true }),
     );
 
     await logAudit({
@@ -127,7 +128,7 @@ export const POST = route(
       targetId: created.id,
       targetLabel: created.internalNo,
       // A bill saved although it looked like another keeps the reason given in the trail (services/bill-duplicates.ts).
-      detail: `Recorded bill ${created.internalNo} (${input.vendorInvoiceNo})${input.duplicateReason ? `. Saved as not a duplicate: ${input.duplicateReason}` : ''}`,
+      detail: `Recorded bill ${created.internalNo} (${input.vendorInvoiceNo})${created.heldForApproval ? '; submitted for approval' : ''}${input.duplicateReason ? `. Saved as not a duplicate: ${input.duplicateReason}` : ''}`,
       ...auditMeta(req),
     });
 
@@ -136,6 +137,7 @@ export const POST = route(
       internalNo: created.internalNo,
       totalPaise: created.totalPaise,
       journalEntryId: created.journalEntryId ? asId(created.journalEntryId) : null,
+      heldForApproval: created.heldForApproval,
       warnings: created.warnings,
     };
   },

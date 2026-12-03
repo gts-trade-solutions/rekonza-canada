@@ -23,6 +23,7 @@ import { useApi } from '@/lib/api/use-api';
 import { useAppStore } from '@/lib/store';
 import { usePermission } from '@/lib/store/hooks';
 import { downloadWorkbook } from '@/lib/xlsx';
+import { currencySymbol, moneyLocale } from '@/lib/money';
 
 const th = 'px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground';
 const err = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -48,7 +49,7 @@ export function SalaryPaymentsCard({ runId, onChanged }: { runId: string; onChan
     setBusy(true);
     try {
       const r = await payrollStatutory.pay(runId, { bankAccountId: f.bankId, date: f.date, employeeIds: paying, reference: f.reference || null });
-      toast.success(`Paid ${r.employees} employee${r.employees === 1 ? '' : 's'}: ₹${(r.paidPaise / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, { description: r.fullyPaid ? 'Everyone is paid; Salaries Payable for the month is clear.' : 'The rest are still unpaid.' });
+      toast.success(`Paid ${r.employees} employee${r.employees === 1 ? '' : 's'}: ${currencySymbol()}${(r.paidPaise / 100).toLocaleString(moneyLocale().locale, { minimumFractionDigits: 2 })}`, { description: r.fullyPaid ? 'Everyone is paid; Salaries Payable for the month is clear.' : 'The rest are still unpaid.' });
       setPaying(false);
       setChosen(new Set());
       refresh();

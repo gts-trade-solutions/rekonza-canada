@@ -16,7 +16,7 @@ export function selectItems(orgId: number, ex: Executor = db) {
     .where('org_id', '=', orgId)
     .select([
       'id', 'kind', 'name', 'sku', 'hsn_sac', 'uqc', 'sale_price', 'purchase_price',
-      'gst_rate_pct', 'tax_pref', 'description', 'track_inventory', 'track_batches', 'reorder_level',
+      'gst_rate_pct', 'tax_pref', 'pst_exempt', 'description', 'track_inventory', 'track_batches', 'reorder_level',
       'opening_stock_qty', 'opening_stock_rate', 'is_archived',
       'mrp', 'standard_cost', 'alt_uqc', 'alt_factor', 'min_level', 'track_serials', 'updated_at', 'created_at',
       'stock_group_id', 'valuation_method', 'is_kit', 'item_group_id', 'variant',
@@ -66,6 +66,8 @@ export async function shapeItems(orgId: number, rows: ItemDbRow[], ex: Executor 
     purchasePricePaise: toPaiseFromSql(i.purchase_price),
     gstRatePct: Number(i.gst_rate_pct),
     taxPref: i.tax_pref,
+    // Canada: no provincial sales tax reaches it (migration 140).
+    pstExempt: !!i.pst_exempt,
     description: i.description,
     origin: i.origin,
     trackInventory: !!i.track_inventory,

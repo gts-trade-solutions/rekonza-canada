@@ -7,6 +7,7 @@ import { logAudit, auditMeta } from '@/lib/server/audit';
 import {
   commonCredit, commonCreditYear, postCommonCredit, postCommonCreditYear, postRule37, reclaimRule37, rule37,
 } from '@/lib/server/gst/itc-reversals';
+import { currencySymbol, moneyLocale } from '@/lib/money';
 
 // Input tax credit taken back under Rules 37, 42 and 43. See itc-reversals.ts.
 
@@ -47,11 +48,11 @@ export const POST = route(
       let result: unknown;
       if (input.action === 'reverse-37') {
         const r = await postRule37(trx, orgId, user.userId, input.month);
-        detail = `Rule 37: credit of ₹${(r.totalPaise / 100).toLocaleString('en-IN')} reversed on ${r.bills} bill(s) for ${input.month}`;
+        detail = `Rule 37: credit of ${currencySymbol()}${(r.totalPaise / 100).toLocaleString(moneyLocale().locale)} reversed on ${r.bills} bill(s) for ${input.month}`;
         result = r;
       } else if (input.action === 'reclaim-37') {
         const r = await reclaimRule37(trx, orgId, user.userId, input.month);
-        detail = `Rule 37: credit of ₹${(r.totalPaise / 100).toLocaleString('en-IN')} taken again on ${r.bills} bill(s) in ${input.month}`;
+        detail = `Rule 37: credit of ${currencySymbol()}${(r.totalPaise / 100).toLocaleString(moneyLocale().locale)} taken again on ${r.bills} bill(s) in ${input.month}`;
         result = r;
       } else if (input.action === 'post-42') {
         result = await postCommonCredit(trx, orgId, user.userId, input.month);

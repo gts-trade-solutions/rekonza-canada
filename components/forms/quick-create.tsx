@@ -48,6 +48,7 @@ import { cn } from '@/lib/utils';
 import { GstinLookupButton, GstinNumberOnlyNote, gstinTreatment, type GstinDetails } from '@/components/gst/gstn-portal';
 import { MultiCombobox } from '@/components/ui/multi-combobox';
 import { companyTypeFrom } from '@/lib/company-profile';
+import { useCanadian } from '@/lib/tax/use-ca-rates';
 
 const TREATMENTS = [
   { value: 'registered', label: 'Registered business (regular)' },
@@ -427,6 +428,7 @@ export function QuickItemDialog({
   const [salePaise, setSalePaise] = useState(0);
   const [purchasePaise, setPurchasePaise] = useState(0);
   const [gstRatePct, setGstRatePct] = useState(18);
+  const canadian = useCanadian();
 
   const create = useApiAction(itemsApi.create);
 
@@ -479,8 +481,10 @@ export function QuickItemDialog({
       uqc,
       salePricePaise: salePaise,
       purchasePricePaise: purchasePaise,
-      gstRatePct,
+      // A Canadian item carries no rate: the province sets it on each document (item-form.tsx does the same).
+      gstRatePct: canadian ? 0 : gstRatePct,
       taxPref: 'taxable' as TaxPref,
+      ...(canadian ? { pstExempt: kind === 'service', hsnSac: null } : {}),
     });
     if (!created) {
       toast.error(create.error ?? 'Could not create that item');
@@ -496,8 +500,9 @@ export function QuickItemDialog({
       uqc,
       salePricePaise: salePaise,
       purchasePricePaise: purchasePaise,
-      gstRatePct,
+      gstRatePct: canadian ? 0 : gstRatePct,
       taxPref: 'taxable',
+      ...(canadian ? { pstExempt: kind === 'service' } : {}),
       saleAccountId: '',
       purchaseAccountId: '',
       isArchived: false,
@@ -551,6 +556,13 @@ export function QuickItemDialog({
             />
           </Field>
 
+          {canadian ? (
+            // A Canadian company (migration 140): no HSN/SAC and no rate on the item; each document charges its province's tax.
+            <p className="text-xs text-muted-foreground" data-slot="quick-item-ca-tax">
+              Taxable: each invoice or bill charges the GST/HST, and any PST/QST, of its province.
+              {kind === 'service' ? ' A service is left out of PST; change that under Sales → Items.' : ''}
+            </p>
+          ) : (
           <div className="grid gap-4 sm:grid-cols-2">
             <Field
               label={kind === 'service' ? 'SAC code' : 'HSN code'}
@@ -578,11 +590,12 @@ export function QuickItemDialog({
               />
             </Field>
           </div>
+          )}
 
           <div className="grid gap-4 sm:grid-cols-2">
             <Field
               label="Selling price"
-              hint={priceMode === 'sale' ? 'Excluding GST' : 'Excluding GST — optional here'}
+              hint={(priceMode === 'sale' ? 'Excluding GST' : 'Excluding GST — optional here').replace('GST', canadian ? 'tax' : 'GST')}
             >
               <MoneyInput valuePaise={salePaise} onChangePaise={setSalePaise} />
             </Field>

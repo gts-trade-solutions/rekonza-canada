@@ -53,6 +53,7 @@ import { GST_STATES } from '@/lib/tax/gst';
 import { formatINR } from '@/lib/money';
 import type { PrintDoc } from '@/lib/print-doc';
 import { ATTACH_TARGET, SALES_DOC, challanTypeLabel, zohoDay, zohoStatus, type SalesDocKindZ } from './sales-docs';
+import { caTaxLabels, isProvince, provinceName } from '@/lib/tax/canada';
 
 const today = () => localDay(new Date());
 const plusDays = (n: number) => { const d = new Date(); d.setDate(d.getDate() + n); return localDay(d); };
@@ -478,8 +479,8 @@ function Details({ kind, doc, z }: { kind: SalesDocKindZ; doc: EditableSalesDoc;
     }
     f.push(['Reference Number', doc.referenceNumber ?? '-']);
     if (kind === 'estimate' && doc.projectName) f.push(['Project Name', doc.projectName]);
-    if (doc.placeOfSupply) f.push(['Place of Supply', GST_STATES[doc.placeOfSupply] ?? doc.placeOfSupply]);
-    if (kind === 'estimate' || kind === 'sales-order') f.push(['Reverse Charge', doc.reverseCharge ? 'Yes' : 'No']);
+    if (doc.placeOfSupply) f.push(['Place of Supply', GST_STATES[doc.placeOfSupply] ?? provinceName(doc.placeOfSupply)]);
+    if ((kind === 'estimate' || kind === 'sales-order') && !isProvince(doc.placeOfSupply)) f.push(['Reverse Charge', doc.reverseCharge ? 'Yes' : 'No']);
     return f;
   }, [kind, doc, info]);
   const links: { label: string; items: { id: string; number: string; href: string }[] }[] = [
@@ -497,7 +498,10 @@ function Details({ kind, doc, z }: { kind: SalesDocKindZ; doc: EditableSalesDoc;
     ? doc.lines.reduce((t, l) => { const r = reverseChargeTax((l.amountPaise ?? 0) as never, l.gstRatePct, intra); return t + r.cgstPaise + r.sgstPaise + r.igstPaise; }, 0)
     : 0;
   const taxRows: [string, number][] = [
-    ['CGST', doc.cgstPaise ?? 0], ['SGST', doc.sgstPaise ?? 0], ['IGST', doc.igstPaise ?? 0], ['Cess', doc.cessPaise ?? 0],
+    // A Canadian document (migration 140): GST, the province's PST/QST, HST.
+    ...(isProvince(doc.placeOfSupply) || doc.supplyType === 'ca_export'
+      ? [['GST', doc.cgstPaise ?? 0], [caTaxLabels(doc.placeOfSupply).sgst, doc.sgstPaise ?? 0], ['HST', doc.igstPaise ?? 0]] as [string, number][]
+      : [['CGST', doc.cgstPaise ?? 0], ['SGST', doc.sgstPaise ?? 0], ['IGST', doc.igstPaise ?? 0], ['Cess', doc.cessPaise ?? 0]] as [string, number][]),
   ].filter(([, v]) => (v as number) > 0) as [string, number][];
   return (
     <div className="space-y-7 text-[13px]" data-slot="doc-details">

@@ -26,6 +26,7 @@ import { useCostCentres } from '@/components/forms/cost-centre-picker';
 import { accounts as accountsApi, budgetPlans, projects as projectsApi, type AccountRow, type BudgetPeriodKind } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
 import { useAppStore } from '@/lib/store';
+import { currencySymbol } from '@/lib/money';
 
 const COUNT: Record<BudgetPeriodKind, number> = { monthly: 12, quarterly: 4, half_yearly: 2, yearly: 1 };
 const MON = ['Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec', 'Jan', 'Feb', 'Mar'];
@@ -301,7 +302,7 @@ function GridRow({ acc, amounts, n, onCell, onSame, onCopy, onRemove, total }: {
       <td className="px-3 py-1 text-right font-medium"><Money value={total} /></td>
       <td className="px-2 py-1">
         <div className="flex items-center gap-1">
-          <input inputMode="decimal" value={same} onChange={(e) => setSame(e.target.value.replace(/[^0-9.]/g, ''))} placeholder="₹" className="h-8 w-20 rounded border border-input bg-background px-1.5 text-right text-sm" data-slot="budget-same-input" />
+          <input inputMode="decimal" value={same} onChange={(e) => setSame(e.target.value.replace(/[^0-9.]/g, ''))} placeholder={currencySymbol()} className="h-8 w-20 rounded border border-input bg-background px-1.5 text-right text-sm" data-slot="budget-same-input" />
           <Button size="icon-sm" variant="outline" title="Put this amount in every period" disabled={!same} onClick={() => onSame(same)} data-slot="budget-same-go"><ArrowRight className="size-3.5" /></Button>
           {n > 1 && <Button size="xs" variant="ghost" title="Copy the first period to every period" onClick={onCopy}>Copy across</Button>}
         </div>

@@ -74,3 +74,6 @@ connector/dist/
 /.next-a/
 /.next-b/
 /.build-dir
+
+# This copy's own local MySQL data (see scripts/local-mysql.ps1)
+/.local

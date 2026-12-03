@@ -5,6 +5,7 @@ import { switchToPerpetual, trueUpStock } from '@/lib/server/services/stock-ledg
 import { indiaToday } from '@/lib/server/services/held-journals';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import { dayLabel } from '@/lib/date-range';
+import { currencySymbol } from '@/lib/money';
 
 // Perpetual inventory (services/stock-ledger.ts): switch a book onto it, or
 // bring its Inventory account into line with the stock valuation now.
@@ -21,7 +22,7 @@ export const POST = route(async ({ orgId, user, req }) => {
       const r = await switchToPerpetual(trx, orgId, user.userId, input.from);
       await logAudit({
         trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'update', targetType: 'organization', targetId: orgId,
-        targetLabel: 'Stock accounting', detail: `Switched to perpetual inventory from ${dayLabel(r.from)}; ₹${(r.openingPaise / 100).toFixed(2)} of stock on hand taken into the ledger`,
+        targetLabel: 'Stock accounting', detail: `Switched to perpetual inventory from ${dayLabel(r.from)}; ${currencySymbol()}${(r.openingPaise / 100).toFixed(2)} of stock on hand taken into the ledger`,
         ...auditMeta(req),
       });
       return r;
@@ -30,7 +31,7 @@ export const POST = route(async ({ orgId, user, req }) => {
     const moved = await trueUpStock(trx, orgId, user.userId, asOf);
     await logAudit({
       trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'create', targetType: 'journal',
-      detail: `Inventory brought into line with the stock valuation at ${asOf}: ₹${(moved / 100).toFixed(2)}`, ...auditMeta(req),
+      detail: `Inventory brought into line with the stock valuation at ${asOf}: ${currencySymbol()}${(moved / 100).toFixed(2)}`, ...auditMeta(req),
     });
     return { asOf, movedPaise: moved };
   });

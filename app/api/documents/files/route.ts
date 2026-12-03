@@ -8,6 +8,9 @@ import {
   type AttachableType,
 } from '@/lib/server/files/attachments';
 import { listLibrary } from '@/lib/server/files/library';
+import { readAttachment } from '@/lib/server/files/attachments';
+import { captureBill } from '@/lib/server/ai/bill-capture';
+import { draftBillFromCapture } from '@/lib/server/ai/bill-draft';
 
 // The Documents workspace (lib/server/files/library.ts): every file listed,
 // uploads into the inbox, and files moved to the transaction they belong to
@@ -75,6 +78,8 @@ const Patch = z.discriminatedUnion('action', [
   }),
   // Back to the inbox, off the record it was attached to.
   z.object({ action: z.literal('to_inbox'), fileIds: z.array(z.union([z.string(), z.number()])).min(1).max(50) }),
+  // A supplier's invoice in the inbox, read by OCR into a draft bill it is then attached to (lib/server/ai/bill-draft.ts).
+  z.object({ action: z.literal('capture_bill'), fileId: z.union([z.string(), z.number()]) }),
   z.object({ action: z.literal('folder'), fileIds: z.array(z.union([z.string(), z.number()])).min(1).max(200), folder: z.string().trim().max(100).nullable() }),
   z.object({ action: z.literal('rename'), fileId: z.union([z.string(), z.number()]), filename: z.string().trim().min(1).max(255) }),
 ]);
@@ -85,6 +90,23 @@ export const PATCH = route(async ({ orgId, user, role, req }) => {
     const { module, action } = attachmentPermission(type, intent);
     return hasPermission(role, module, action);
   };
+
+  if (input.action === 'capture_bill') {
+    if (!hasPermission(role, 'purchases', 'create')) throw forbidden('Your role cannot record bills.');
+    const { row, bytes } = await readAttachment(db, orgId, Number(input.fileId));
+    if (row.type !== 'inbox') throw badRequest(`${row.filename} is already attached to a record.`);
+    const read = await captureBill(orgId, user.userId, { bytes, contentType: row.content_type ?? 'application/pdf', filename: row.filename });
+    const draft = await transaction(async (trx) => {
+      const d = await draftBillFromCapture(trx, orgId, user.userId, read, { branchId: user.activeBranchId });
+      await moveAttachment(trx, orgId, row.id, { type: 'bill', targetId: d.billId });
+      return d;
+    });
+    await logAudit({
+      orgId, actorUserId: user.userId, actorName: user.name, action: 'import', targetType: 'bill', targetId: draft.billId, targetLabel: draft.internalNo,
+      detail: `Read ${row.filename} from the Documents inbox by OCR into draft bill ${draft.internalNo}${draft.vendorCreated ? ' (supplier added)' : ''}`, ...auditMeta(req),
+    });
+    return { draft: { id: String(draft.billId), internalNo: draft.internalNo }, notes: [...read.notes, ...draft.notes] };
+  }
 
   if (input.action === 'rename') {
     const row = await attachmentRow(db, orgId, Number(input.fileId));

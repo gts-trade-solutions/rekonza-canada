@@ -16,6 +16,7 @@ import { hasPermission } from '../../rbac';
 import type { RoleName } from '../../types';
 import { ATTACHABLE, attachmentPermission, visibleFilesSql, type AttachableType } from './attachments';
 import { ownedBy, ownerScope } from '../own-records';
+import { currencySymbol, moneyLocale } from '../../money';
 
 export interface LibraryFile {
   id: string;
@@ -165,7 +166,7 @@ export async function findTargets(ex: Executor, orgId: number, type: AttachableT
         .where('b.org_id', '=', orgId).where('b.status', '<>', 'void').$call((x) => ownedBy(x, 'b.created_by_user_id'))
         .$if(!recent, (x) => x.where((w) => w.or([w('b.vendor_invoice_no', 'like', term), w('b.internal_no', 'like', term), w('c.display_name', 'like', term)])))
         .orderBy('b.bill_date', 'desc').limit(20).execute();
-      return r.map((x) => ({ id: String(x.id), label: `${x.label} (${x.internal_no})`, sub: `${x.party} · ${String(x.d).slice(0, 10)} · ₹${Number(x.total).toLocaleString('en-IN')}` }));
+      return r.map((x) => ({ id: String(x.id), label: `${x.label} (${x.internal_no})`, sub: `${x.party} · ${String(x.d).slice(0, 10)} · ${currencySymbol()}${Number(x.total).toLocaleString(moneyLocale().locale)}` }));
     }
     case 'invoice': case 'credit_note': case 'estimate': case 'sales_order': {
       const table = ({ invoice: 'invoices', credit_note: 'credit_notes', estimate: 'estimates', sales_order: 'sales_orders' } as const)[type];
@@ -175,7 +176,7 @@ export async function findTargets(ex: Executor, orgId: number, type: AttachableT
           FROM ${sql.table(table)} x JOIN contacts c ON c.id = x.customer_id
          WHERE x.org_id = ${orgId} ${mine} ${recent ? sql`` : sql`AND (x.number LIKE ${term} OR c.display_name LIKE ${term})`}
          ORDER BY d DESC LIMIT 20`.execute(ex);
-      return rows.map((x) => ({ id: String(x.id), label: x.number, sub: `${x.party} · ${String(x.d).slice(0, 10)} · ₹${Number(x.total).toLocaleString('en-IN')}` }));
+      return rows.map((x) => ({ id: String(x.id), label: x.number, sub: `${x.party} · ${String(x.d).slice(0, 10)} · ${currencySymbol()}${Number(x.total).toLocaleString(moneyLocale().locale)}` }));
     }
     case 'expense': case 'vendor_credit': case 'purchase_order': {
       const table = ({ expense: 'expenses', vendor_credit: 'vendor_credits', purchase_order: 'purchase_orders' } as const)[type];
@@ -185,7 +186,7 @@ export async function findTargets(ex: Executor, orgId: number, type: AttachableT
           FROM ${sql.table(table)} x LEFT JOIN contacts c ON c.id = x.vendor_id
          WHERE x.org_id = ${orgId} ${mine} ${recent ? sql`` : sql`AND (x.number LIKE ${term} OR c.display_name LIKE ${term})`}
          ORDER BY d DESC LIMIT 20`.execute(ex);
-      return rows.map((x) => ({ id: String(x.id), label: x.number, sub: `${x.party ?? '—'} · ${String(x.d).slice(0, 10)} · ₹${Number(x.total).toLocaleString('en-IN')}` }));
+      return rows.map((x) => ({ id: String(x.id), label: x.number, sub: `${x.party ?? '—'} · ${String(x.d).slice(0, 10)} · ${currencySymbol()}${Number(x.total).toLocaleString(moneyLocale().locale)}` }));
     }
     case 'payment': {
       const r = await ex.selectFrom('payments as p').leftJoin('contacts as c', 'c.id', 'p.contact_id')
@@ -193,7 +194,7 @@ export async function findTargets(ex: Executor, orgId: number, type: AttachableT
         .where('p.org_id', '=', orgId).$call((x) => ownedBy(x, 'p.created_by_user_id'))
         .$if(!recent, (x) => x.where((w) => w.or([w('p.number', 'like', term), w('c.display_name', 'like', term)])))
         .orderBy('p.payment_date', 'desc').limit(20).execute();
-      return r.map((x) => ({ id: String(x.id), label: x.number, sub: `${x.kind === 'received' ? 'Received from' : 'Paid to'} ${x.party ?? '—'} · ${String(x.d).slice(0, 10)} · ₹${Number(x.amount).toLocaleString('en-IN')}` }));
+      return r.map((x) => ({ id: String(x.id), label: x.number, sub: `${x.kind === 'received' ? 'Received from' : 'Paid to'} ${x.party ?? '—'} · ${String(x.d).slice(0, 10)} · ${currencySymbol()}${Number(x.amount).toLocaleString(moneyLocale().locale)}` }));
     }
     case 'journal': {
       const r = await ex.selectFrom('journal_entries').select(['id', 'entry_no', 'entry_date', 'memo', 'total_debit'])

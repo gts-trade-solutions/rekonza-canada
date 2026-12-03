@@ -37,6 +37,8 @@ import { createInvoice, voidInvoice } from './sales';
 import { bankLineMatched } from './doc-delete';
 import { getPolicies } from './org-settings';
 import { dayLabel } from '../../date-range';
+import { currencySymbol, moneyLocale } from '../../money';
+import { isCanadian } from './tax-profile';
 
 // ── Dates ────────────────────────────────────────────────────────────────────
 
@@ -111,12 +113,40 @@ const DEFAULT_CLASSES = [
   { name: 'Furniture & Fittings', code: CODE.FIXED_ASSETS, life: 10, block: 'Furniture and fittings', rate: 10 },
 ];
 
+/**
+ * A Canadian company's classes (migration 142): the income-tax block is the
+ * capital cost allowance class its Schedule 8 reports, with the class's rate
+ * (lib/tax/canada-t2.ts). Book depreciation is still by useful life.
+ */
+const CANADA_CLASSES = [
+  { name: 'Machinery & Equipment', code: CODE.PLANT_MACHINERY, life: 15, block: '8', rate: 20 },
+  { name: 'Computers & Software', code: CODE.COMPUTERS, life: 3, block: '50', rate: 55 },
+  { name: 'Vehicles', code: CODE.VEHICLES, life: 8, block: '10', rate: 30 },
+  { name: 'Buildings', code: CODE.BUILDINGS, life: 40, block: '1', rate: 4 },
+  { name: 'Furniture & Fixtures', code: CODE.FIXED_ASSETS, life: 10, block: '8', rate: 20 },
+];
+
 /** A book made after the classes were introduced gets the usual ones on first use. */
 export async function ensureAssetClasses(trx: Executor, orgId: number) {
   const have = await trx.selectFrom('asset_classes').select('id').where('org_id', '=', orgId).limit(1).executeTakeFirst();
-  if (have) return;
   const acc = await accountIds(trx, orgId);
-  const rows = DEFAULT_CLASSES.filter((c) => acc[c.code]).map((c) => ({
+  const org = await trx.selectFrom('organizations').select('country').where('id', '=', orgId).executeTakeFirst();
+  if (have) {
+    // A Canadian company whose classes were made before CCA classes existed
+    // (migration 142) still has the Indian income-tax blocks: each class left
+    // exactly as it was made takes its CCA class and rate. One a person has
+    // changed is theirs, and is left alone.
+    if (org?.country === 'CA') {
+      for (const d of DEFAULT_CLASSES) {
+        const ca = CANADA_CLASSES.find((c) => c.code === d.code);
+        if (!ca || !acc[d.code]) continue;
+        await trx.updateTable('asset_classes').set({ name: ca.name, it_block: ca.block, it_rate_pct: String(ca.rate) })
+          .where('org_id', '=', orgId).where('account_id', '=', acc[d.code]).where('it_block', '=', d.block).where('name', '=', d.name).execute();
+      }
+    }
+    return;
+  }
+  const rows = (org?.country === 'CA' ? CANADA_CLASSES : DEFAULT_CLASSES).filter((c) => acc[c.code]).map((c) => ({
     org_id: orgId, name: c.name, account_id: acc[c.code], method: 'slm' as const,
     useful_life_years: String(c.life), residual_pct: '5', it_block: c.block, it_rate_pct: String(c.rate),
   }));
@@ -608,7 +638,8 @@ async function checkDisposal(trx: Trx, orgId: number, a: Awaited<ReturnType<type
     if (!(input.salePaise && input.salePaise > 0)) throw badRequest('Give the sale value before GST. Nil is a scrapping.');
     if ((input.proceedsVia ?? 'invoice') === 'invoice') {
       if (!input.customerId) throw badRequest('Say who bought it.');
-      if (input.gstRatePct === undefined || input.gstRatePct === null) throw badRequest('Give the GST rate on the sale.');
+      // A Canadian sale is charged the buyer's province's tax (canada-supply.ts), unless a rate is named.
+      if ((input.gstRatePct === undefined || input.gstRatePct === null) && !(await isCanadian(trx, orgId))) throw badRequest('Give the GST rate on the sale.');
     } else {
       if (!input.bankAccountId) throw badRequest('Say which bank account the money came into.');
       const bank = await trx.selectFrom('bank_accounts').select('id').where('id', '=', input.bankAccountId).where('org_id', '=', orgId).executeTakeFirst();
@@ -618,7 +649,7 @@ async function checkDisposal(trx: Trx, orgId: number, a: Awaited<ReturnType<type
   if (input.partCostPaise !== undefined && input.partCostPaise !== null) {
     if (a.status !== 'in_use') throw badRequest('Only an asset in use can be disposed of in part.');
     if (!(input.partCostPaise > 0 && input.partCostPaise < loaded.basis.costPaise)) {
-      throw badRequest(`The part's cost must be above nil and below the asset's cost of ₹${(loaded.basis.costPaise / 100).toLocaleString('en-IN')}. All of it is a whole disposal.`);
+      throw badRequest(`The part's cost must be above nil and below the asset's cost of ${currencySymbol()}${(loaded.basis.costPaise / 100).toLocaleString(moneyLocale().locale)}. All of it is a whole disposal.`);
     }
   }
   return loaded;
@@ -718,11 +749,12 @@ async function postDisposal(trx: Trx, orgId: number, userId: number | null, disp
   if (input.kind === 'sold') {
     sale = input.salePaise!;
     if (via === 'invoice') {
+      const canadian = await isCanadian(trx, orgId);
       const inv = await createInvoice(trx, orgId, userId, {
         branchId: a.branch_id, customerId: input.customerId!, date: input.date, dueDate: input.date, status: 'approved',
         lines: [{
           description: `Sale of ${a.name} (${a.tag_no})`, hsnSac: a.hsn_sac, qty: 1, ratePaise: sale,
-          gstRatePct: input.gstRatePct!, accountId: requireAccount(acc, CODE.ASSET_DISPOSAL),
+          gstRatePct: input.gstRatePct ?? undefined, accountId: requireAccount(acc, CODE.ASSET_DISPOSAL),
         }],
         notes: `Sale of a used fixed asset, ${a.tag_no}.`,
       });
@@ -730,7 +762,8 @@ async function postDisposal(trx: Trx, orgId: number, userId: number | null, disp
       const row = await trx.selectFrom('invoices').select(['number', 'cgst', 'sgst', 'igst', 'cess']).where('id', '=', inv.id).executeTakeFirstOrThrow();
       invoiceNumber = row.number;
       invoiceTax = toPaiseFromSql(row.cgst) + toPaiseFromSql(row.sgst) + toPaiseFromSql(row.igst) + toPaiseFromSql(row.cess);
-      minimumTax = minimumGstOnSale(toPaiseFromSql(a.itc_claimed), acquired, input.date);
+      // India's floor on the GST of a used asset's sale (section 18(6)); Canada has none.
+      minimumTax = canadian ? 0 : minimumGstOnSale(toPaiseFromSql(a.itc_claimed), acquired, input.date);
     } else {
       const bank = await trx.selectFrom('bank_accounts').select(['ledger_account_id']).where('id', '=', input.bankAccountId!).where('org_id', '=', orgId).executeTakeFirstOrThrow();
       bankLedger = bank.ledger_account_id;
@@ -895,7 +928,7 @@ export async function splitAsset(
   const [loaded] = await loadAssets(trx, orgId, { ids: [assetId] });
   const cost = loaded.basis.costPaise;
   if (!(input.partCostPaise > 0 && input.partCostPaise < cost)) {
-    throw badRequest(`The part's cost must be above nil and below ${a.name}'s cost of ₹${(cost / 100).toLocaleString('en-IN')}.`);
+    throw badRequest(`The part's cost must be above nil and below ${a.name}'s cost of ${currencySymbol()}${(cost / 100).toLocaleString(moneyLocale().locale)}.`);
   }
   const share = input.partCostPaise / cost;
   const partDep = Math.round(loaded.charged * share);

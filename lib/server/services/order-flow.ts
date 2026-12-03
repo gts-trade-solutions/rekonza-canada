@@ -36,6 +36,7 @@ import { createBill } from './purchases';
 import { createChallan, type CreatedDocument } from './sales-documents';
 import { statusFor } from './order-release';
 import { exportTaxOf } from '../../tax/gst';
+import { currencySymbol } from '../../money';
 
 /** Quantities are DECIMAL(19,6); arithmetic stays at that precision. */
 const q6 = (n: number) => Math.round(n * 1e6) / 1e6;
@@ -517,7 +518,7 @@ export async function billFromGoodsReceipt(
     if (line.po_rate != null) {
       const ordered = netRate(line.po_rate, line.po_discount ?? 0);
       if (rate > ordered * (1 + PRICE_TOLERANCE)) {
-        problems.push(`line ${line.line_no} billed at ₹${(rate / 100).toFixed(2)}, ordered at ₹${(ordered / 100).toFixed(2)}`);
+        problems.push(`line ${line.line_no} billed at ${currencySymbol()}${(rate / 100).toFixed(2)}, ordered at ${currencySymbol()}${(ordered / 100).toFixed(2)}`);
       }
     }
     return {
@@ -623,7 +624,7 @@ export async function billFromPurchaseOrder(
     const ordered = netRate(line.rate, line.discount_pct);
     const override = rateOf.get(line.id);
     if (override != null && override > ordered * (1 + PRICE_TOLERANCE)) {
-      problems.push(`line ${line.line_no} billed at ₹${(override / 100).toFixed(2)}, ordered at ₹${(ordered / 100).toFixed(2)}`);
+      problems.push(`line ${line.line_no} billed at ${currencySymbol()}${(override / 100).toFixed(2)}, ordered at ${currencySymbol()}${(ordered / 100).toFixed(2)}`);
     }
     return {
       itemId: line.item_id, accountId: line.account_id, description: line.description, hsnSac: line.hsn_sac,

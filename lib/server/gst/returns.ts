@@ -22,6 +22,7 @@ import { advancesForMonth } from './advances';
 import { creditUsedFor, setOffCredit } from './set-off';
 import { claimShifts, shiftTotal } from './itc-claims';
 import { amendmentDeltas } from './gstr1-amendments';
+import { currencySymbol, moneyLocale } from '../../money';
 
 /**
  * The B2CL threshold: an inter-state sale to a consumer above this is listed
@@ -246,7 +247,7 @@ export async function gstr1(ex: Executor, orgId: number, month: string, branchId
   if (missingHsn) {
     issues.push({
       level: 'error',
-      message: `Lines worth ₹${(missingHsn.taxablePaise / 100).toLocaleString('en-IN')} have no HSN/SAC code — the portal will reject the return.`,
+      message: `Lines worth ${currencySymbol()}${(missingHsn.taxablePaise / 100).toLocaleString(moneyLocale().locale)} have no HSN/SAC code — the portal will reject the return.`,
     });
   }
 

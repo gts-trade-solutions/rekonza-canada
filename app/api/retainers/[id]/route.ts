@@ -5,6 +5,7 @@ import { logAudit, auditMeta } from '@/lib/server/audit';
 import { deleteRetainer, deleteRetainerRefund, refundRetainer, retainerDetail, updateRetainer } from '@/lib/server/services/retainers';
 import { RetainerInput, toRetainerInput } from '../input';
 import { assertOwnedRow } from '@/lib/server/own-rows';
+import { currencySymbol } from '@/lib/money';
 
 /** Someone who sees only their own records changes only their own retainers (own-rows.ts). */
 const own = (orgId: number, id: number) => assertOwnedRow(db, 'retainer_invoices', orgId, id, 'retainer invoice');
@@ -63,7 +64,7 @@ export const POST = route(
       const r = await transaction((trx) => refundRetainer(trx, orgId, user.userId, id, {
         date: input.date, amountPaise: input.amountPaise, bankAccountId: Number(input.bankAccountId), mode: input.mode, reference: input.reference,
       }));
-      await logAudit({ orgId, actorUserId: user.userId, actorName: user.name, action: 'update', targetType: 'retainer', targetId: id, detail: `Refunded ₹${(r.refundedPaise / 100).toFixed(2)} to the customer`, ...auditMeta(req) });
+      await logAudit({ orgId, actorUserId: user.userId, actorName: user.name, action: 'update', targetType: 'retainer', targetId: id, detail: `Refunded ${currencySymbol()}${(r.refundedPaise / 100).toFixed(2)} to the customer`, ...auditMeta(req) });
       return { ...r, journalEntryId: String(r.journalEntryId) };
     }
     const r = await transaction((trx) => deleteRetainerRefund(trx, orgId, user.userId, id, Number(input.entryId)));

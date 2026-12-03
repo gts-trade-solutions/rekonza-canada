@@ -30,6 +30,7 @@ import { badRequest } from '../http';
 import { ACT_2025_FROM, sectionLabel } from '../../tax/statutory-rates';
 import { tcsRates, tdsRates } from './rates';
 import { monthLabel } from '../../date-range';
+import { currencySymbol, moneyLocale } from '../../money';
 
 export type Quarter = 1 | 2 | 3 | 4;
 
@@ -264,7 +265,7 @@ export async function quarterReturn(ex: Executor, orgId: number, fy: number, q: 
   }
   for (const d of [...tdsDeposits, ...tcsDeposits]) {
     if (d.status === 'unpaid' || d.status === 'short') {
-      issues.push({ level: 'error', message: `${d.month}: ₹${((d.deductedPaise - d.depositedPaise) / 100).toLocaleString('en-IN')} deducted but not deposited (due ${d.dueDate}).` });
+      issues.push({ level: 'error', message: `${d.month}: ${currencySymbol()}${((d.deductedPaise - d.depositedPaise) / 100).toLocaleString(moneyLocale().locale)} deducted but not deposited (due ${d.dueDate}).` });
     } else if (d.daysLate > 0) {
       issues.push({ level: 'warning', message: `${d.month}: deposited ${d.daysLate} day(s) after the due date; interest is payable for the delay.` });
     }

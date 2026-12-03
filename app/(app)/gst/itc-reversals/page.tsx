@@ -24,6 +24,7 @@ import { usePermission } from '@/lib/store/hooks';
 import { today } from '@/lib/selectors';
 import { monthLabel } from '@/lib/date-range';
 import { RowActions, reasonQuery, useConfirmDelete } from '@/components/shared/row-actions';
+import { currencySymbol, moneyLocale } from '@/lib/money';
 
 interface Heads { cgst: number; sgst: number; igst: number; cess: number }
 interface Rule37Row {
@@ -287,7 +288,7 @@ function Posted() {
     <AsyncPage state={state} loading={<LoadingRows rows={6} />}>
       {(d) => (
         <div className="space-y-4">
-          {table('rule37', d.rule37.map((r) => ({ key: r.period, amountPaise: r.amountPaise, note: `${r.bills} bill(s)${r.reclaimedPaise ? `, ₹${(r.reclaimedPaise / 100).toLocaleString('en-IN')} taken back since` : ''}` })))}
+          {table('rule37', d.rule37.map((r) => ({ key: r.period, amountPaise: r.amountPaise, note: `${r.bills} bill(s)${r.reclaimedPaise ? `, ${currencySymbol()}${(r.reclaimedPaise / 100).toLocaleString(moneyLocale().locale)} taken back since` : ''}` })))}
           {table('reclaim37', d.reclaims37.map((r) => ({ key: r.period, amountPaise: r.amountPaise })))}
           {table('common', d.common.map((r) => ({ key: r.period, amountPaise: r.amountPaise })))}
           {table('annual', d.annual.map((r) => ({ key: String(r.fy), amountPaise: r.amountPaise })))}

@@ -15,8 +15,8 @@ import { logAudit, auditMeta } from '@/lib/server/audit';
 const ListQuery = z.object({
   bankAccountId: z.string().optional(),
   status: z.enum(['unmatched', 'matched', 'excluded', 'manually_added', 'all']).optional(),
-  from: z.string().optional(),
-  to: z.string().optional(),
+  from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Give dates as yyyy-mm-dd.').optional(),
+  to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Give dates as yyyy-mm-dd.').optional(),
   /** The lines of one import (Undo import, and the bulk screen's filter). */
   importId: z.string().optional(),
   /** Also suggest a category for each uncategorised line, learnt from past ones (bank-bulk.ts). */

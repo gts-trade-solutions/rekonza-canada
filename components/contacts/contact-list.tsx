@@ -38,6 +38,7 @@ import { useApi } from '@/lib/api/use-api';
 import { usePermission } from '@/lib/store/hooks';
 import { stateName } from '@/lib/tax/gst';
 import type { ViewField } from '@/lib/custom-views';
+import { baseCurrency } from '@/lib/money';
 
 type Side = 'customer' | 'vendor';
 type SortKey = 'name' | 'company' | 'balance' | 'unused' | 'created' | 'updated';
@@ -225,7 +226,7 @@ export function ContactList({ side }: { side: Side }) {
             c.displayName, c.legalName ?? '', c.salutation ?? '', c.firstName ?? '', c.lastName ?? '',
             pii ? c.email ?? '' : '', pii ? c.phone ?? '' : '', pii ? c.mobile ?? '' : '',
             c.contactType === 'individual' ? 'Individual' : 'Business', TREATMENT[c.gstTreatment] ?? c.gstTreatment, c.gstin ?? '', pii ? c.pan ?? '' : '',
-            c.stateCode === '96' ? 'Foreign Country' : stateName(c.stateCode), c.currency ?? 'INR', TERMS[c.paymentTerms ?? ''] ?? c.paymentTerms ?? '',
+            c.stateCode === '96' ? 'Foreign Country' : stateName(c.stateCode), c.currency ?? baseCurrency(), TERMS[c.paymentTerms ?? ''] ?? c.paymentTerms ?? '',
             balanceOf(c) / 100, unusedOf(c) / 100, c.creditLimitPaise / 100, c.isArchived ? 'Inactive' : 'Active', c.website ?? '', c.notes ?? '', (c.createdAt ?? '').slice(0, 10),
           ]),
         ],

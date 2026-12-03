@@ -24,6 +24,7 @@ import { FormErrors, FormRow } from '@/components/shared/form-layout';
 import { useAppStore } from '@/lib/store';
 import { userOptions } from '@/lib/options';
 import { api, ApiError } from '@/lib/api/client';
+import { baseCurrency } from '@/lib/money';
 
 export const BANK_CURRENCIES = ['AED', 'AUD', 'CAD', 'CNY', 'EUR', 'GBP', 'INR', 'SAR', 'USD', 'ZAR', 'JPY'];
 
@@ -47,7 +48,7 @@ export function BankAccountForm({ editing }: { editing?: BankAccountRecord }) {
   const [kind, setKind] = useState<'bank' | 'card'>(editing?.kind === 'card' ? 'card' : 'bank');
   const [name, setName] = useState(editing?.name ?? '');
   const [code, setCode] = useState(editing?.code ?? '');
-  const [currency, setCurrency] = useState(editing?.currency ?? 'INR');
+  const [currency, setCurrency] = useState(editing?.currency ?? baseCurrency());
   const [number, setNumber] = useState(editing?.accountNumber ?? '');
   const [bankName, setBankName] = useState(editing?.bankName ?? '');
   const [ifsc, setIfsc] = useState(editing?.ifsc ?? '');
@@ -117,7 +118,7 @@ export function BankAccountForm({ editing }: { editing?: BankAccountRecord }) {
           <Input id="bank-account-code" value={code} onChange={(e) => setCode(e.target.value)} maxLength={30} />
         </FormRow>
         <FormRow label="Currency" required>
-          <Combobox options={BANK_CURRENCIES.map((c) => ({ value: c, label: c }))} value={currency} onChange={(v) => setCurrency(v || 'INR')} showAvatar={false} />
+          <Combobox options={BANK_CURRENCIES.map((c) => ({ value: c, label: c }))} value={currency} onChange={(v) => setCurrency(v || baseCurrency())} showAvatar={false} />
         </FormRow>
         {!card && !inHouse && (
           <FormRow label="Account Number" htmlFor="bank-account-number" help="The number the bank gave the account. Only its last four digits show in lists.">
@@ -130,9 +131,17 @@ export function BankAccountForm({ editing }: { editing?: BankAccountRecord }) {
           </FormRow>
         )}
         {!card && !inHouse && (
-          <FormRow label="IFSC" htmlFor="bank-ifsc" help="The branch's 11-character code, printed on the cheque book.">
-            <Input id="bank-ifsc" value={ifsc} onChange={(e) => setIfsc(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 11))} className="uppercase" />
-          </FormRow>
+          s.org?.country === 'CA' ? (
+            // A Canadian account: the institution and transit numbers, kept as the routing number 0IIITTTTT.
+            <FormRow label="Institution and transit" htmlFor="bank-ifsc" help="From a void cheque: the 3-digit institution and the 5-digit transit (branch) number, such as 003-01234.">
+              <Input id="bank-ifsc" value={/^0\d{8}$/.test(ifsc) ? `${ifsc.slice(1, 4)}-${ifsc.slice(4)}` : ifsc} placeholder="003-01234"
+                onChange={(e) => { const d = e.target.value.replace(/\D/g, '').slice(0, 8); setIfsc(d.length === 8 ? `0${d}` : d); }} />
+            </FormRow>
+          ) : (
+            <FormRow label="IFSC" htmlFor="bank-ifsc" help="The branch's 11-character code, printed on the cheque book.">
+              <Input id="bank-ifsc" value={ifsc} onChange={(e) => setIfsc(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 11))} className="uppercase" />
+            </FormRow>
+          )
         )}
         <FormRow label="Users" hint={<><b className="font-semibold">Note:</b> Only users associated with this bank can access this bank account.</>}>
           <MultiCombobox options={users} value={userIds} onChange={setUserIds} placeholder="Select Users" searchPlaceholder="Search users" />

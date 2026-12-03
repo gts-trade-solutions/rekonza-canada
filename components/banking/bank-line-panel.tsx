@@ -24,6 +24,7 @@ import { useApi, useApiAction } from '@/lib/api/use-api';
 import { formatINR } from '@/lib/money';
 import { categoriesFor, categoryOf, type BankCategory } from '@/lib/bank-categories';
 import { cn } from '@/lib/utils';
+import { useBranchCaRates } from '@/lib/tax/use-ca-rates';
 
 export interface PanelMasters {
   accounts: { id: string; code: string; name: string; type: string }[];
@@ -302,6 +303,8 @@ function CategorizeTab({ detail, masters, onDone, lineId }: { detail: LineDetail
   const [accountId, setAccountId] = useState('');
   const [otherBankAccountId, setOther] = useState('');
   const [gstRatePct, setGst] = useState(0);
+  // A Canadian company (migration 140): the primary branch's province's rates, as the server posts them.
+  const caRates = useBranchCaRates(null, line.date);
   const [itc, setItc] = useState<'eligible' | 'ineligible' | 'capital_goods'>('eligible');
   const [charges, setCharges] = useState(0);
   const [tds, setTds] = useState(0);
@@ -416,9 +419,11 @@ function CategorizeTab({ detail, masters, onDone, lineId }: { detail: LineDetail
 
       {cat.tax && (
         <div className="grid grid-cols-2 gap-3">
-          <Field label="GST" hint="The amount includes it">
+          <Field label={caRates ? 'Sales tax' : 'GST'} hint="The amount includes it">
             <select value={gstRatePct} onChange={(e) => setGst(Number(e.target.value))} className="h-9 w-full rounded-md border bg-background px-2 text-sm" data-slot="category-gst">
-              {GST_RATES.map((r) => <option key={r} value={r}>{r ? `GST ${r}%` : 'No GST'}</option>)}
+              {caRates
+                ? caRates.options.map((o) => <option key={o.value} value={o.ratePct}>{o.label}</option>)
+                : GST_RATES.map((r) => <option key={r} value={r}>{r ? `GST ${r}%` : 'No GST'}</option>)}
             </select>
           </Field>
           {cat.engine === 'expense' && (

@@ -171,14 +171,16 @@ export function Sidebar({ onNavigate, forceExpanded = false }: { onNavigate?: ()
   // GST returns differ by registration: a composition book files CMP-08 and GSTR-4, not GSTR-1 and 3B.
   const session = useSession();
   const registration = session.org?.gstRegistrationType;
-  const forBook = (i: NavItem) => !i.registration || i.registration === registration;
+  // A company's country decides its tax screens: India's GST, or Canada's sales tax.
+  const country = session.org?.country ?? 'IN';
+  const forBook = (i: NavItem) => (!i.registration || i.registration === registration) && (!i.country || i.country === country);
   // Someone who sees only their own records is not offered the screens that add
   // up the whole company: the server would refuse them (lib/own-reports.ts).
   const restricted = session.user?.seesAll === false;
   const mine = (href?: string) => !restricted || !href || !isCompanyWideScreen(href);
 
   const groupItems = (g: NavGroup) => g.items.filter((i) => visible(i.module, i.feature) && forBook(i) && mine(i.href));
-  const groups = NAV_GROUPS.filter((g) => visible(g.module, g.feature) && (g.items.length === 0 ? mine(g.href) : groupItems(g).length > 0));
+  const groups = NAV_GROUPS.filter((g) => visible(g.module, g.feature) && (!g.country || g.country === country) && (g.items.length === 0 ? mine(g.href) : groupItems(g).length > 0));
   const top = TOP_LEVEL.filter((i) => visible(i.module, i.feature));
   const bottom = BOTTOM_LEVEL.filter((i) => i.sidebar !== false && visible(i.module, i.feature) && mine(i.href));
 
@@ -189,7 +191,7 @@ export function Sidebar({ onNavigate, forceExpanded = false }: { onNavigate?: ()
       ...groups.flatMap((g) => (g.items.length ? groupItems(g) : [{ label: g.label, href: g.href!, icon: g.icon, module: g.module }])),
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [role, policies.data, registration, restricted],
+    [role, policies.data, registration, restricted, country],
   );
   const activeHref = useActiveHref(allItems);
   const groupOf = (g: NavGroup) => groupItems(g).some((i) => i.href === activeHref);

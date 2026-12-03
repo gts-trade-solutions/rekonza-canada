@@ -5,6 +5,7 @@ import { hasPermission } from '@/lib/rbac';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import { listConfirmations, recordReply, requestConfirmation } from '@/lib/server/services/balance-confirmations';
 import { deleteConfirmation, updateConfirmation } from '@/lib/server/services/accountant-changes';
+import { currencySymbol } from '@/lib/money';
 
 // Balance confirmations (services/balance-confirmations.ts): the requests, and
 // each party's answer against our ledger figure.
@@ -30,14 +31,14 @@ export const POST = route(
       if (!hasPermission(role, input.side === 'customer' ? 'sales' : 'purchases', 'view')) throw forbidden('You cannot see that account.');
       const r = await transaction(async (trx) => {
         const made = await requestConfirmation(trx, orgId, user.userId, { contactId: Number(input.contactId), side: input.side, asOf: input.asOf, notes: input.notes });
-        await logAudit({ trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'create', targetType: 'contact', targetId: Number(input.contactId), detail: `Balance confirmation as of ${input.asOf}: ours ₹${(made.ourBalancePaise / 100).toFixed(2)}`, ...auditMeta(req) });
+        await logAudit({ trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'create', targetType: 'contact', targetId: Number(input.contactId), detail: `Balance confirmation as of ${input.asOf}: ours ${currencySymbol()}${(made.ourBalancePaise / 100).toFixed(2)}`, ...auditMeta(req) });
         return made;
       });
       return { id: asId(r.id), ourBalancePaise: r.ourBalancePaise };
     }
     const r = await transaction(async (trx) => {
       const out = await recordReply(trx, orgId, Number(input.id), { theirBalancePaise: input.theirBalancePaise, notes: input.notes });
-      await logAudit({ trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'update', targetType: 'balance_confirmation', targetId: Number(input.id), detail: out.agreed ? 'Agreed' : `Disputed: difference ₹${(out.differencePaise / 100).toFixed(2)}`, ...auditMeta(req) });
+      await logAudit({ trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'update', targetType: 'balance_confirmation', targetId: Number(input.id), detail: out.agreed ? 'Agreed' : `Disputed: difference ${currencySymbol()}${(out.differencePaise / 100).toFixed(2)}`, ...auditMeta(req) });
       return out;
     });
     return r;

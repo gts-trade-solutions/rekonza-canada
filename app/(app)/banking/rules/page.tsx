@@ -23,6 +23,7 @@ import { RULE_FIELDS, opsFor, type RuleCriterion } from '@/lib/bank-rules';
 import { api, ApiError } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
 import { usePermission } from '@/lib/store/hooks';
+import { currencySymbol } from '@/lib/money';
 
 interface RuleRow {
   id: string;
@@ -41,7 +42,7 @@ interface RuleRow {
 }
 
 const criterionText = (c: RuleCriterion) =>
-  `${RULE_FIELDS.find((f) => f.value === c.field)?.label ?? c.field} ${opsFor(c.field).find((o) => o.value === c.op)?.label ?? c.op} ${c.field === 'amount' ? `₹${c.value}` : `"${c.value}"`}`;
+  `${RULE_FIELDS.find((f) => f.value === c.field)?.label ?? c.field} ${opsFor(c.field).find((o) => o.value === c.op)?.label ?? c.op} ${c.field === 'amount' ? `${currencySymbol()}${c.value}` : `"${c.value}"`}`;
 const SCOPE = { all: 'All Accounts', banks: 'All Banks', cards: 'All Cards', custom: 'Chosen accounts' } as const;
 
 export default function TransactionRulesPage() {

@@ -13,6 +13,7 @@ import { statementWords } from '@/components/shared/party-statement';
 import { stateName } from '@/lib/tax/gst';
 import { printPage } from '@/lib/output-guard';
 import { useDocumentTitle } from '@/lib/use-document-title';
+import { currencySymbol } from '@/lib/money';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const day = (iso: string) => {
@@ -68,10 +69,10 @@ export function StatementPrint({ s, backHref, bare = false }: { s: PartyStatemen
           </div>
           <table className="self-start justify-self-end text-right">
             <tbody>
-              <tr><td className="pr-4 text-slate-600">Opening balance</td><td className="tabular-nums">₹{bal(s.openingPaise)}</td></tr>
-              <tr><td className="pr-4 text-slate-600">{w.charges}</td><td className="tabular-nums">₹{bal(s.chargesPaise)}</td></tr>
-              <tr><td className="pr-4 text-slate-600">{w.payments}</td><td className="tabular-nums">₹{bal(s.paymentsPaise)}</td></tr>
-              <tr className="font-semibold"><td className="border-t border-slate-300 pr-4 pt-1">{w.due}</td><td className="border-t border-slate-300 pt-1 tabular-nums">₹{bal(s.closingPaise)}</td></tr>
+              <tr><td className="pr-4 text-slate-600">Opening balance</td><td className="tabular-nums">{currencySymbol()}{bal(s.openingPaise)}</td></tr>
+              <tr><td className="pr-4 text-slate-600">{w.charges}</td><td className="tabular-nums">{currencySymbol()}{bal(s.chargesPaise)}</td></tr>
+              <tr><td className="pr-4 text-slate-600">{w.payments}</td><td className="tabular-nums">{currencySymbol()}{bal(s.paymentsPaise)}</td></tr>
+              <tr className="font-semibold"><td className="border-t border-slate-300 pr-4 pt-1">{w.due}</td><td className="border-t border-slate-300 pt-1 tabular-nums">{currencySymbol()}{bal(s.closingPaise)}</td></tr>
             </tbody>
           </table>
         </section>
@@ -82,9 +83,9 @@ export function StatementPrint({ s, backHref, bare = false }: { s: PartyStatemen
               <th className="px-2 py-1.5 text-left font-semibold">Date</th>
               <th className="px-2 py-1.5 text-left font-semibold">Transaction</th>
               <th className="px-2 py-1.5 text-left font-semibold">Details</th>
-              <th className="px-2 py-1.5 text-right font-semibold">{w.charges} (₹)</th>
-              <th className="px-2 py-1.5 text-right font-semibold">{w.payments} (₹)</th>
-              <th className="px-2 py-1.5 text-right font-semibold">Balance (₹)</th>
+              <th className="px-2 py-1.5 text-right font-semibold">{w.charges} ({currencySymbol()})</th>
+              <th className="px-2 py-1.5 text-right font-semibold">{w.payments} ({currencySymbol()})</th>
+              <th className="px-2 py-1.5 text-right font-semibold">Balance ({currencySymbol()})</th>
             </tr>
           </thead>
           <tbody>

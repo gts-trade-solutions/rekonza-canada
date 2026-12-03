@@ -46,6 +46,7 @@ import { calendarProfile, obligations } from '../tax/compliance-calendar';
 import { claimShifts } from './itc-claims';
 import { amendmentDeltas } from './gstr1-amendments';
 import { GSTR3B_ROWS, ZERO_HEADS, type Gstr3bHeads, type Gstr3bRowKey } from '../../gst/gstr3b-layout';
+import { currencySymbol, moneyLocale } from '../../money';
 
 // ── The period ───────────────────────────────────────────────────────────────
 
@@ -561,7 +562,7 @@ function interestAndLateFee(o: {
     interest: { taxablePaise: 0, igstPaise: interest('IGST'), cgstPaise: interest('CGST'), sgstPaise: interest('SGST'), cessPaise: interest('CESS') },
     lateFee: { taxablePaise: 0, igstPaise: 0, cgstPaise: half, sgstPaise: half, cessPaise: 0 },
     daysLate: o.daysLate,
-    basis: `${o.daysLate} day${o.daysLate === 1 ? '' : 's'} after the due date: interest at 18% a year on the tax paid in cash, and a late fee of ₹${perDayRupees} a day capped at ₹${capRupees.toLocaleString('en-IN')}. The portal works out the final figures when the return is filed.`,
+    basis: `${o.daysLate} day${o.daysLate === 1 ? '' : 's'} after the due date: interest at 18% a year on the tax paid in cash, and a late fee of ${currencySymbol()}${perDayRupees} a day capped at ${currencySymbol()}${capRupees.toLocaleString(moneyLocale().locale)}. The portal works out the final figures when the return is filed.`,
   };
 }
 

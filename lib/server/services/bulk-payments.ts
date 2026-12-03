@@ -18,6 +18,7 @@ import type { Paise } from '../../types';
 import { toPaiseFromSql } from '../money-sql';
 import { badRequest, notFound } from '../http';
 import { makePayment, receivePayment, type PaymentMode } from './payments';
+import { currencySymbol, moneyLocale } from '../../money';
 
 export interface BulkPaymentInput {
   side: 'received' | 'made';
@@ -30,7 +31,7 @@ export interface BulkPaymentInput {
   rows: { docId: number; amountPaise: Paise; tdsPaise?: Paise; reference?: string | null }[];
 }
 
-const rupees = (p: number) => `₹${(p / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`;
+const rupees = (p: number) => `${currencySymbol()}${(p / 100).toLocaleString(moneyLocale().locale, { minimumFractionDigits: 2 })}`;
 
 export async function recordBulkPayments(trx: Trx, orgId: number, userId: number | null, input: BulkPaymentInput) {
   const rows = input.rows.filter((r) => r.amountPaise > 0 || (r.tdsPaise ?? 0) > 0);

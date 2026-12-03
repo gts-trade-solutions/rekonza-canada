@@ -14,6 +14,7 @@ import Link from 'next/link';
 import {
   Download, ExternalLink, FileText, Folder, FolderInput, FolderOpen, FolderPlus, Image as ImageIcon, Inbox, Landmark,
   Library, Link2, Loader2, MoreHorizontal, Pencil, ReceiptText, Search, Trash2, Undo2, Upload,
+  Archive,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Card } from '@/components/ui/card';
@@ -28,12 +29,13 @@ import { AsyncPage } from '@/components/shared/async-state';
 import { BusinessLibrary } from '@/components/documents/business-library';
 import { ConfirmDelete, RowActions } from '@/components/shared/row-actions';
 import { AttachDialog } from '@/components/documents/attach-dialog';
+import { RetentionPanel } from '@/components/documents/retention-panel';
 import { api, ApiError, files as fileApi } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
 import { usePermission } from '@/lib/store/hooks';
 import { cn } from '@/lib/utils';
 
-type View = 'inbox' | 'all' | 'statements' | 'folder' | 'library';
+type View = 'inbox' | 'all' | 'statements' | 'folder' | 'library' | 'retention';
 
 interface LibraryFile {
   id: string; filename: string; contentType: string; sizeBytes: number; folder: string | null;
@@ -69,11 +71,11 @@ export default function DocumentsPage() {
   // A link like /documents?tab=library opens that section.
   useEffect(() => {
     const t = new URLSearchParams(window.location.search).get('tab');
-    if (t === 'library' || t === 'all' || t === 'statements') setView(t);
+    if (t === 'library' || t === 'all' || t === 'statements' || t === 'retention') setView(t);
   }, []);
 
   const state = useApi<LibraryResponse>(
-    () => (view === 'library' ? Promise.resolve({ files: [], folders: [], counts: { inbox: 0, all: 0, statements: 0 } }) : api.get('/api/documents/files', { view, folder: folder ?? undefined, q: search || undefined })),
+    () => (view === 'library' || view === 'retention' ? Promise.resolve({ files: [], folders: [], counts: { inbox: 0, all: 0, statements: 0 } }) : api.get('/api/documents/files', { view, folder: folder ?? undefined, q: search || undefined })),
     [view, folder, search],
   );
   // The sidebar's counts and folders, kept whichever section is open.
@@ -163,6 +165,8 @@ export default function DocumentsPage() {
           <NavItem v="all" icon={FileText} label="All files" count={counts?.all} />
           <NavItem v="statements" icon={Landmark} label="Bank statements" count={counts?.statements} />
           <NavItem v="library" icon={Library} label="Business documents" />
+          {/* How long files are kept, legal holds, and disposal (migration 151). */}
+          <NavItem v="retention" icon={Archive} label="Retention" />
           <div className="flex items-center justify-between px-3 pb-1 pt-3">
             <p className="micro-label">Folders</p>
             {canUpload && (
@@ -181,7 +185,7 @@ export default function DocumentsPage() {
         </Card>
 
         <div className="min-w-0 space-y-3">
-          {view === 'library' ? <BusinessLibrary /> : (
+          {view === 'retention' ? <RetentionPanel /> : view === 'library' ? <BusinessLibrary /> : (
             <>
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-base font-semibold">{title}</h2>
@@ -292,6 +296,17 @@ export default function DocumentsPage() {
                                     <DropdownMenuItem onClick={() => setAttachFor([f.id])}><Link2 className="mr-2 size-3.5" /> {f.attachedTo ? 'Attach elsewhere…' : 'Attach to transaction…'}</DropdownMenuItem>
                                     {!f.attachedTo && canBill && (
                                       <DropdownMenuItem asChild><Link href={`/purchases/bills/new?fromFile=${f.id}`}><ReceiptText className="mr-2 size-3.5" /> Create bill from it</Link></DropdownMenuItem>
+                                    )}
+                                    {!f.attachedTo && canBill && (
+                                      // OCR: read the supplier's invoice into a draft bill in payables, the file attached to it (lib/server/ai/bill-draft.ts).
+                                      <DropdownMenuItem data-slot="doc-capture-bill" onClick={() => void (async () => {
+                                        const t = toast.loading(`Reading ${f.filename}…`);
+                                        try {
+                                          const r = await api.patch<{ draft: { id: string; internalNo: string }; notes: string[] }>('/api/documents/files', { action: 'capture_bill', fileId: f.id });
+                                          toast.success(`Draft bill ${r.draft.internalNo} made from ${f.filename}`, { id: t, description: r.notes.join(' ') || 'Check it and post it.', action: { label: 'Open', onClick: () => { window.location.href = `/purchases/bills/${r.draft.id}`; } }, duration: 12_000 });
+                                          refresh();
+                                        } catch (e) { toast.error(e instanceof ApiError ? e.message : 'The file could not be read', { id: t }); }
+                                      })()}><ReceiptText className="mr-2 size-3.5" /> Read into a draft bill (OCR)</DropdownMenuItem>
                                     )}
                                     <DropdownMenuItem onClick={() => setFolderFor([f.id])}><FolderInput className="mr-2 size-3.5" /> Move to folder…</DropdownMenuItem>
                                     {f.attachedTo && f.attachedTo.type !== 'bank_import' && (

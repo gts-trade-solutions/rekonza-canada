@@ -3,13 +3,19 @@ import { db, transaction } from '@/lib/server/db';
 import { route, body, query, asId, forbidden } from '@/lib/server/http';
 import { hasPermission } from '@/lib/rbac';
 import { logAudit, auditMeta } from '@/lib/server/audit';
-import { CLAIM_CATEGORIES, listClaims, reviewClaim, saveClaim } from '@/lib/server/payroll/claims';
+import { CA_CLAIM_CATEGORIES, CLAIM_CATEGORIES, listClaims, reviewClaim, saveClaim } from '@/lib/server/payroll/claims';
+import { taxProfile } from '@/lib/server/services/tax-profile';
 import { deleteClaim, updateClaim } from '@/lib/server/payroll/changes';
+import { currencySymbol } from '@/lib/money';
 
 // Expense claims, repaid with salary once approved.
 
 export const GET = route(
-  async ({ orgId }) => ({ claims: await listClaims(db, orgId), categories: CLAIM_CATEGORIES }),
+  async ({ orgId }) => {
+    // A Canadian company's claims carry the province and the tax on the receipts (migration 148).
+    const canadian = (await taxProfile(db, orgId)).country === 'CA';
+    return { claims: await listClaims(db, orgId), categories: canadian ? CA_CLAIM_CATEGORIES : CLAIM_CATEGORIES, canadian };
+  },
   { permission: { module: 'payroll', action: 'view' } },
 );
 
@@ -18,6 +24,7 @@ const Id = z.union([z.string(), z.number()]).transform(Number);
 const ClaimInput = z.object({
   employeeId: Id, claimDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), category: z.string().max(60),
   description: z.string().max(300).nullish(), amountPaise: z.number().int().positive(),
+  province: z.string().length(2).nullish(), gstPaise: z.number().int().nonnegative().optional(), qstPaise: z.number().int().nonnegative().optional(),
 });
 
 export const POST = route(
@@ -27,7 +34,7 @@ export const POST = route(
       const id = await saveClaim(trx, orgId, user.userId, input);
       await logAudit({
         trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'create', targetType: 'reimbursement_claim', targetId: id,
-        targetLabel: `${input.category} claim`, detail: `Claimed ₹${(input.amountPaise / 100).toFixed(2)} for ${input.category}`, ...auditMeta(req),
+        targetLabel: `${input.category} claim`, detail: `Claimed ${currencySymbol()}${(input.amountPaise / 100).toFixed(2)} for ${input.category}`, ...auditMeta(req),
       });
       return { id: asId(id) };
     });
@@ -61,7 +68,7 @@ export const PUT = route(
       await logAudit({
         trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'update', targetType: 'reimbursement_claim', targetId: input.id,
         targetLabel: `${input.category} claim`,
-        detail: `Changed to ₹${(input.amountPaise / 100).toFixed(2)} for ${input.category}${r.reopened ? '; back to be approved' : ''}`, ...auditMeta(req),
+        detail: `Changed to ${currencySymbol()}${(input.amountPaise / 100).toFixed(2)} for ${input.category}${r.reopened ? '; back to be approved' : ''}`, ...auditMeta(req),
       });
       return { id: asId(input.id) };
     });
@@ -77,7 +84,7 @@ export const DELETE = route(
       const r = await deleteClaim(trx, orgId, user.userId, id);
       await logAudit({
         trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'void', targetType: 'reimbursement_claim', targetId: id,
-        targetLabel: `${r.category} claim`, detail: `Deleted the claim of ₹${(r.amountPaise / 100).toFixed(2)}`, ...auditMeta(req),
+        targetLabel: `${r.category} claim`, detail: `Deleted the claim of ${currencySymbol()}${(r.amountPaise / 100).toFixed(2)}`, ...auditMeta(req),
       });
       return { id: asId(id), deleted: true };
     });

@@ -5,6 +5,7 @@ import { route, body, query } from '@/lib/server/http';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import { closeYear, listYears, reopenYear, yearChecks, yearPack } from '@/lib/server/services/year-end';
 import { workbook } from '@/lib/xlsx';
+import { currencySymbol, moneyLocale } from '@/lib/money';
 
 // Closing and reopening financial years, and the year's statements as one
 // workbook. See lib/server/services/year-end.ts.
@@ -45,7 +46,7 @@ export const POST = route(
         await logAudit({
           trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'approve',
           targetType: 'financial_year', targetId: input.fy, targetLabel: `FY ${fyLabel}`,
-          detail: `Closed FY ${fyLabel}; profit ₹${(r.netProfitPaise / 100).toLocaleString('en-IN')}` +
+          detail: `Closed FY ${fyLabel}; profit ${currencySymbol()}${(r.netProfitPaise / 100).toLocaleString(moneyLocale().locale)}` +
             (r.overridden.length ? `; closed over ${r.overridden.join(', ')}: ${input.overrideReason}` : ''),
           ...auditMeta(req),
         });

@@ -139,6 +139,8 @@ test('with journal approval on, the reversal waits for a second person; the make
     if (!saved.held) return;
     await assert.rejects(approveHeldJournal(f.trx, f.orgId, { userId: f.maker, role: 'accountant' }, saved.id), /Someone else/);
     const jv = await approveHeldJournal(f.trx, f.orgId, { userId: f.checker, role: 'accountant' }, saved.id);
+    // One step: approved and posted (the approval matrix would leave it pending, migration 146).
+    if (jv.pending) throw new Error('posted at the only step');
     // 2. Reversed on a date with a reason: held, not posted.
     const r = await requestReversal(f.trx, f.orgId, f.maker, jv.id, { date: '2026-11-10', reason: 'Duplicate of the October standing order' });
     assert.equal(r.held, true);
@@ -150,6 +152,7 @@ test('with journal approval on, the reversal waits for a second person; the make
     // 3. The maker cannot approve their own reversal; the checker can.
     await assert.rejects(approveHeldJournal(f.trx, f.orgId, { userId: f.maker, role: 'accountant' }, r.heldId), /You asked for this reversal/);
     const posted = await approveHeldJournal(f.trx, f.orgId, { userId: f.checker, role: 'accountant' }, r.heldId);
+    if (posted.pending) throw new Error('posted at the only step');
     const rev = await f.trx.selectFrom('journal_entries').selectAll().where('id', '=', posted.id).executeTakeFirstOrThrow();
     assert.equal(rev.reversal_of_entry_id, jv.id);
     assert.equal(String(rev.entry_date).slice(0, 10), '2026-11-10');

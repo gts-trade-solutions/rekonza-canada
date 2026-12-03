@@ -47,7 +47,9 @@ import {
 } from '@/lib/tax/gst';
 import { dayLabel } from '@/lib/date-range';
 import { cn } from '@/lib/utils';
-import { formatINR, roundToRupee, toRupees } from '@/lib/money';
+import { formatINR, roundToRupee, toRupees, baseCurrency, currencySymbol } from '@/lib/money';
+import { caTaxLabels, OUTSIDE_CANADA } from '@/lib/tax/canada';
+import type { SupplyType } from '@/lib/types';
 import type { SupplyKind } from '@/lib/types';
 import { CostCentrePicker } from '@/components/forms/cost-centre-picker';
 import { RECURRING_FROM_FORM } from '@/lib/recurring-handoff';
@@ -109,7 +111,7 @@ export function InvoiceForm({ variant = 'invoice', editing }: {
     shippingBillNo: ed?.exportInfo?.shippingBillNo ?? '', shippingBillDate: ed?.exportInfo?.shippingBillDate ?? '', portCode: ed?.exportInfo?.portCode ?? '',
   });
   // Priced in another currency: rates are typed in it, and the server books rupees at the rate.
-  const [currency, setCurrency] = useState(ed?.foreign?.currency ?? 'INR');
+  const [currency, setCurrency] = useState(ed?.foreign?.currency ?? baseCurrency());
   const [voucherTypeId, setVoucherTypeId] = useState(ed?.edit?.voucherTypeId ?? '');
   const [costCentreId, setCostCentreId] = useState(ed?.edit?.costCentreId ?? '');
   const [warehouseId, setWarehouseId] = useState(ed?.edit?.warehouseId ?? '');
@@ -216,7 +218,10 @@ export function InvoiceForm({ variant = 'invoice', editing }: {
   const customers = useMemo(() => customerOptions(s), [s]);
   const branches = useMemo(() => branchOptionsForUser(s), [s]);
   const salespeople = useMemo(() => userOptions(s), [s]);
-  const states = useMemo(() => stateOptions(), []);
+  // A Canadian company (migration 140): provinces, GST/HST and PST/QST, and
+  // none of the Indian options (LUT, TCS, reverse charge, e-commerce operator).
+  const canadian = s.org?.country === 'CA';
+  const states = useMemo(() => stateOptions(s.org?.country), [s.org?.country]);
 
   const customer = s.contacts.find((c) => c.id === customerId);
   // The customer's PO already on another invoice of theirs: warned on the form (status review 7, item 8).
@@ -251,7 +256,7 @@ export function InvoiceForm({ variant = 'invoice', editing }: {
     : '';
   const pos = (posTouched && placeOfSupply) || autoPos;
   const isExport = customer?.gstTreatment === 'overseas' || customer?.gstTreatment === 'sez';
-  const foreign = currency !== 'INR';
+  const foreign = currency !== baseCurrency();
   // A customer on a price list is charged from it as items are picked.
   const prices = useApi<{ prices: Record<string, number> | null; discounts: { itemId: string | null; minQty: number; discountPct: number }[] | null }>(
     () => (customerId ? api.get('/api/price-lists', { contactId: customerId }) : Promise.resolve({ prices: null, discounts: null })),
@@ -260,7 +265,7 @@ export function InvoiceForm({ variant = 'invoice', editing }: {
   // A customer invoiced in their own currency brings it with them.
   useEffect(() => {
     if (ed && customer?.id === ed.customer.id) return;
-    setCurrency(customer?.currency ?? 'INR');
+    setCurrency(customer?.currency ?? baseCurrency());
   }, [customer?.id, customer?.currency, ed]);
   const rate = Number(fxRate) || 0;
   /** A figure on this form, in the invoice's own currency. */
@@ -306,7 +311,7 @@ export function InvoiceForm({ variant = 'invoice', editing }: {
   // otherwise IGST is paid on it and claimed back (Settings → Organisation).
   // A debit note is part of the export it corrects, and takes its IGST.
   const trade = s.org?.trade;
-  const exporting = !!customer && (s.org?.gstRegistrationType ?? 'regular') === 'regular' && isExportSupply(customer.gstTreatment, pos);
+  const exporting = !canadian && !!customer && (s.org?.gstRegistrationType ?? 'regular') === 'regular' && isExportSupply(customer.gstTreatment, pos);
   const corrected = debitNote ? (theirInvoices.data?.invoices ?? []).find((i) => i.id === againstInvoiceId) : undefined;
   const followsInvoice = corrected?.supplyType === 'export_lut' || corrected?.supplyType === 'export_with_tax';
   const lutMissing = exporting && !followsInvoice ? lutGap(trade, date) : null;
@@ -315,7 +320,10 @@ export function InvoiceForm({ variant = 'invoice', editing }: {
     : (exportChoice === false && lutMissing ? true : exportChoice ?? exportPaysIgstByDefault(trade, date));
   const supplyType = useMemo(
     () =>
-      customer && branch
+      canadian
+        ? ((s.org?.gstRegistrationType ?? 'regular') === 'unregistered' ? 'nil_or_exempt'
+          : pos === OUTSIDE_CANADA || customer?.gstTreatment === 'overseas' ? 'ca_export' : 'ca_domestic') as SupplyType
+        : customer && branch
         ? resolveSupplyType({
             branchStateCode: branch.stateCode,
             placeOfSupply: pos,
@@ -323,7 +331,7 @@ export function InvoiceForm({ variant = 'invoice', editing }: {
             exportWithTax,
           })
         : 'intra',
-    [customer, branch, pos, exportWithTax],
+    [customer, branch, pos, exportWithTax, canadian, s.org?.gstRegistrationType],
   );
 
   const totals = useMemo(() => {
@@ -336,6 +344,8 @@ export function InvoiceForm({ variant = 'invoice', editing }: {
           gstRatePct: l.gstRatePct,
           cessRatePct: l.cessRatePct,
           supplyType,
+          province: pos,
+          date,
         }).tax,
     );
     const full = sumTax(parts);
@@ -351,10 +361,11 @@ export function InvoiceForm({ variant = 'invoice', editing }: {
       : 0;
     const beforeRound =
       tax.taxablePaise + totalTaxPaise(tax) + shipping + adjustment + tcs;
-    const { rounded, roundOff } = roundToRupee(beforeRound);
+    // A Canadian invoice is to the cent; rounding to the rupee is an Indian habit.
+    const { rounded, roundOff } = canadian ? { rounded: beforeRound, roundOff: 0 } : roundToRupee(beforeRound);
     const qty = lines.reduce((t, l) => t + (l.qty || 0), 0);
     return { tax, discount, grossBeforeDiscount, tcs, rounded, roundOff, qty, rcmTax };
-  }, [lines, supplyType, shipping, adjustment, tcsCode, tcsHeads, customer, reverseCharge, eco95]);
+  }, [lines, supplyType, shipping, adjustment, tcsCode, tcsHeads, customer, reverseCharge, eco95, canadian, pos, date]);
 
   const invoiceOptions = useMemo(
     () => (theirInvoices.data?.invoices ?? []).map((i) => ({ value: i.id, label: i.number, sublabel: `${i.date} · ${formatINR(i.totalPaise)}` })),
@@ -761,7 +772,7 @@ export function InvoiceForm({ variant = 'invoice', editing }: {
             placeholder="What this invoice is for"
           />
         </FormRow>
-        {(variant === 'invoice' || (ed && !ed.debitNote && !billOfSupply)) && !billOfSupply && (
+        {!canadian && (variant === 'invoice' || (ed && !ed.debitNote && !billOfSupply)) && !billOfSupply && (
           <FormRow label="">
             <label className="flex items-center gap-2 text-[13px]" data-slot="invoice-reverse-charge">
               <Checkbox checked={reverseCharge} onCheckedChange={(v) => setReverseCharge(v === true)} />
@@ -774,7 +785,7 @@ export function InvoiceForm({ variant = 'invoice', editing }: {
             )}
           </FormRow>
         )}
-        {(variant === 'invoice' || (ed && !ed.debitNote && !billOfSupply)) && !billOfSupply && (
+        {!canadian && (variant === 'invoice' || (ed && !ed.debitNote && !billOfSupply)) && !billOfSupply && (
           <FormRow label="">
             <label className="flex items-center gap-2 text-[13px]" data-slot="invoice-eco">
               <Checkbox checked={viaEco} onCheckedChange={(v) => setViaEco(v === true)} />
@@ -803,13 +814,13 @@ export function InvoiceForm({ variant = 'invoice', editing }: {
           </p>
         )}
 
-        <FormSectionRule label="GST" />
+        <FormSectionRule label={canadian ? 'Sales Tax' : 'GST'} />
 
         <FormRow
           label="Invoice For"
           required
           width="lg"
-          hint="Goods take an HSN code, services take a SAC. Pick both for a mixed invoice."
+          hint={canadian ? 'Goods, services or both: which items the lines offer.' : 'Goods take an HSN code, services take a SAC. Pick both for a mixed invoice.'}
         >
           <SupplyKindPicker value={supplyKind} onChange={setSupplyKind} />
         </FormRow>
@@ -841,8 +852,8 @@ export function InvoiceForm({ variant = 'invoice', editing }: {
                 options={states}
                 value={pos}
                 onChange={onPosChange}
-                placeholder="Select state"
-                searchPlaceholder="Search states"
+                placeholder={canadian ? 'Select province' : 'Select state'}
+                searchPlaceholder={canadian ? 'Search provinces' : 'Search states'}
                 showAvatar={false}
               />
             </FormRow>
@@ -857,8 +868,8 @@ export function InvoiceForm({ variant = 'invoice', editing }: {
               options={states}
               value={pos}
               onChange={onPosChange}
-              placeholder="Select state"
-              searchPlaceholder="Search states"
+              placeholder={canadian ? 'Select province' : 'Select state'}
+              searchPlaceholder={canadian ? 'Search provinces' : 'Search states'}
               showAvatar={false}
             />
           </FormRow>
@@ -916,8 +927,8 @@ export function InvoiceForm({ variant = 'invoice', editing }: {
         {(isExport || foreign) && (
           <FormRow label="Currency" hint="Price an export in the buyer’s currency; it is booked in rupees at the rate on the date of supply (Rule 34)">
             <div className="grid gap-2 sm:grid-cols-3">
-              <Input value={currency} onChange={(e) => setCurrency(e.target.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3) || 'INR')} className="font-mono" maxLength={3} />
-              {foreign && <Input type="number" step="0.0001" min={0} placeholder={`₹ for 1 ${currency}`} value={fxRate} onChange={(e) => setFxRate(e.target.value)} />}
+              <Input value={currency} onChange={(e) => setCurrency(e.target.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3) || baseCurrency())} className="font-mono" maxLength={3} />
+              {foreign && <Input type="number" step="0.0001" min={0} placeholder={`${currencySymbol()} for 1 ${currency}`} value={fxRate} onChange={(e) => setFxRate(e.target.value)} />}
               {foreign && rate > 0 && <span className="self-center text-xs text-muted-foreground">≈ {formatINR(Math.round(totals.rounded * rate))} in the books</span>}
             </div>
           </FormRow>
@@ -957,7 +968,7 @@ export function InvoiceForm({ variant = 'invoice', editing }: {
           </FormRow>
         )}
 
-        {isExport && supplyKind !== 'service' && (
+        {!canadian && isExport && supplyKind !== 'service' && (
           <FormRow label="Shipping bill" hint="For the IGST refund and GSTR-1; it can be added later from the invoice">
             <div className="grid gap-2 sm:grid-cols-3">
               <Input placeholder="Shipping bill no." value={exportDetails.shippingBillNo} onChange={(e) => setExportDetails({ ...exportDetails, shippingBillNo: e.target.value.replace(/\D/g, '') })} />
@@ -990,6 +1001,8 @@ export function InvoiceForm({ variant = 'invoice', editing }: {
       <div className="space-y-3">
         <h2 className="text-sm font-semibold">Item Table</h2>
         <LineItemsEditor
+          province={canadian ? pos : null}
+          marketplaceCollects={canadian ? customer?.caMarketplaceCollects ?? null : null}
           docDate={date}
           lines={lines}
           onChange={setLines}
@@ -1038,6 +1051,34 @@ export function InvoiceForm({ variant = 'invoice', editing }: {
               <dd className="tabular">{formatINR(totals.tax.taxablePaise)}</dd>
             </div>
 
+            {canadian ? (
+              <>
+                {totals.tax.cgstPaise > 0 && (
+                  <div className="flex items-center justify-between" data-slot="invoice-tax-gst">
+                    <dt className="text-muted-foreground">GST</dt>
+                    <dd className="tabular">{formatINR(totals.tax.cgstPaise)}</dd>
+                  </div>
+                )}
+                {totals.tax.sgstPaise > 0 && (
+                  <div className="flex items-center justify-between" data-slot="invoice-tax-pst">
+                    <dt className="text-muted-foreground">{caTaxLabels(pos).sgst}</dt>
+                    <dd className="tabular">{formatINR(totals.tax.sgstPaise)}</dd>
+                  </div>
+                )}
+                {totals.tax.igstPaise > 0 && (
+                  <div className="flex items-center justify-between" data-slot="invoice-tax-hst">
+                    <dt className="text-muted-foreground">HST</dt>
+                    <dd className="tabular">{formatINR(totals.tax.igstPaise)}</dd>
+                  </div>
+                )}
+                {supplyType === 'ca_export' && (
+                  <div className="flex items-center justify-between">
+                    <dt className="text-muted-foreground">GST/HST</dt>
+                    <dd className="text-xs font-medium">Zero-rated (export)</dd>
+                  </div>
+                )}
+              </>
+            ) : (<>
             {totals.tax.cgstPaise > 0 && (
               <>
                 <div className="flex items-center justify-between">
@@ -1056,6 +1097,7 @@ export function InvoiceForm({ variant = 'invoice', editing }: {
                 <dd className="tabular">{formatINR(totals.tax.igstPaise)}</dd>
               </div>
             )}
+            </>)}
             {supplyType === 'export_lut' && (
               <div className="flex items-center justify-between">
                 <dt className="text-muted-foreground">IGST</dt>
@@ -1099,8 +1141,8 @@ export function InvoiceForm({ variant = 'invoice', editing }: {
               </dd>
             </div>
 
-            {/* TCS, only on goods that still carry it */}
-            <div className="flex items-center justify-between gap-3">
+            {/* TCS, only on goods that still carry it (an Indian collection) */}
+            {!canadian && <div className="flex items-center justify-between gap-3">
               <dt className="min-w-0 flex-1">
                 <Combobox
                   options={[
@@ -1121,7 +1163,7 @@ export function InvoiceForm({ variant = 'invoice', editing }: {
                 />
               </dt>
               <dd className="tabular">{formatINR(totals.tcs)}</dd>
-            </div>
+            </div>}
 
             {totals.roundOff !== 0 && (
               <div className="flex items-center justify-between">

@@ -29,6 +29,9 @@ const SUPPLY: Record<string, string> = {
   export_with_tax: 'Export (with tax)',
   sez: 'SEZ',
   nil_or_exempt: 'Nil-rated / exempt',
+  // A Canadian company's (migration 140).
+  ca_domestic: 'Within Canada',
+  ca_export: 'Export (zero-rated)',
 };
 
 const rupees = (v: string | number | null) => toPaiseFromSql(v) / 100;

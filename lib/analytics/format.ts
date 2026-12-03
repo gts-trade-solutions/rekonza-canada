@@ -8,6 +8,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import type { Aggregation, ColumnType, NumberFormat } from './types';
+import { currencySymbol } from '../money';
 
 const CR = 1_00_00_000;
 const LAKH = 1_00_000;
@@ -52,9 +53,9 @@ export function formatValue(v: number | null | undefined, fmt: NumberFormat): st
   if (v === null || v === undefined || Number.isNaN(v)) return '—';
   switch (fmt) {
     case 'inr':
-      return `${v < 0 ? '-' : ''}₹${grouped(Math.abs(v), Math.abs(v) >= 100 ? 0 : 2)}`;
+      return `${v < 0 ? '-' : ''}${currencySymbol()}${grouped(Math.abs(v), Math.abs(v) >= 100 ? 0 : 2)}`;
     case 'inr-compact':
-      return `${v < 0 ? '-' : ''}₹${indianCompact(Math.abs(v))}`;
+      return `${v < 0 ? '-' : ''}${currencySymbol()}${indianCompact(Math.abs(v))}`;
     case 'compact':
       return indianCompact(v);
     case 'percent':
@@ -107,7 +108,7 @@ export const AGG_LABELS: Record<Aggregation, string> = {
 /** What a column holds, in the words the review screen uses. */
 export const TYPE_LABELS: Record<ColumnType, string> = {
   number: 'Number',
-  currency: 'Amount (₹)',
+  currency: 'Amount',
   percent: 'Percentage',
   date: 'Date',
   text: 'Text',

@@ -21,6 +21,8 @@ import { useApi } from '@/lib/api/use-api';
 import { hsnOptions, itemOptionsFor } from '@/lib/options';
 import { HsnCodePicker, readableHsnDescription } from '@/components/forms/hsn-code-picker';
 import { computeLineTax, GST_RATES, hsnRateOn } from '@/lib/tax/gst';
+import { caDefaultRate, caRateOptions, resolveMarketplace } from '@/lib/tax/canada';
+import { currencySymbol } from '@/lib/money';
 import { formatINR, toRupees } from '@/lib/money';
 import { cn } from '@/lib/utils';
 import { QuickItemDialog } from './quick-create';
@@ -116,8 +118,18 @@ export function LineItemsEditor({
   priceFor,
   discountFor,
   batchMode,
+  province,
+  marketplaceCollects,
 }: {
   lines: EditorLine[];
+  /**
+   * A Canadian company's document (supply type ca_domestic): the province its
+   * tax is for. Each line is then charged that province's GST/HST and PST/QST,
+   * and the Tax column offers its rates (lib/tax/canada.ts).
+   */
+  province?: string | null;
+  /** A sale to a marketplace that collects the provincial tax, or all of it, itself: those are not charged (migration 147). */
+  marketplaceCollects?: 'provincial' | 'all' | 'by_law' | null;
   /**
    * Batch- and serial-tracked items: typed in on a purchase ('enter'), picked
    * from stock on a sale ('pick').
@@ -156,7 +168,20 @@ export function LineItemsEditor({
   // Only the organisation's approved codes, narrowed to goods or services.
   const codes = useMemo(() => hsnOptions(s, supplyKind), [s, supplyKind]);
   const isZeroRated =
-    supplyType === 'export_lut' || supplyType === 'sez' || supplyType === 'nil_or_exempt';
+    supplyType === 'export_lut' || supplyType === 'sez' || supplyType === 'nil_or_exempt' || supplyType === 'ca_export';
+  // A Canadian company: no HSN/SAC, and rates by province.
+  const canadian = s.org?.country === 'CA';
+  const caProvince = supplyType === 'ca_domestic' ? province ?? null : null;
+  const caDay = docDate ?? new Date().toISOString().slice(0, 10);
+  const caOptions = useMemo(() => (caProvince ? caRateOptions(caProvince, caDay) : []), [caProvince, caDay]);
+  /** What a Canadian line is charged by default: as this company charges a sale, as a registered vendor charges a purchase. */
+  const caRateFor = (item: Item | undefined) => caProvince ? caDefaultRate({
+    province: caProvince, date: caDay, taxPref: item?.taxPref ?? 'taxable', pstExempt: !!item?.pstExempt,
+    gstRegistered: priceMode === 'purchase' || (s.org?.gstRegistrationType ?? 'regular') !== 'unregistered',
+    provincialRegistrations: priceMode === 'purchase' ? { [caProvince]: 'vendor' } : s.org?.provincialRegistrations ?? {},
+    // One that follows the law collects the PST only where the province makes it (migration 158).
+    marketplaceCollects: priceMode === 'purchase' ? null : resolveMarketplace(marketplaceCollects, caProvince, caDay),
+  }) : 0;
 
   const itemOf = (id: string | null) => (id ? s.items.find((i) => i.id === id) : undefined);
 
@@ -191,10 +216,26 @@ export function LineItemsEditor({
       uqc: item.uqc,
       ratePaise: priceFor?.(item.id) ?? (priceMode === 'sale' ? item.salePricePaise : item.purchasePricePaise),
       ...(discountFor?.(item.id, lines.find((l) => l.key === key)?.qty ?? 1) ? { discountPct: discountFor(item.id, lines.find((l) => l.key === key)?.qty ?? 1)!, discountMode: 'percent' as const } : {}),
-      gstRatePct: r.dated && r.gstRatePct !== null ? r.gstRatePct : item.gstRatePct,
-      cessRatePct: r.cessRatePct,
+      gstRatePct: caProvince ? caRateFor(item) : r.dated && r.gstRatePct !== null ? r.gstRatePct : item.gstRatePct,
+      cessRatePct: caProvince ? 0 : r.cessRatePct,
     });
   };
+
+  // A Canadian document re-prices its lines when the province or date
+  // changes: another province is another tax, and a rate the user picked
+  // there may not exist here.
+  useEffect(() => {
+    if (!caProvince) return;
+    let changed = false;
+    const next = lines.map((l) => {
+      const want = caRateFor(itemOf(l.itemId));
+      if (l.gstRatePct === want && l.cessRatePct === 0) return l;
+      changed = true;
+      return { ...l, gstRatePct: want, cessRatePct: 0 };
+    });
+    if (changed) onChange(next);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [caProvince, caDay, marketplaceCollects]);
 
   // A rate change is decided by the document's date, so moving the date across
   // one re-prices every line whose code has dated rates.
@@ -236,7 +277,7 @@ export function LineItemsEditor({
           <thead>
             <tr className="border-b bg-muted/60 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
               <th className="w-[30%] px-3 py-2 text-left">Item Details</th>
-              <th className="w-[10%] px-2 py-2 text-left">HSN/SAC</th>
+              {!canadian && <th className="w-[10%] px-2 py-2 text-left">HSN/SAC</th>}
               <th className="w-[9%] px-2 py-2 text-right">Quantity</th>
               <th className="w-[12%] px-2 py-2 text-right">Rate</th>
               <th className="w-[13%] px-2 py-2 text-right">Discount</th>
@@ -256,6 +297,8 @@ export function LineItemsEditor({
                 gstRatePct: isZeroRated ? 0 : line.gstRatePct,
                 cessRatePct: isZeroRated ? 0 : line.cessRatePct,
                 supplyType,
+                province: caProvince,
+                date: caDay,
               });
               const item = itemOf(line.itemId);
               const alt = item?.altUqc && item.altFactor ? { uqc: item.altUqc, factor: item.altFactor } : null;
@@ -335,7 +378,7 @@ export function LineItemsEditor({
                     )}
                   </td>
 
-                  <td className="px-2 py-2">
+                  {!canadian && <td className="px-2 py-2">
                     <HsnCodePicker
                       slot="line-hsn-picker"
                       // Any code on a line: a goods invoice may still carry a service (freight,
@@ -365,7 +408,7 @@ export function LineItemsEditor({
                       className="h-8 text-xs"
                       contentClassName="w-96"
                     />
-                  </td>
+                  </td>}
 
                   <td className="px-2 py-2">
                     <Input
@@ -462,7 +505,7 @@ export function LineItemsEditor({
                         title="Switch between percentage and amount"
                         className="grid h-8 w-8 shrink-0 place-items-center rounded-r border border-l-0 border-input bg-muted text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                       >
-                        {line.discountMode === 'percent' ? '%' : '₹'}
+                        {line.discountMode === 'percent' ? '%' : currencySymbol()}
                       </button>
                     </div>
                   </td>
@@ -475,9 +518,15 @@ export function LineItemsEditor({
                     >
                       <SelectTrigger className="h-8 w-full"><SelectValue /></SelectTrigger>
                       <SelectContent>
-                        {GST_RATES.map((r) => (
-                          <SelectItem key={r} value={String(r)}>{r}%</SelectItem>
-                        ))}
+                        {caProvince
+                          ? caOptions.map((o) => (
+                              <SelectItem key={o.ratePct} value={String(o.ratePct)}>{o.label}</SelectItem>
+                            ))
+                          : canadian
+                            ? <SelectItem value={String(line.gstRatePct)}>{line.gstRatePct}%</SelectItem>
+                            : GST_RATES.map((r) => (
+                                <SelectItem key={r} value={String(r)}>{r}%</SelectItem>
+                              ))}
                       </SelectContent>
                     </Select>
                     {!isZeroRated && line.cessRatePct > 0 && (

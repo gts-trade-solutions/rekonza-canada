@@ -37,6 +37,8 @@ import { ControlsPanel } from '@/components/settings/controls-panel';
 import { HealthPanel } from '@/components/settings/health-panel';
 import { GoLivePanel } from '@/components/settings/golive-panel';
 import { SignInsPanel } from '@/components/settings/sign-ins-panel';
+import { SsoPanel } from '@/components/settings/sso-panel';
+import { ScimPanel } from '@/components/settings/scim-panel';
 import { TwoStepPanel } from '@/components/settings/two-step-panel';
 import { ChangePasswordCard, UsersPanel } from '@/components/settings/users-panel';
 import { LogoUpload } from '@/components/settings/logo-upload';
@@ -44,6 +46,7 @@ import { PrivacyPanel } from '@/components/settings/privacy-panel';
 import { CompanyRegistration, DivisionsCard } from '@/components/settings/company-profile';
 import { DeveloperPanel } from '@/components/settings/developer-panel';
 import { StatutoryPanel } from '@/components/settings/statutory-panel';
+import { CanadaTaxPanel } from '@/components/settings/canada-tax-panel';
 import { VoucherTypesPanel } from '@/components/settings/voucher-types-panel';
 import { api } from '@/lib/api/client';
 import { useApi, useApiAction } from '@/lib/api/use-api';
@@ -120,6 +123,8 @@ export default function SettingsRoute() {
 
 function SettingsPage() {
   const canEdit = usePermission('settings', 'edit');
+  // A Canadian company (migration 140) has its own sales tax registrations instead of India's statutory settings.
+  const canadian = useAppStore((st) => st.org?.country) === 'CA';
   const canBilling = usePermission('billing', 'view');
   const currentUserId = useAppStore((s) => s.session?.userId);
   const state = useApi<SettingsResponse>(() => api.get('/api/settings'), []);
@@ -298,7 +303,8 @@ function SettingsPage() {
                     />
                   </Field>
                 </div>
-                <div className="flex items-center justify-between gap-3 rounded-md border p-3">
+                {/* India's e-invoicing threshold; a Canadian company has none. */}
+                {!canadian && <div className="flex items-center justify-between gap-3 rounded-md border p-3">
                   <div className="min-w-0">
                     <p className="text-sm font-medium">Turnover above ₹5 crore</p>
                     <p className="mt-0.5 text-xs text-muted-foreground">
@@ -308,7 +314,7 @@ function SettingsPage() {
                   <Badge variant="outline" className={d.org.einvoiceApplicable ? 'border-emerald-500/40' : ''}>
                     {d.org.einvoiceApplicable ? 'Applicable' : 'Not applicable'}
                   </Badge>
-                </div>
+                </div>}
               </Card>
 
               <CompanyRegistration
@@ -550,11 +556,14 @@ function SettingsPage() {
             )}
 
             <TabsContent value="statutory" className="mt-4">
-              <StatutoryPanel canEdit={canEdit} />
+              {/* A Canadian company's sales tax registrations in place of India's GST, TDS and e-invoicing. */}
+              {canadian ? <CanadaTaxPanel canEdit={canEdit} /> : <StatutoryPanel canEdit={canEdit} />}
             </TabsContent>
 
             <TabsContent value="sign-ins" className="mt-4 space-y-4">
               <TwoStepPanel />
+              <SsoPanel />
+              <ScimPanel />
               <ChangePasswordCard />
               <SignInsPanel />
             </TabsContent>

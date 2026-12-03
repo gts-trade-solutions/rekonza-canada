@@ -6,6 +6,7 @@ import { encryptionConfigured } from '@/lib/server/crypto/fields';
 import {
   closeRequest, contactData, eraseContact, getPrivacySettings, listBreaches, listRequests, logBreach, logRequest,
   markBreach, retainedUntil, setPrivacySettings, deleteBreach, deleteRequest, updateBreach, updateRequest,
+  assessBreach, commissionerReport, extendRequest, privacyLaw, PIPEDA_EXTENSION_DAYS,
 } from '@/lib/server/services/privacy';
 
 // Personal data under the DPDP Act: settings, requests, breaches, and acting on
@@ -13,8 +14,9 @@ import {
 
 export const GET = route(
   async ({ orgId }) => {
-    const [settings, requests, breaches] = await Promise.all([getPrivacySettings(db, orgId), listRequests(db, orgId), listBreaches(db, orgId)]);
-    return { settings, requests, breaches, encryptionAtRest: encryptionConfigured() };
+    const [settings, requests, breaches, law] = await Promise.all([getPrivacySettings(db, orgId), listRequests(db, orgId), listBreaches(db, orgId), privacyLaw(db, orgId)]);
+    // A Canadian company answers to PIPEDA (migration 147), an Indian one to the DPDP Act.
+    return { law, settings, requests, breaches, encryptionAtRest: encryptionConfigured(), extensionDays: PIPEDA_EXTENSION_DAYS };
   },
   { permission: { module: 'settings', action: 'view' } },
 );
@@ -38,7 +40,11 @@ const Input = z.discriminatedUnion('action', [
     action: z.literal('log-breach'), discoveredAt: z.string().min(10), description: z.string().max(2000),
     dataAffected: z.string().max(500).nullish(), peopleAffected: z.number().int().nonnegative().nullish(), measures: z.string().max(2000).nullish(),
   }),
-  z.object({ action: z.literal('mark-breach'), id: Id, step: z.enum(['board_informed', 'board_report', 'people_informed']) }),
+  z.object({ action: z.literal('mark-breach'), id: Id, step: z.enum(['board_informed', 'board_report', 'people_informed', 'commissioner_reported', 'orgs_notified']), orgs: z.string().max(300).nullish() }),
+  // PIPEDA (migration 147): one extension of a request, the real-risk assessment, and the Commissioner's report.
+  z.object({ action: z.literal('extend-request'), id: Id, days: z.number().int(), reason: z.string().max(300) }),
+  z.object({ action: z.literal('assess-breach'), id: Id, realRisk: z.boolean(), assessment: z.string().max(1000) }),
+  z.object({ action: z.literal('commissioner-report'), id: Id }),
   // Edit and Delete for what was logged by hand, while nothing has followed from it (services/privacy.ts).
   z.object({
     action: z.literal('update-request'), id: Id, subjectName: z.string().trim().min(1).max(200),
@@ -96,9 +102,20 @@ export const POST = route(
           return { id: asId(id) };
         }
         case 'mark-breach':
-          await markBreach(trx, orgId, input.id, input.step);
-          await audit('privacy_breach', input.id, `Breach: ${input.step.replace('_', ' ')}`);
+          await markBreach(trx, orgId, input.id, input.step, { orgs: input.orgs });
+          await audit('privacy_breach', input.id, `Breach: ${input.step.replace('_', ' ')}${input.orgs ? ` (${input.orgs})` : ''}`);
           return { id: asId(input.id) };
+        case 'extend-request': {
+          const r = await extendRequest(trx, orgId, input.id, input);
+          await audit('privacy_request', input.id, `Request extended to ${r.extendedTo}: ${input.reason.slice(0, 200)}`);
+          return { id: asId(input.id), ...r };
+        }
+        case 'assess-breach':
+          await assessBreach(trx, orgId, input.id, input);
+          await audit('privacy_breach', input.id, `Breach assessed: ${input.realRisk ? 'a real risk of significant harm' : 'no real risk of significant harm'}`);
+          return { id: asId(input.id) };
+        case 'commissioner-report':
+          return commissionerReport(trx, orgId, input.id);
         case 'update-request':
           await updateRequest(trx, orgId, input.id, input);
           await audit('privacy_request', input.id, `Request changed: ${input.kind.replace('_', ' ')} from ${input.subjectName}, received ${input.receivedOn}`);

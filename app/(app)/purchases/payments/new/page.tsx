@@ -23,6 +23,7 @@ import { api, ApiError, bills as billApi, type BillListResponse, openingBalances
 import { useApi } from '@/lib/api/use-api';
 import { useSession } from '@/components/layout/session-provider';
 import type { PaymentMode } from '@/lib/types';
+import { baseCurrency, currencySymbol } from '@/lib/money';
 
 const MODES: PaymentMode[] = ['neft', 'imps', 'upi', 'cheque', 'cash', 'card'];
 
@@ -138,9 +139,9 @@ function PayInner() {
   const total = applied + advancePaise;
   // A supplier billing in another currency is paid in it: the amounts are in
   // that currency, and the rupees that left the bank are entered separately.
-  const fxCurrency = vendor?.currency && vendor.currency !== 'INR' ? vendor.currency : null;
+  const fxCurrency = vendor?.currency && vendor.currency !== baseCurrency() ? vendor.currency : null;
   const [rupeesPaid, setRupeesPaid] = useState(0);
-  const fxMoney = (minor: number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: fxCurrency ?? 'INR' }).format(minor / 100);
+  const fxMoney = (minor: number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: fxCurrency ?? baseCurrency() }).format(minor / 100);
 
   const toggle = (id: string, bal: number) =>
     setSelected((sel) => {
@@ -373,7 +374,7 @@ function PayInner() {
             </Field>
             <TotalRow label="Total payment" emphasis>{fxCurrency ? fxMoney(total) : <Money value={total} />}</TotalRow>
             {fxCurrency && (
-              <Field label="Rupees debited by the bank" hint={total > 0 && rupeesPaid > 0 ? `₹${(rupeesPaid / total).toFixed(4)} per ${fxCurrency}; the difference from each bill's rate is an exchange gain or loss` : undefined}>
+              <Field label="Rupees debited by the bank" hint={total > 0 && rupeesPaid > 0 ? `${currencySymbol()}${(rupeesPaid / total).toFixed(4)} per ${fxCurrency}; the difference from each bill's rate is an exchange gain or loss` : undefined}>
                 <MoneyInput valuePaise={rupeesPaid} onChangePaise={setRupeesPaid} />
               </Field>
             )}

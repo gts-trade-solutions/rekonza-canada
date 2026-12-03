@@ -3,6 +3,7 @@ import { db, transaction } from '@/lib/server/db';
 import { route, body, query, asId } from '@/lib/server/http';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import { adjustProvision, DEFAULT_PROVISION_RATES, provisionPlan } from '@/lib/server/services/journals';
+import { currencySymbol, moneyLocale } from '@/lib/money';
 
 // The provision for doubtful debts: what it should be at a date, from the
 // receivables' ages and a rate for each, and the entry that brings it there.
@@ -28,7 +29,7 @@ export const POST = route(
         await logAudit({
           trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'create',
           targetType: 'journal_entry', targetId: r.entryId, targetLabel: 'Doubtful debts',
-          detail: `Provision for doubtful debts set to ₹${(r.plan.targetPaise / 100).toLocaleString('en-IN')} at ${input.asOf}`,
+          detail: `Provision for doubtful debts set to ${currencySymbol()}${(r.plan.targetPaise / 100).toLocaleString(moneyLocale().locale)} at ${input.asOf}`,
           payload: { rates: r.plan.rates }, ...auditMeta(req),
         });
       }

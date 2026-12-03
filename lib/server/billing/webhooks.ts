@@ -30,6 +30,7 @@ import { razorpayKeys } from './config';
 import { verifyWebhookSignature, type RzpPayment, type RzpSubscription } from './razorpay';
 import { markTopupPaid, recordSubscriptionPayment, syncSubscription } from './service';
 import { clawBack, prepareWallet } from './wallet';
+import { RUPEE } from '../../money';
 
 interface WebhookBody {
   event?: string;
@@ -187,7 +188,7 @@ async function dispatch(trx: Trx, event: string, body: WebhookBody, eventAt: Dat
         action: 'update',
         targetType: 'billing_payment',
         targetId: row.id,
-        detail: `Refund of ₹${(delta / 100).toFixed(2)} processed on ${refund.payment_id}${recovered ? `; ${recovered / 1000} unused credits withdrawn` : ''}`,
+        detail: `Refund of ${RUPEE}${(delta / 100).toFixed(2)} processed on ${refund.payment_id}${recovered ? `; ${recovered / 1000} unused credits withdrawn` : ''}`,
       });
       return { status: 'processed', orgId: row.org_id };
     }

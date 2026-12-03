@@ -35,7 +35,8 @@ import {
 } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
 import { usePermission } from '@/lib/store/hooks';
-import { formatINRCompact } from '@/lib/money';
+import { formatINRCompact, currencySymbol, moneyLocale } from '@/lib/money';
+import { useCanadian } from '@/lib/tax/use-ca-rates';
 
 const th = 'px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground';
 const fmt = (iso: string | null) => (iso ? new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
@@ -47,6 +48,7 @@ const STATUS: Record<AssetRegisterRow['status'], { label: string; tone: string }
 };
 
 export default function FixedAssetsPage() {
+  const canadian = useCanadian();
   const state = useApi(() => fixedAssets.register(), []);
   const canEdit = usePermission('accountant', 'edit');
   const canDelete = usePermission('accountant', 'void');
@@ -65,7 +67,9 @@ export default function FixedAssetsPage() {
     <>
       <PageHeader
         title="Fixed assets"
-        description="The register, depreciation under Schedule II, disposals, the Schedule III asset schedule, capital work in progress, and the Income-tax block schedule."
+        description={canadian
+          ? 'The register, book depreciation, disposals, the asset schedule and construction in progress. Capital cost allowance for the T2 is worked out under Tax Returns → CCA (Schedule 8).'
+          : 'The register, depreciation under Schedule II, disposals, the Schedule III asset schedule, capital work in progress, and the Income-tax block schedule.'}
         actions={(
           <div className="flex items-center gap-2">
             <Button size="sm" variant="outline" onClick={() => setTab('disposals')} data-slot="open-disposals">Disposals report</Button>
@@ -80,8 +84,9 @@ export default function FixedAssetsPage() {
               <TabsTrigger value="register">Register ({d.assets.filter((a) => a.status !== 'disposed').length})</TabsTrigger>
               <TabsTrigger value="depreciation">Depreciation</TabsTrigger>
               <TabsTrigger value="disposals" data-slot="tab-disposals">Disposals</TabsTrigger>
-              <TabsTrigger value="schedule" data-slot="tab-schedule">Schedule (Sch. III)</TabsTrigger>
-              <TabsTrigger value="it">Income-tax book</TabsTrigger>
+              <TabsTrigger value="schedule" data-slot="tab-schedule">{canadian ? 'Asset schedule' : 'Schedule (Sch. III)'}</TabsTrigger>
+              {/* A Canadian company's tax depreciation is CCA, under Tax Returns. */}
+              {!canadian && <TabsTrigger value="it">Income-tax book</TabsTrigger>}
               <TabsTrigger value="classes">Classes</TabsTrigger>
             </TabsList>
             <TabsContent value="register" className="mt-4 space-y-4">
@@ -121,6 +126,7 @@ export default function FixedAssetsPage() {
 function Register({ assets, onOpen, canEdit, canDelete, onChanged }: {
   assets: AssetRegisterRow[]; onOpen: (id: string, tab?: 'history' | 'details') => void; canEdit: boolean; canDelete: boolean; onChanged: () => void;
 }) {
+  const canadian = useCanadian();
   const [show, setShow] = useState<'live' | 'all'>('live');
   const rows = show === 'live' ? assets.filter((a) => a.status !== 'disposed') : assets;
   const live = assets.filter((a) => a.status !== 'disposed');
@@ -143,7 +149,7 @@ function Register({ assets, onOpen, canEdit, canDelete, onChanged }: {
         </div>
       ),
     },
-    { key: 'status', header: 'Status', sortValue: (r) => r.status, cell: (r) => <Badge variant="outline" className={`text-[10px] ${STATUS[r.status].tone}`}>{STATUS[r.status].label}{r.disposedOn ? ` ${fmt(r.disposedOn)}` : ''}</Badge> },
+    { key: 'status', header: 'Status', sortValue: (r) => r.status, cell: (r) => <Badge variant="outline" className={`text-[10px] ${STATUS[r.status].tone}`} data-slot="asset-status">{r.status === 'cwip' && canadian ? 'Construction in progress' : STATUS[r.status].label}{r.disposedOn ? ` ${fmt(r.disposedOn)}` : ''}</Badge> },
     { key: 'use', header: 'In use from', sortValue: (r) => r.putToUseOn ?? '', cell: (r) => <span className="text-xs">{fmt(r.putToUseOn)}</span> },
     { key: 'cost', header: 'Cost', align: 'right', sortValue: (r) => r.costPaise, cell: (r) => <Money value={r.costPaise} /> },
     { key: 'acc', header: 'Depreciation', align: 'right', sortValue: (r) => r.accumulatedPaise, cell: (r) => <Money value={r.accumulatedPaise} showZero={false} className="text-muted-foreground" /> },
@@ -168,9 +174,9 @@ function Register({ assets, onOpen, canEdit, canDelete, onChanged }: {
   return (
     <>
       <div className="grid gap-3 sm:grid-cols-4">
-        <StatTile label="Gross block" value={formatINRCompact(sum('costPaise'))} sub={`${live.length} asset(s)`} icon={Building2} />
-        <StatTile label="Depreciation to date" value={formatINRCompact(sum('accumulatedPaise'))} sub="Schedule II, posted" icon={Calculator} />
-        <StatTile label="Net block" value={formatINRCompact(sum('netPaise'))} sub="What the balance sheet carries" icon={Landmark} />
+        <StatTile label={canadian ? 'Cost' : 'Gross block'} value={formatINRCompact(sum('costPaise'))} sub={`${live.length} asset(s)`} icon={Building2} />
+        <StatTile label="Depreciation to date" value={formatINRCompact(sum('accumulatedPaise'))} sub={canadian ? 'Book depreciation, posted' : 'Schedule II, posted'} icon={Calculator} />
+        <StatTile label={canadian ? 'Net book value' : 'Net block'} value={formatINRCompact(sum('netPaise'))} sub="What the balance sheet carries" icon={Landmark} />
         <StatTile label="Needs attention" value={String(flagged)} sub="Insurance, AMC or verification" tone={flagged ? 'warning' : 'default'} />
       </div>
       <div className="flex justify-end">
@@ -207,7 +213,7 @@ function Depreciation({ canEdit, onChanged }: { canEdit: boolean; onChanged: () 
     setBusy(true);
     try {
       const r = await fixedAssets.act<{ totalPaise: number; from: string }>({ action: 'run', branchId, to });
-      toast.success(r.totalPaise ? `Depreciation of ₹${(r.totalPaise / 100).toLocaleString('en-IN')} posted, ${r.from} to ${to}` : 'Nothing to depreciate in that period');
+      toast.success(r.totalPaise ? `Depreciation of ${currencySymbol()}${(r.totalPaise / 100).toLocaleString(moneyLocale().locale)} posted, ${r.from} to ${to}` : 'Nothing to depreciate in that period');
       void state.refetch(); void preview.refetch(); onChanged();
     } catch (e) {
       toast.error('Not run', { description: err(e) });
@@ -427,13 +433,15 @@ function ItBook({ canEdit, classes }: { canEdit: boolean; classes: AssetClassRow
 }
 
 function Classes({ classes, canEdit, canDelete, onChanged }: { classes: AssetClassRow[]; canEdit: boolean; canDelete: boolean; onChanged: () => void }) {
+  const canadian = useCanadian();
   const [editing, setEditing] = useState<AssetClassRow | 'new' | null>(null);
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <p className="max-w-prose text-xs leading-relaxed text-muted-foreground">
-          A class sets the ledger an asset sits in, its Schedule II useful life and method, and its Income-tax block and
-          rate. An asset can override the life and residual value for itself.
+          {canadian
+            ? 'A class sets the ledger an asset sits in, its useful life and depreciation method for the books, and its CCA class and rate for the T2. An asset can override the life and residual value for itself.'
+            : 'A class sets the ledger an asset sits in, its Schedule II useful life and method, and its Income-tax block and rate. An asset can override the life and residual value for itself.'}
         </p>
         {canEdit && <Button size="sm" variant="outline" className="gap-1.5" onClick={() => setEditing('new')}><Plus className="size-4" /> Class</Button>}
       </div>
@@ -442,8 +450,8 @@ function Classes({ classes, canEdit, canDelete, onChanged }: { classes: AssetCla
           <tr className="border-b bg-muted/50">
             <th className={`${th} text-left`}>Class</th>
             <th className={`${th} text-left`}>Ledger</th>
-            <th className={`${th} text-left`}>Companies Act</th>
-            <th className={`${th} text-left`}>Income-tax block</th>
+            <th className={`${th} text-left`}>{canadian ? 'Book depreciation' : 'Companies Act'}</th>
+            <th className={`${th} text-left`}>{canadian ? 'CCA class' : 'Income-tax block'}</th>
             <th className={`${th} w-[150px] text-right`}>Actions</th>
           </tr>
         </thead>

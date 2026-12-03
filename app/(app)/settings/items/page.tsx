@@ -38,14 +38,26 @@ const NOTE: Record<HsnDigits, string> = {
 
 export default function ItemSettingsPage() {
   const state = useApi(() => api.get<{ hsn: { digits: HsnDigits } }>('/api/settings/policies'), []);
+  // HSN codes are India's: a Canadian company's items carry none (their tax comes from the province).
+  const canadian = useAppStore((st) => st.org?.country) === 'CA';
   return (
     <div className="-mx-6 -mb-6 -mt-5 flex min-h-[calc(100vh-75px)]" data-slot="settings-frame">
       <SettingsNav href="/settings/items" />
       <div className="settings-page min-w-0 flex-1 space-y-5 px-6 pb-6 pt-5">
-        <PageHeader title="Items" description="HSN Code or SAC: how many digits every code on your items and invoices must have." />
-        <AsyncPage state={state}>
-          {(d) => <HsnSetting digits={d.hsn?.digits ?? 4} onSaved={() => void state.refetch()} />}
-        </AsyncPage>
+        <PageHeader title="Items" description={canadian ? 'How an item is taxed in a Canadian company.' : 'HSN Code or SAC: how many digits every code on your items and invoices must have.'} />
+        {canadian ? (
+          <Card className="max-w-3xl space-y-2 p-5 text-[13px]" data-slot="items-canada">
+            <p className="font-semibold">No HSN or SAC codes in Canada</p>
+            <p className="text-muted-foreground">
+              An item says only whether it is taxable, zero-rated or exempt, and whether a provincial sales tax reaches it (PST-exempt).
+              The rate on each line comes from the province the supply is made in and the document&apos;s date (Settings → Tax Rates).
+            </p>
+          </Card>
+        ) : (
+          <AsyncPage state={state}>
+            {(d) => <HsnSetting digits={d.hsn?.digits ?? 4} onSaved={() => void state.refetch()} />}
+          </AsyncPage>
+        )}
       </div>
     </div>
   );

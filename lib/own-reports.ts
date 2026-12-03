@@ -60,6 +60,9 @@ const COMPANY_WIDE_SCREENS: string[] = [
   '/accountant/audit-trail', '/accountant/integration-check', '/accountant/year-end',
   '/purchases/duplicate-bills', '/purchases/payment-batches', '/purchases/msme-tracker',
   '/sales/overdue-interest',
+  '/accountant/leases', '/accountant/revenue-recognition', '/sales-tax', '/tax-returns',
+  '/contracts', '/accountant/asset-maintenance', '/franchise', '/crm',
+  '/accountant/fintrac', '/accountant/audit-review', '/sales/pad',
   '/settings/backups',
 ];
 

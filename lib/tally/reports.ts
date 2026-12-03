@@ -43,6 +43,7 @@
 import Papa from 'papaparse';
 import { tag, unescapeXml, type TallyLedger, type TallyMasters, type TallyStockItem } from './xml';
 import { unitOfFormat, type StyledCell } from './xlsx';
+import { currencySymbol, moneyLocale } from '../money';
 
 export type ReportKind =
   | 'trial-balance' | 'stock-summary' | 'bills-receivable' | 'bills-payable'
@@ -348,7 +349,7 @@ const emptyMasters = (): TallyMasters => ({ groups: new Map(), ledgers: [], stoc
 const blankLedger = (name: string, parent: string, balancePaise: number): TallyLedger => ({
   name, parent, balancePaise, gstin: null, pan: null, stateName: null, email: null, phone: null, address: null, pincode: null, creditDays: null, bills: [],
 });
-const rupeeText = (p: number) => `₹${(Math.abs(p) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const rupeeText = (p: number) => `${currencySymbol()}${(Math.abs(p) / 100).toLocaleString(moneyLocale().locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 function base(kind: ReportKind, label: string, format: ReportFormat, company: string | null, asAt: string | null): TallyReport {
   return {

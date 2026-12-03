@@ -35,7 +35,7 @@ import { cn } from '@/lib/utils';
 import { useDocumentTitle } from '@/lib/use-document-title';
 
 type Part = 'budget' | 'actual' | 'variance' | 'pct';
-const PART_LABEL: Record<Part, string> = { budget: 'Budget', actual: 'Actual', variance: 'Variance ₹', pct: 'Variance %' };
+const PART_LABEL: Record<Part, string> = { budget: 'Budget', actual: 'Actual', variance: 'Variance', pct: 'Variance %' };
 const COLUMN_LABEL: Record<BudgetColumnMode, string> = { month: 'Month', quarter: 'Quarter', half: 'Half year', year: 'Year' };
 const todayIst = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
 const fmtPct = (c: BudgetVarianceCell) => (c.variancePct === null ? '—' : `${c.variancePct > 0 ? '+' : ''}${c.variancePct.toFixed(1)}%`);

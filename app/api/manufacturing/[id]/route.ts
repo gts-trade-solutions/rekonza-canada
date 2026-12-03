@@ -4,6 +4,7 @@ import { route, body, idParam, asId } from '@/lib/server/http';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import { assertOwnedRow } from '@/lib/server/own-guard';
 import { deleteProduction, productionForEdit, updateProduction } from '@/lib/server/services/stock-changes';
+import { currencySymbol, moneyLocale } from '@/lib/money';
 
 // Edit and Delete on one production run (services/stock-changes.ts).
 
@@ -32,7 +33,7 @@ export const PUT = route(
       const r = await updateProduction(trx, orgId, user.userId, id, input);
       await logAudit({
         trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'update', targetType: 'production', targetId: id, targetLabel: r.number,
-        detail: `Edited ${r.number}: ${input.qty} made at ₹${(r.costPaise / 100).toLocaleString('en-IN')}`, payload: { before: r.before, after: r.after }, ...auditMeta(req),
+        detail: `Edited ${r.number}: ${input.qty} made at ${currencySymbol()}${(r.costPaise / 100).toLocaleString(moneyLocale().locale)}`, payload: { before: r.before, after: r.after }, ...auditMeta(req),
       });
       return { id: asId(id), number: r.number, costPaise: r.costPaise, unitCostPaise: r.unitCostPaise, warnings: r.warnings };
     });

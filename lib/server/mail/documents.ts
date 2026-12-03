@@ -23,8 +23,9 @@ import { markInvoiceSent } from '../services/sales';
 import { partyStatement, type StatementSide } from '../reports/party-statement';
 import { documentRecipients, mailStatus, sendMail, siteUrl } from './mailer';
 import { renderEmail, type DocumentEmailKind } from './templates';
+import { currencySymbol, moneyLocale } from '../../money';
 
-const inr = (paise: number) => `₹${(paise / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const inr = (paise: number) => `${currencySymbol()}${(paise / 100).toLocaleString(moneyLocale().locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const dmy = (iso: string) => new Date(`${iso.slice(0, 10)}T00:00:00Z`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' });
 
 async function sender(ex: Executor, orgId: number) {

@@ -17,6 +17,7 @@ import { nextRunFrom } from './fixed-assets';
 import { openingSummary } from './opening-balances';
 import { CODE } from '../ledger/chart-of-accounts';
 import { rule37 } from '../gst/itc-reversals';
+import { currencySymbol, moneyLocale } from '../../money';
 
 export interface CloseCheck {
   id: string;
@@ -109,7 +110,7 @@ export async function closeChecks(
   checks.push({
     id: 'suspense', label: 'Suspense account cleared',
     detail: suspense
-      ? `₹${(Math.abs(suspense) / 100).toLocaleString('en-IN')} is still in Suspense. Move each entry to the ledger it belongs in.`
+      ? `${currencySymbol()}${(Math.abs(suspense) / 100).toLocaleString(moneyLocale().locale)} is still in Suspense. Move each entry to the ledger it belongs in.`
       : 'Nothing is parked in Suspense.',
     count: suspense ? 1 : 0, href: '/reports/trial-balance', blocking: !!opts.yearEnd,
   });
@@ -131,7 +132,7 @@ export async function closeChecks(
     checks.push({
       id: 'openings', label: 'Opening balances agree',
       detail: openings.differencePaise
-        ? `A difference of ₹${(Math.abs(openings.differencePaise) / 100).toLocaleString('en-IN')} is still in Opening Balance Equity.`
+        ? `A difference of ${currencySymbol()}${(Math.abs(openings.differencePaise) / 100).toLocaleString(moneyLocale().locale)} is still in Opening Balance Equity.`
         : 'Opening Balance Equity holds only the opening stock.',
       count: openings.differencePaise ? 1 : 0, href: '/accountant/opening-balances', blocking: false,
     });

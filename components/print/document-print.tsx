@@ -21,6 +21,8 @@ import { useDocumentTitle } from '@/lib/use-document-title';
 import type { PrintDoc, PrintKind, PrintParty } from '@/lib/print-doc';
 import { layoutFor } from '@/lib/print-template';
 import { addressLines, placeName, SheetLang, taxRows, zohoWords, ZohoSheet, type Ribbon, type SheetModel, type SheetParty } from '@/components/print/zoho-sheet';
+import { useAppStore } from '@/lib/store';
+import { isProvince } from '@/lib/tax/canada';
 
 /** Where each kind is listed: the way back from its printed copy. */
 export const LIST_PATH: Record<PrintKind, string> = {
@@ -104,7 +106,8 @@ const NUMBER_LABEL: Record<PrintKind, string> = {
   'vendor-credit': 'Vendor Credit#', 'payment-made': 'Payment#', bill: 'Bill#',
 };
 
-const TAXES = /^(CGST|SGST|UTGST|IGST|Cess)$/;
+// India's taxes, and Canada's (migration 140): GST, HST and the provinces' PST, RST and QST.
+const TAXES = /^(CGST|SGST|UTGST|IGST|Cess|GST|HST|PST|RST|QST|PST\/QST)$/;
 
 /** "Quote date" → "Quote Date", as Zoho capitalises its labels. */
 const titled = (s: string) => s.replace(/(^|\s)([a-z])/g, (_, a: string, b: string) => a + b.toUpperCase());
@@ -126,6 +129,10 @@ function afterRows(doc: PrintDoc) {
 /** The document, read into the shape every Zoho template prints. */
 export function documentModel(doc: PrintDoc, copyLabel: string | null): SheetModel {
   const stateTax = stateTaxLabel(doc.placeOfSupply ?? '');
+  // A Canadian document (migration 140): its place of supply is a province (two letters) or Outside Canada.
+  // The document says so itself, for the customer portal and a shared link, where no company is signed in.
+  const canadianDoc = (doc.country ?? useAppStore.getState().org?.country) === 'CA';
+  const ca = canadianDoc && doc.placeOfSupply && isProvince(doc.placeOfSupply) ? { province: doc.placeOfSupply, date: doc.date } : null;
   // The number has its own place on every template; the rest are the details beside the parties.
   const facts = doc.facts.filter((f) => !(/\bno\.$/i.test(f.label) && f.value === doc.number)).map((f) => ({ label: titled(f.label), value: f.value }));
   const first = doc.totals[0];
@@ -153,7 +160,7 @@ export function documentModel(doc: PrintDoc, copyLabel: string | null): SheetMod
       gstin: doc.seller.gstin ?? null,
       extra: [
         ...(doc.seller.tradeName ? [`Trading as ${doc.seller.tradeName}`] : []),
-        ...(doc.seller.pan ? [`PAN ${doc.seller.pan}`] : []),
+        ...(doc.seller.pan && !canadianDoc ? [`PAN ${doc.seller.pan}`] : []),
         ...(doc.seller.phone || doc.seller.email ? [[doc.seller.phone, doc.seller.email].filter(Boolean).join(' · ')] : []),
       ],
     },
@@ -162,8 +169,11 @@ export function documentModel(doc: PrintDoc, copyLabel: string | null): SheetMod
     facts: [...facts, ...(doc.placeOfSupply ? [{ label: 'Place Of Supply', value: placeName(doc.placeOfSupply) }] : [])],
     balance: balanceRow && balanceRow.label === 'Balance Due' ? balanceRow : null,
     date: day(doc.date),
-    taxColumns: doc.taxColumns,
+    taxColumns: canadianDoc ? 'none' : doc.taxColumns,
     stateTax,
+    taxIdLabel: canadianDoc ? 'GST/HST No.' : 'GSTIN',
+    // A Canadian company's books are in dollars: its documents print $ and group by thousands.
+    currency: canadianDoc ? 'CAD' : null,
     lines: doc.lines.map((l) => ({
       name: l.description ?? '—', description: null, hsn: l.hsnSac, qty: l.qty, unit: l.uqc, ratePaise: l.ratePaise,
       discountPct: l.discountPct, taxablePaise: l.taxablePaise, gstRatePct: l.gstRatePct, cgstPaise: l.cgstPaise,
@@ -172,8 +182,8 @@ export function documentModel(doc: PrintDoc, copyLabel: string | null): SheetMod
     subTotalPaise: hasSub ? first.paise : doc.lines.length ? doc.lines.reduce((s, l) => s + l.taxablePaise, 0) : null,
     // Each tax by its rate, from the lines, as on the invoice; what the lines cannot tell (round off) as given.
     totals: [
-      ...(doc.lines.length && doc.taxColumns !== 'none'
-        ? taxRows(doc.lines, doc.taxColumns === 'split', doc.taxColumns === 'integrated', stateTax)
+      ...(doc.lines.length && (doc.taxColumns !== 'none' || ca)
+        ? taxRows(doc.lines, doc.taxColumns === 'split', doc.taxColumns === 'integrated', stateTax, ca)
         : rest.filter((r) => TAXES.test(r.label)).map((r) => ({ label: r.label === 'SGST' ? stateTax : r.label, paise: r.paise }))),
       ...rest.filter((r) => !TAXES.test(r.label)).map((r) => ({ label: r.label === 'Round off' ? 'Round Off' : titled(r.label), paise: r.paise })),
     ],
@@ -181,7 +191,7 @@ export function documentModel(doc: PrintDoc, copyLabel: string | null): SheetMod
     totalPaise: doc.totalPaise,
     after,
     balanceRow,
-    words: zohoWords(doc.totalPaise),
+    words: canadianDoc ? null : zohoWords(doc.totalPaise),
     notes: doc.notes,
     terms: doc.terms,
     payment: null,

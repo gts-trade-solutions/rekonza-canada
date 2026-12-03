@@ -17,6 +17,7 @@ import { toPaiseFromSql, toSqlFromPaise } from '../money-sql';
 import { badRequest, notFound } from '../http';
 import { postEntry, reverseEntry } from '../ledger/posting';
 import { CODE, accountIds, requireAccount } from '../ledger/chart-of-accounts';
+import { currencySymbol, moneyLocale } from '../../money';
 
 export interface CashBookLine {
   entryId: string; entryNo: number; memo: string | null; sourceType: string; party: string | null;
@@ -117,7 +118,7 @@ export async function countCash(
   const acct = await accountOf(trx, orgId, o.bankAccountId);
   if (acct.kind !== 'cash') throw badRequest('Only a cash account can be counted.');
   const counted = Object.entries(o.pieces).reduce((t, [d, n]) => {
-    if (!DENOMINATIONS.includes(Number(d) as never) || !Number.isInteger(n) || n < 0) throw badRequest(`₹${d} × ${n} is not a count.`);
+    if (!DENOMINATIONS.includes(Number(d) as never) || !Number.isInteger(n) || n < 0) throw badRequest(`${currencySymbol()}${d} × ${n} is not a count.`);
     return t + Number(d) * 100 * n;
   }, 0);
   const book = await balanceOn(trx, orgId, acct.ledger_account_id, nextDay(o.date));
@@ -136,7 +137,7 @@ export async function countCash(
     const shortExcess = requireAccount(acc, CODE.CASH_SHORT_EXCESS);
     const entry = await postEntry(trx, {
       orgId, branchId: branch, date: o.date, userId, module: 'banking', sourceType: 'cash_count', sourceId: id,
-      memo: `${acct.name} counted: ${difference > 0 ? 'excess' : 'short'} of ₹${(Math.abs(difference) / 100).toLocaleString('en-IN')}${o.note ? ` — ${o.note}` : ''}`,
+      memo: `${acct.name} counted: ${difference > 0 ? 'excess' : 'short'} of ${currencySymbol()}${(Math.abs(difference) / 100).toLocaleString(moneyLocale().locale)}${o.note ? ` — ${o.note}` : ''}`,
       lines: difference > 0
         ? [{ accountId: acct.ledger_account_id, debit: difference }, { accountId: shortExcess, credit: difference }]
         : [{ accountId: shortExcess, debit: -difference }, { accountId: acct.ledger_account_id, credit: -difference }],

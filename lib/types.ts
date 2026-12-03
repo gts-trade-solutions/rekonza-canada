@@ -51,7 +51,13 @@ export interface Org {
   fiscalYearLabel: string; // 'FY 2026-27'
   fiscalYearStart: string; // '2026-04-01'
   fiscalYearEnd: string; // '2027-03-31'
-  baseCurrency: 'INR';
+  baseCurrency: string;
+  /** India or Canada (migration 140): which taxes, currency and screens the company has. */
+  country?: 'IN' | 'CA';
+  /** Canada: the provinces whose PST/RST/QST it is registered to collect, with its number there. */
+  provincialRegistrations?: Record<string, string>;
+  /** Its GST (India) or GST/HST (Canada) return period. */
+  filingFrequency?: 'monthly' | 'quarterly' | 'annual';
   address: string;
   email: string;
   phone: string;
@@ -178,6 +184,8 @@ export interface Contact {
   country?: string | null;
   /** What a customer buys: its documents offer only those items. */
   supplies?: 'goods' | 'service' | 'both';
+  /** A Canadian marketplace customer that collects the provincial sales tax, or all of it, itself (migration 147). */
+  caMarketplaceCollects?: 'provincial' | 'all' | 'by_law' | null;
   customerDeductsTds?: boolean; // customers who deduct TDS on our invoices
   openingBalance: Paise; // +ve: they owe us / we owe them per kind
   portalEnabled?: boolean;
@@ -210,6 +218,8 @@ export interface Item {
   purchasePricePaise: Paise;
   gstRatePct: number; // 0 | 5 | 12 | 18 | 28
   taxPref: TaxPref;
+  /** Canada: no provincial sales tax (BC PST, MB RST, SK PST) reaches it. */
+  pstExempt?: boolean;
   saleAccountId: string;
   purchaseAccountId: string;
   description?: string;
@@ -265,7 +275,12 @@ export type SupplyType =
   | 'export_lut'
   | 'export_with_tax'
   | 'sez'
-  | 'nil_or_exempt';
+  | 'nil_or_exempt'
+  // A Canadian company (migration 140, lib/tax/canada.ts): a supply made in
+  // Canada, taxed by the province it is made in (GST, HST, PST or QST), and
+  // one to someone outside Canada, zero-rated.
+  | 'ca_domestic'
+  | 'ca_export';
 
 export type InvoiceStatus =
   | 'draft'

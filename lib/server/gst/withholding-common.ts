@@ -30,6 +30,7 @@ import { CODE, accountIds, requireAccount } from '../ledger/chart-of-accounts';
 import { bankLineMatched, plain, recordDeletion, reverseForChange } from '../services/doc-delete';
 import { monthLabel } from '../../date-range';
 import { headsTotal, withholdingDueDate, type WithholdingHeads } from '../../gst/withholding';
+import { currencySymbol } from '../../money';
 
 export type WithholdingReturn = 'GSTR7' | 'GSTR8';
 export const FILING_KEY: Record<WithholdingReturn, 'gstr7' | 'gstr8'> = { GSTR7: 'gstr7', GSTR8: 'gstr8' };
@@ -238,7 +239,7 @@ async function refuseOverpay(trx: Trx, orgId: number, input: WithholdingPaymentI
   const owed = await liability(trx, orgId, input.period);
   for (const [k, name] of [['igstPaise', 'IGST'], ['cgstPaise', 'CGST'], ['sgstPaise', 'SGST']] as const) {
     if (input[k] > Math.max(0, owed[k])) {
-      throw badRequest(`${name} paid (₹${(input[k] / 100).toFixed(2)}) is more than the ₹${(Math.max(0, owed[k]) / 100).toFixed(2)} withheld in ${monthLabel(input.period)}.`);
+      throw badRequest(`${name} paid (${currencySymbol()}${(input[k] / 100).toFixed(2)}) is more than the ${currencySymbol()}${(Math.max(0, owed[k]) / 100).toFixed(2)} withheld in ${monthLabel(input.period)}.`);
     }
   }
 }

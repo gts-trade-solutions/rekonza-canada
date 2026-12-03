@@ -56,6 +56,7 @@ import type {
   TaxHeads, ByCreditType, HsnSummaryRow, Table9Row, Gstr9Inputs, Table15Key, Table15Amounts, TieOutLine, Gstr9,
 } from '../../gst/gstr9-types';
 import { TABLE15_KEYS } from '../../gst/gstr9-types';
+import { currencySymbol } from '../../money';
 
 // ── Arithmetic on heads ──────────────────────────────────────────────────────
 
@@ -778,7 +779,7 @@ export async function gstr9(ex: Executor, orgId: number, startYear: number, bran
     cgst: { payablePaise: feeHalf, paidPaise: inputs.lateFeePaid.cgstPaise },
     sgst: { payablePaise: feeHalf, paidPaise: inputs.lateFeePaid.sgstPaise },
     basis: daysLate > 0
-      ? `${daysLate} day${daysLate === 1 ? '' : 's'} after the due date of ${dueDate}: ₹${(perDayHalf * 2) / 100} a day (half CGST, half SGST), capped at ${above20 ? '0.5%' : '0.04%'} of the turnover in the state. The portal works out the final figure when the return is filed.`
+      ? `${daysLate} day${daysLate === 1 ? '' : 's'} after the due date of ${dueDate}: ${currencySymbol()}${(perDayHalf * 2) / 100} a day (half CGST, half SGST), capped at ${above20 ? '0.5%' : '0.04%'} of the turnover in the state. The portal works out the final figure when the return is filed.`
       : `Due by ${dueDate}. Filed by then, no late fee is payable.`,
   };
 

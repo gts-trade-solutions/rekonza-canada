@@ -50,6 +50,8 @@ export const GET = route(async ({ user }) => {
       aatoAbove5Cr: !!org.aato_above_5cr,
       fiscalYearStartMonth: org.fiscal_year_start_month,
       baseCurrency: org.base_currency,
+      // India or Canada (migration 140): which taxes, screens and returns the company has.
+      country: org.country === 'CA' ? 'CA' : 'IN',
       address: org.address,
       email: org.email,
       phone: org.phone,

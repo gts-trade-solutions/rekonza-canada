@@ -2,6 +2,7 @@
 // the same secondary line for the same entity type.
 
 import type { ComboboxOption } from '@/components/ui/combobox';
+import { OUTSIDE_CANADA, PROVINCES } from './tax/canada';
 import type { AppState } from './store';
 import { formatINR } from './money';
 import { GST_STATES, stateName } from './tax/gst';
@@ -114,7 +115,14 @@ export function userOptions(s: AppState): ComboboxOption[] {
 }
 
 /** All 37 GST state codes — used for Place of Supply. */
-export function stateOptions(): ComboboxOption[] {
+/** The places a supply can be made in: Indian states, or for a Canadian company (country CA) its provinces and Outside Canada. */
+export function stateOptions(country?: string | null): ComboboxOption[] {
+  if (country === 'CA') {
+    return [
+      ...PROVINCES.map((p) => ({ value: p.code, label: p.name, sublabel: p.code })),
+      { value: OUTSIDE_CANADA, label: 'Outside Canada', sublabel: 'Export, zero-rated' },
+    ];
+  }
   return Object.entries(GST_STATES).map(([code, name]) => ({
     value: code,
     label: name,

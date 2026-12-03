@@ -26,8 +26,12 @@ import { Combobox } from '@/components/ui/combobox';
 import { auth, ApiError } from '@/lib/api/client';
 import { BRAND, Logo } from '@/components/brand/logo';
 import { GST_STATES, isValidGstin } from '@/lib/tax/gst';
+import { businessNumberProblem, PROVINCES } from '@/lib/tax/canada';
 import { cn } from '@/lib/utils';
 import { GstinLookupButton, GstinNumberOnlyNote, type GstinDetails } from '@/components/gst/gstn-portal';
+
+/** A Canadian business picks its province (migration 140). */
+const PROVINCE_OPTIONS = PROVINCES.map((p) => ({ value: p.code, label: p.name, sublabel: p.code }));
 
 const STATE_OPTIONS = Object.entries(GST_STATES)
   .filter(([code]) => code !== '96')
@@ -45,6 +49,11 @@ function passwordChecks(v: string) {
 
 export default function RegisterPage() {
   const [businessName, setBusinessName] = useState('');
+  // India, or Canada: the country decides the taxes, the currency and the screens.
+  const [country, setCountry] = useState<'IN' | 'CA'>('IN');
+  const canadian = country === 'CA';
+  const [businessNumber, setBusinessNumber] = useState('');
+  const bnProblem = canadian ? businessNumberProblem(businessNumber) : null;
   const [stateCode, setStateCode] = useState('');
   const [gstin, setGstin] = useState('');
   const [lookup, setLookup] = useState<GstinDetails | null>(null);
@@ -81,7 +90,7 @@ export default function RegisterPage() {
     name.trim().length >= 2 &&
     email.includes('@') &&
     passwordOk &&
-    (!gstin.trim() || gstinNote?.ok === true);
+    (canadian ? !bnProblem : !gstin.trim() || gstinNote?.ok === true);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -91,7 +100,10 @@ export default function RegisterPage() {
       await auth.register({
         businessName: businessName.trim(),
         stateCode,
-        gstin: gstin.trim().toUpperCase() || undefined,
+        country,
+        ...(canadian
+          ? { businessNumber: businessNumber.trim().toUpperCase().replace(/\s/g, '') || undefined }
+          : { gstin: gstin.trim().toUpperCase() || undefined }),
         name: name.trim(),
         email: email.trim().toLowerCase(),
         phone: phone.trim() || undefined,
@@ -146,23 +158,48 @@ export default function RegisterPage() {
                   />
                 </div>
 
+                <div className="space-y-1.5" data-slot="register-country">
+                  <Label>Country</Label>
+                  <div className="flex gap-4 text-sm">
+                    {([['IN', 'India — GST, rupees'], ['CA', 'Canada — GST/HST, PST, QST, Canadian dollars']] as const).map(([c, label]) => (
+                      <label key={c} className="flex cursor-pointer items-center gap-2">
+                        <input type="radio" name="country" checked={country === c} disabled={busy} data-slot={`register-country-${c}`}
+                          onChange={() => { setCountry(c); setStateCode(''); }} />
+                        {label}
+                      </label>
+                    ))}
+                  </div>
+                </div>
+
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div className="space-y-1.5">
-                    <Label htmlFor="stateCode">State of registration</Label>
+                    <Label htmlFor="stateCode">{canadian ? 'Province or territory' : 'State of registration'}</Label>
                     <Combobox
-                      options={STATE_OPTIONS}
+                      options={canadian ? PROVINCE_OPTIONS : STATE_OPTIONS}
                       value={stateCode}
                       onChange={setStateCode}
-                      placeholder="Select a state"
-                      searchPlaceholder="Search states"
+                      placeholder={canadian ? 'Select a province' : 'Select a state'}
+                      searchPlaceholder={canadian ? 'Search provinces' : 'Search states'}
                       showAvatar={false}
                     />
                     <p className="text-xs text-muted-foreground">
-                      Decides whether a sale is CGST+SGST or IGST.
+                      {canadian ? 'Decides your own HST or GST and PST/QST, and where your purchases are taxed.' : 'Decides whether a sale is CGST+SGST or IGST.'}
                     </p>
                   </div>
+                  {canadian && (
+                    <div className="space-y-1.5">
+                      <Label htmlFor="businessNumber">
+                        GST/HST number <span className="font-normal text-muted-foreground">— optional</span>
+                      </Label>
+                      <Input id="businessNumber" value={businessNumber} placeholder="123456789RT0001" className="font-mono uppercase" disabled={busy}
+                        onChange={(e) => setBusinessNumber(e.target.value.toUpperCase().slice(0, 17))} data-slot="register-bn" />
+                      <p className={cn('text-xs', bnProblem ? 'text-destructive' : 'text-muted-foreground')}>
+                        {bnProblem ?? 'Leave blank if you are not registered for the GST/HST yet (a small supplier).'}
+                      </p>
+                    </div>
+                  )}
 
-                  <div className="space-y-1.5">
+                  {!canadian && <div className="space-y-1.5">
                     <Label htmlFor="gstin">
                       GSTIN <span className="font-normal text-muted-foreground">— optional</span>
                     </Label>
@@ -202,7 +239,7 @@ export default function RegisterPage() {
                         Leave blank if you are not registered yet.
                       </p>
                     )}
-                  </div>
+                  </div>}
                 </div>
               </div>
 

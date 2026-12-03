@@ -16,6 +16,7 @@
 import { Package, Wrench } from 'lucide-react';
 import type { SupplyKind } from '@/lib/types';
 import { cn } from '@/lib/utils';
+import { useAppStore } from '@/lib/store';
 
 const OPTIONS = [
   { key: 'goods' as const, label: 'Goods', icon: Package, hint: 'HSN codes' },
@@ -31,6 +32,8 @@ export function SupplyKindPicker({
   onChange: (v: SupplyKind) => void;
   disabled?: boolean;
 }) {
+  // A Canadian company (migration 140) has no HSN or SAC.
+  const canadian = useAppStore((st) => st.org?.country) === 'CA';
   const on = (k: 'goods' | 'service') => value === 'both' || value === k;
 
   const toggle = (k: 'goods' | 'service') => {
@@ -72,7 +75,9 @@ export function SupplyKindPicker({
         ))}
       </div>
       <p className="text-xs text-muted-foreground">
-        {value === 'both'
+        {canadian
+          ? value === 'both' ? 'Goods and services are both offered on the lines below.' : value === 'goods' ? 'Only goods are offered on the lines below.' : 'Only services are offered on the lines below.'
+          : value === 'both'
           ? 'Both HSN and SAC codes are available on the lines below.'
           : value === 'goods'
             ? 'Lines may use HSN codes only.'

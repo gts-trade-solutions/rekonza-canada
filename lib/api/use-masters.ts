@@ -31,6 +31,16 @@ import { useEffect, useState } from 'react';
 import { api } from './client';
 import { useAppStore } from '@/lib/store';
 import type { Account, BankAccount, Contact, HsnCode, Item, Org, TradeSettings, User } from '@/lib/types';
+import { moneyLocaleFor, setMoneyLocale, type MoneyLocale } from '@/lib/money';
+
+const MONEY_KEY = 'rk-money';
+// The last company's currency, until this one's settings arrive.
+if (typeof window !== 'undefined') {
+  try {
+    const kept = JSON.parse(localStorage.getItem(MONEY_KEY) ?? 'null') as MoneyLocale | null;
+    if (kept?.currency && kept.locale) setMoneyLocale(kept);
+  } catch { /* nothing kept */ }
+}
 
 interface MastersResponse {
   org: {
@@ -40,6 +50,7 @@ interface MastersResponse {
     baseCurrency: string; address: string | null; email: string | null;
     phone: string | null; isDemo: boolean;
     trade?: TradeSettings;
+    country?: 'IN' | 'CA'; provincialRegistrations?: Record<string, string>; filingFrequency?: 'monthly' | 'quarterly' | 'annual';
   } | null;
   contacts: {
     id: string; kind: 'customer' | 'vendor' | 'both'; displayName: string;
@@ -51,7 +62,7 @@ interface MastersResponse {
   items: {
     id: string; kind: 'goods' | 'service'; name: string; sku: string | null;
     hsnSac: string | null; uqc: string; salePricePaise: number;
-    purchasePricePaise: number; gstRatePct: number; taxPref: string;
+    purchasePricePaise: number; gstRatePct: number; taxPref: string; pstExempt?: boolean;
     trackInventory?: boolean; trackBatches?: boolean; trackSerials?: boolean;
     altUqc?: string | null; altFactor?: number | null; mrpPaise?: number | null;
     origin?: 'local' | 'imported';
@@ -125,6 +136,15 @@ export function useMasters(): {
       .then((m) => {
         if (cancelled) return;
 
+        // Amounts on every screen in the company's own currency (lib/money.ts),
+        // set before the store changes so the first render after it is right;
+        // kept for the next visit so the screen does not start in rupees.
+        if (m.org) {
+          const money = moneyLocaleFor(m.org.baseCurrency);
+          setMoneyLocale(money);
+          try { localStorage.setItem(MONEY_KEY, JSON.stringify(money)); } catch { /* private mode */ }
+        }
+
         useAppStore.setState({
           org: m.org && {
             id: m.org.id,
@@ -135,7 +155,10 @@ export function useMasters(): {
             fiscalYearLabel: m.org.fiscalYearLabel,
             fiscalYearStart: m.org.fiscalYearStart,
             fiscalYearEnd: m.org.fiscalYearEnd,
-            baseCurrency: 'INR',
+            baseCurrency: m.org.baseCurrency || 'INR',
+            country: m.org.country ?? 'IN',
+            provincialRegistrations: m.org.provincialRegistrations ?? {},
+            filingFrequency: m.org.filingFrequency,
             address: m.org.address ?? '',
             email: m.org.email ?? '',
             phone: m.org.phone ?? '',
@@ -149,7 +172,7 @@ export function useMasters(): {
             companyName: c.displayName,
             gstin: c.gstin,
             gstTreatment: c.gstTreatment as Contact['gstTreatment'],
-            currency: c.currency ?? 'INR',
+            currency: c.currency ?? (m.org?.baseCurrency || 'INR'),
             pan: c.pan ?? null,
             stateCode: c.stateCode,
             email: c.email ?? '',
@@ -178,6 +201,7 @@ export function useMasters(): {
             purchasePricePaise: i.purchasePricePaise,
             gstRatePct: i.gstRatePct,
             taxPref: i.taxPref as Item['taxPref'],
+            pstExempt: !!i.pstExempt,
             trackInventory: !!i.trackInventory,
             trackBatches: !!i.trackBatches,
             trackSerials: !!i.trackSerials,

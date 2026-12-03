@@ -19,7 +19,7 @@ import { Money } from '@/components/shared/money';
 import { Field } from '@/components/shared/form-bits';
 import { api } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
-import { formatINR } from '@/lib/money';
+import { formatINR, currencySymbol } from '@/lib/money';
 
 type Method = 'quantity' | 'value' | 'manual';
 interface Goods { lineId: string; item: string; qty: number; uqc: string | null; valuePaise: number; landedPaise: number; unitCostPaise: number }
@@ -177,7 +177,7 @@ function AllocateDialog({ billId, data, onDone }: { billId: string; data: Data; 
                 </select>
               </Field>
               {method !== 'manual' && (
-                <Field label="Amount (₹)" hint={charge ? `Up to ${formatINR(charge.leftPaise)}` : undefined}>
+                <Field label={`Amount (${currencySymbol()})`} hint={charge ? `Up to ${formatINR(charge.leftPaise)}` : undefined}>
                   <Input type="number" step="0.01" min={0} value={amount} onChange={(e) => setAmount(e.target.value)} aria-label="Amount" />
                 </Field>
               )}

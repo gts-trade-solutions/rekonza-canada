@@ -18,12 +18,14 @@ import 'server-only';
 import type { Trx } from '../db';
 import type { Paise, SupplyType } from '../../types';
 import { computeLineTax, resolveSupplyType, sumTax, totalTaxPaise } from '../../tax/gst';
-import { roundToRupee } from '../../money';
 import { toPaiseFromSql, toSqlFromPaise } from '../money-sql';
 import { allocateNumber, postEntry, reverseEntry, type DraftLine } from '../ledger/posting';
 import { seriesFor } from './voucher-types';
 import { CODE, accountIds, requireAccount } from '../ledger/chart-of-accounts';
 import { costLines, type DocumentLineInput } from './lines';
+import { roundedTotal, taxProfile } from './tax-profile';
+import { provinceProblem } from './canada-supply';
+import { OUTSIDE_CANADA, caDefaultRate, caRateOptions } from '../../tax/canada';
 import { fyLabelFor } from './sales';
 import { ApiError, badRequest, conflict, notFound } from '../http';
 import { voidReason, voidStamp } from './void-reason';
@@ -60,6 +62,21 @@ async function vendorContext(
     .where('id', '=', vendorId).where('org_id', '=', orgId).executeTakeFirst();
   if (!vendor) throw notFound('That vendor does not exist.');
 
+  // A Canadian company buys at its own branch's province, at that province's
+  // taxes, from a registered vendor; a vendor abroad charges none (canada-supply.ts).
+  if ((await taxProfile(trx, orgId)).country === 'CA') {
+    const abroad = vendor.gst_treatment === 'overseas' || vendor.state_code === OUTSIDE_CANADA;
+    if (!abroad) {
+      const problem = provinceProblem(branch.state_code, 'The branch');
+      if (problem) throw badRequest(problem);
+    }
+    return {
+      vendorName: vendor.display_name,
+      placeOfSupply: abroad ? OUTSIDE_CANADA : branch.state_code,
+      supplyType: abroad ? 'ca_export' : vendor.gst_treatment === 'unregistered' ? 'nil_or_exempt' : 'ca_domestic',
+      isComposition: false,
+    };
+  }
   return {
     vendorName: vendor.display_name,
     placeOfSupply: branch.state_code,
@@ -109,8 +126,8 @@ export async function createPurchaseOrder(
 ): Promise<CreatedPurchaseDoc> {
   const ctx = await vendorContext(trx, orgId, input.branchId, input.vendorId);
   // Purchase prices, not sale prices — an unpriced line takes what we pay.
-  const costed = await costLines(trx, orgId, ctx.supplyType, input.lines, 'purchase_price', input.date);
-  const { rounded } = roundToRupee(costed.tax.taxablePaise + totalTaxPaise(costed.tax));
+  const costed = await costLines(trx, orgId, ctx.supplyType, input.lines, 'purchase_price', input.date, ctx.placeOfSupply);
+  const { rounded } = await roundedTotal(trx, orgId, costed.tax.taxablePaise + totalTaxPaise(costed.tax));
 
   const replace = opts.replace;
   const series = replace ? null : await seriesFor(trx, orgId, 'PO', input.voucherTypeId);
@@ -263,18 +280,24 @@ export async function createVendorCredit(
   if (!itemised.length && input.amountPaise <= 0) throw badRequest('A vendor credit needs an amount above zero, or goods sent back.');
 
   const ctx = await vendorContext(trx, orgId, input.branchId, input.vendorId);
+  // A Canadian credit is split by the province, as the bill it takes back was
+  // (GST, PST/QST or HST: lib/tax/canada.ts), at a rate charged there.
+  const province = ctx.supplyType === 'ca_domestic' ? ctx.placeOfSupply : null;
   const lineRows = itemised.length
-    ? await vendorCreditLines(trx, orgId, ctx.supplyType, ctx.isComposition, input, opts.replace?.id ?? null)
+    ? await vendorCreditLines(trx, orgId, ctx.supplyType, ctx.isComposition, input, opts.replace?.id ?? null, province)
     : [];
 
   // A composition dealer charges no GST, so there is none to reverse.
   const gstRatePct = ctx.isComposition ? 0 : (input.gstRatePct ?? 0);
+  if (province && !lineRows.length) caRateCheck(province, input.date, gstRatePct, 'The credit');
   const { tax } = computeLineTax({
     ratePaise: input.amountPaise,
     qty: 1,
     discountPct: 0,
     gstRatePct,
     supplyType: ctx.supplyType,
+    province,
+    date: input.date,
   });
   const totals = lineRows.length ? sumTax(lineRows.map((l) => l.tax)) : sumTax([tax]);
   const taxablePaise = lineRows.length ? lineRows.reduce((t, l) => t + l.taxable, 0) : input.amountPaise;
@@ -406,7 +429,20 @@ export async function createVendorCredit(
   // Only reverse credit that was actually claimed. On a blocked or reverse-
   // charge purchase the tax never went into the ITC pot, so taking it out would
   // create a credit balance from nothing.
-  if (input.itcClaimed !== false) {
+  const profile = await taxProfile(trx, orgId);
+  if (profile.country === 'CA') {
+    // As postBill claimed it: the GST and HST back out of the input tax
+    // credits when registered; the QST out of the input tax refunds when
+    // registered for it and bought in Quebec; a PST or RST was part of the
+    // cost, so it comes back out of the cost.
+    const recover = input.itcClaimed !== false && profile.gstRegistered;
+    const provRecovered = recover && ctx.placeOfSupply === 'QC' && !!profile.provincialRegistrations.QC;
+    const toCost = (recover ? 0 : totals.cgstPaise + totals.igstPaise) + (provRecovered ? 0 : totals.sgstPaise);
+    if (recover && totals.cgstPaise) lines.push({ accountId: requireAccount(acc, CODE.ITC_CGST), credit: totals.cgstPaise });
+    if (recover && totals.igstPaise) lines.push({ accountId: requireAccount(acc, CODE.ITC_IGST), credit: totals.igstPaise });
+    if (provRecovered && totals.sgstPaise) lines.push({ accountId: requireAccount(acc, CODE.ITC_SGST), credit: totals.sgstPaise });
+    if (toCost) lines.push({ accountId: requireAccount(acc, CODE.PURCHASES), credit: toCost });
+  } else if (input.itcClaimed !== false) {
     if (totals.cgstPaise) lines.push({ accountId: requireAccount(acc, CODE.ITC_CGST), credit: totals.cgstPaise });
     if (totals.sgstPaise) lines.push({ accountId: requireAccount(acc, CODE.ITC_SGST), credit: totals.sgstPaise });
     if (totals.igstPaise) lines.push({ accountId: requireAccount(acc, CODE.ITC_IGST), credit: totals.igstPaise });
@@ -472,6 +508,8 @@ interface VendorCreditLineRow {
  */
 async function vendorCreditLines(
   trx: Trx, orgId: number, supplyType: SupplyType, isComposition: boolean, input: CreateVendorCreditInput, exceptCreditId: number | null,
+  /** A Canadian credit (ca_domestic): the province its tax is split by. */
+  province: string | null = null,
 ): Promise<VendorCreditLineRow[]> {
   const out: VendorCreditLineRow[] = [];
   for (const [i, l] of (input.lines ?? []).filter((x) => Number(x.qty) > 0).entries()) {
@@ -506,12 +544,15 @@ async function vendorCreditLines(
     let tracked = false;
     let uqc: string | null = null;
     if (itemId) {
-      const it = await trx.selectFrom('items').select(['id', 'name', 'kind', 'track_inventory', 'purchase_price', 'gst_rate_pct', 'hsn_sac', 'uqc'])
+      const it = await trx.selectFrom('items').select(['id', 'name', 'kind', 'track_inventory', 'purchase_price', 'gst_rate_pct', 'hsn_sac', 'uqc', 'tax_pref', 'pst_exempt'])
         .where('id', '=', itemId).where('org_id', '=', orgId).executeTakeFirst();
       if (!it) throw badRequest(`Line ${n}: that item is not in your items.`);
       tracked = it.kind === 'goods' && !!it.track_inventory;
       rate ??= toPaiseFromSql(it.purchase_price);
-      gst ??= Number(it.gst_rate_pct);
+      // A Canadian item has no rate of its own: the province's, as a registered vendor there charges it (lines.ts).
+      gst ??= province
+        ? caDefaultRate({ province, date: input.date, taxPref: it.tax_pref ?? 'taxable', pstExempt: !!it.pst_exempt, gstRegistered: true, provincialRegistrations: { [province]: 'vendor' } })
+        : Number(it.gst_rate_pct);
       hsn ??= it.hsn_sac;
       description ??= it.name;
       uqc = it.uqc;
@@ -519,10 +560,18 @@ async function vendorCreditLines(
     if (!description) throw badRequest(`Line ${n}: give an item or a description.`);
     if (rate === null || rate < 0) throw badRequest(`Line ${n}: give the rate it is credited at.`);
     const g = isComposition ? 0 : (gst ?? input.gstRatePct ?? 0);
-    const t = computeLineTax({ ratePaise: rate, qty: Number(l.qty), discountPct: 0, gstRatePct: g, supplyType });
+    // A bill line's own rate was checked when the bill was entered; one typed here is checked now.
+    if (province && !l.billLineId) caRateCheck(province, input.date, g, `Line ${n}`);
+    const t = computeLineTax({ ratePaise: rate, qty: Number(l.qty), discountPct: 0, gstRatePct: g, supplyType, province, date: input.date });
     out.push({ itemId, billLineId: l.billLineId ?? null, description, hsnSac: hsn, uqc, qty: Number(l.qty), ratePaise: rate, gstRatePct: g, taxable: t.taxable, tax: t.tax, tracked });
   }
   return out;
+}
+
+/** A rate a Canadian credit can carry: one charged in the province on the date, as on a bill. */
+function caRateCheck(province: string, date: string, ratePct: number, what: string): void {
+  const options = caRateOptions(province, date).map((o) => o.ratePct);
+  if (!options.includes(ratePct)) throw badRequest(`${what}: ${ratePct}% is not a rate charged in ${province}. Choose one of ${options.join('%, ')}%.`);
 }
 
 /** Move a bill to 'paid' once nothing is left owing on it. */

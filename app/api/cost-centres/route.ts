@@ -14,14 +14,19 @@ const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 export const GET = route(async ({ orgId, role, req }) => {
   const q = query(req, z.object({ from: DATE.optional(), to: DATE.optional() }));
   const centres = await listCostCentres(db, orgId);
-  if (!q.from || !q.to) return { centres };
+  // Who can head a centre, for the person who sets them.
+  const people = hasPermission(role, 'accountant', 'edit')
+    ? (await db.selectFrom('users').select(['id', 'name']).where('org_id', '=', orgId).where('is_active', '=', 1).orderBy('name').execute()).map((u) => ({ id: String(u.id), name: u.name }))
+    : undefined;
+  if (!q.from || !q.to) return { centres, people };
   if (!hasPermission(role, 'reports.financial', 'view')) throw forbidden('Your role does not include the financial statements.');
-  return { centres, columns: await costCentrePnl(db, orgId, q.from, q.to) };
+  return { centres, people, columns: await costCentrePnl(db, orgId, q.from, q.to) };
 });
 
 const Input = z.object({
   id: z.union([z.string(), z.number()]).transform(Number).nullish(),
   code: z.string().max(20), name: z.string().max(100), category: z.string().max(60).nullish(), isActive: z.boolean().optional(),
+  headUserId: z.union([z.string(), z.number()]).transform((v) => (v === '' ? null : Number(v))).nullish(),
 });
 
 export const POST = route(

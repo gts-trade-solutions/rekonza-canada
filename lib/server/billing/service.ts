@@ -42,9 +42,10 @@ import {
   type RzpPayment, type RzpSubscription,
 } from './razorpay';
 import { grantCredits, prepareWallet, usageStats, walletView } from './wallet';
+import { RUPEE } from '../../money';
 
 const rupees = (paise: number) =>
-  `₹${(paise / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  `${RUPEE}${(paise / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 /** Subscriptions run this many cycles, then complete and can be renewed. */
 const TOTAL_CYCLES: Record<BillingPeriod, number> = { monthly: 60, yearly: 10 };

@@ -22,7 +22,8 @@ import { PageHeader } from '@/components/shared/page-header';
 import { downloadCsv, downloadJson } from '@/components/shared/report-shell';
 import { api, imports, type ImportResponse } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
-import { columnFor, IMPORT_KINDS, MAX_IMPORT_ROWS, TEMPLATES, templateCsv, templateSheets, type ImportKind } from '@/lib/imports/templates';
+import { CANADIAN_IMPORT_NOTE, columnFor, IMPORT_KINDS, MAX_IMPORT_ROWS, TEMPLATES, templateCsv, templateSheets, type ImportKind } from '@/lib/imports/templates';
+import { useCanadian } from '@/lib/tax/use-ca-rates';
 import { downloadWorkbook } from '@/lib/xlsx';
 import { Outcomes } from '@/components/shared/import-outcomes';
 import { TallyFileImport } from '@/components/tally/file-import';
@@ -153,6 +154,7 @@ function SheetImport({ incoming, onWaiting, onPdf, onPdfLater }: {
   const [lined, setLined] = useState<Lined[]>([]);
   const [openFile, setOpenFile] = useState<File | null>(null);
   const t = TEMPLATES[kind];
+  const canadian = useCanadian();
 
   const missing = useMemo(
     () => t.columns.filter((c) => c.required && !headings.some((h) => h.key === c.key)).map((c) => c.label),
@@ -259,6 +261,7 @@ function SheetImport({ incoming, onWaiting, onPdf, onPdfLater }: {
         ))}
       </Card>
       <div className="space-y-4">
+        {canadian && <p className="rounded-md border bg-muted/30 p-3 text-xs text-muted-foreground" data-slot="import-ca-note">{CANADIAN_IMPORT_NOTE}</p>}
         {lined.length > 0 && (
           <Card className="space-y-2 border-t-4 border-t-blue-500 p-4" data-slot="sheet-lined">
             <div className="flex flex-wrap items-center justify-between gap-2">

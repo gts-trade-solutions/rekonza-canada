@@ -16,7 +16,7 @@ import { AsyncPage } from '@/components/shared/async-state';
 import { billing, type BillingInvoice } from '@/lib/api/billing';
 import { useApi } from '@/lib/api/use-api';
 import { rupeesInWords } from '@/lib/billing/words';
-import { formatINR } from '@/lib/money';
+import { formatRupees } from '@/lib/money';
 import { stateName } from '@/lib/tax/gst';
 import { printPage } from '@/lib/output-guard';
 
@@ -108,24 +108,24 @@ function InvoiceDocument({ inv }: { inv: BillingInvoice }) {
                 <td className="py-2.5 pr-2">{l.description}</td>
                 <td className="py-2.5 pr-2 font-mono text-xs">{l.sac}</td>
                 <td className="py-2.5 pr-2 text-right tabular-nums">{l.qty}</td>
-                <td className="py-2.5 text-right tabular-nums">{formatINR(l.taxablePaise)}</td>
+                <td className="py-2.5 text-right tabular-nums">{formatRupees(l.taxablePaise)}</td>
               </tr>
             ))}
           </tbody>
         </table>
 
         <div className="ml-auto mt-4 w-full max-w-xs space-y-1.5 text-sm">
-          <Row label="Taxable value" value={formatINR(inv.taxablePaise)} />
+          <Row label="Taxable value" value={formatRupees(inv.taxablePaise)} />
           {intra ? (
             <>
-              <Row label={`CGST @ ${ratePct(inv.cgstPaise, inv.taxablePaise)}%`} value={formatINR(inv.cgstPaise)} />
-              <Row label={`SGST @ ${ratePct(inv.sgstPaise, inv.taxablePaise)}%`} value={formatINR(inv.sgstPaise)} />
+              <Row label={`CGST @ ${ratePct(inv.cgstPaise, inv.taxablePaise)}%`} value={formatRupees(inv.cgstPaise)} />
+              <Row label={`SGST @ ${ratePct(inv.sgstPaise, inv.taxablePaise)}%`} value={formatRupees(inv.sgstPaise)} />
             </>
           ) : inv.igstPaise > 0 ? (
-            <Row label={`IGST @ ${ratePct(inv.igstPaise, inv.taxablePaise)}%`} value={formatINR(inv.igstPaise)} />
+            <Row label={`IGST @ ${ratePct(inv.igstPaise, inv.taxablePaise)}%`} value={formatRupees(inv.igstPaise)} />
           ) : null}
           <div className="border-t border-slate-200 pt-1.5">
-            <Row label="Total" value={formatINR(inv.totalPaise)} strong />
+            <Row label="Total" value={formatRupees(inv.totalPaise)} strong />
           </div>
         </div>
 

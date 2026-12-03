@@ -189,14 +189,18 @@ export function route(handler: Handler, options: RouteOptions = {}) {
       let result: unknown;
       try {
         const ownScope = user && !(await import('./own-records')).seesAllRecords(user) ? user.userId : null;
-        result = await (await import('./own-records')).withOwnerScope(ownScope, () => requestRole.run((user?.role ?? 'viewer') as RoleName, () => requestPermissions.run(user?.permissions ?? null, () => withChangeReason(reason, () => withRequestOrigin(origin, () => handler({
+        // Amounts in this request are written in its company's currency (money-context.ts).
+        const money = await import('./money-context');
+        const locale = user ? await money.orgMoneyLocale(user.orgId) : (await import('../money')).INDIA_MONEY;
+        const own = await import('./own-records');
+        result = await money.withMoney(locale, () => own.withOwnerScope(ownScope, () => requestRole.run((user?.role ?? 'viewer') as RoleName, () => requestPermissions.run(user?.permissions ?? null, () => withChangeReason(reason, () => withRequestOrigin(origin, () => handler({
           user: user as SessionUser,
           orgId: user?.orgId ?? 0,
           branchId: user?.activeBranchId ?? user?.homeBranchId ?? 0,
           role: (user?.role ?? 'viewer') as RoleName,
           req,
           params,
-        }))))));
+        })))))));
       } catch (err) {
         if (user && idem) await releaseKey(user.orgId, user.userId, idem);
         throw err;

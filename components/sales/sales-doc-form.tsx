@@ -48,6 +48,9 @@ import { isHsnDigits } from '@/lib/tax/hsn';
 import { REVERSE_CHARGE_NOTE } from '@/lib/tax/reverse-charge';
 import type { Contact, ContactAddress } from '@/lib/types';
 import { ATTACH_TARGET, CHALLAN_TYPES, CREDIT_REASONS, SALES_DOC, type SalesDocKindZ } from './sales-docs';
+import { caTaxLabels, isProvince, OUTSIDE_CANADA, provinceName } from '@/lib/tax/canada';
+import { stateOptions } from '@/lib/options';
+import type { SupplyType } from '@/lib/types';
 
 const today = () => localDay(new Date());
 const plusDays = (iso: string, n: number) => {
@@ -88,7 +91,7 @@ function CustomerPanel({ c }: { c: Contact }) {
           <p className="font-medium">{c.displayName}</p>
           {a.line1 && <p className="whitespace-pre-line">{a.line1}</p>}
           {(a.city || a.pincode) && <p>{[a.city, a.pincode].filter(Boolean).join(' ')}</p>}
-          {a.stateCode && GST_STATES[a.stateCode] && <p>{GST_STATES[a.stateCode]}</p>}
+          {a.stateCode && (GST_STATES[a.stateCode] || isProvince(a.stateCode)) && <p>{GST_STATES[a.stateCode] ?? provinceName(a.stateCode)}</p>}
           {c.phone && <p>Phone: {c.phone}</p>}
         </div>
       ) : (
@@ -279,11 +282,16 @@ export function SalesDocumentForm({ kind, editing }: {
 
   const autoPos = customer ? placeOfSupplyFor({ billToState: customer.stateCode, shipToState: null, shipToThirdParty: false, servicesOnly: false }) : '';
   const pos = (posTouched && placeOfSupply) || autoPos;
+  // A Canadian company (migration 140): taxed by the province, zero-rated abroad.
+  const canadian = s.org?.country === 'CA';
   const supplyType = useMemo(
-    () => (customer && branch
+    (): SupplyType => (canadian
+      ? ((s.org?.gstRegistrationType ?? 'regular') === 'unregistered' ? 'nil_or_exempt'
+        : pos === OUTSIDE_CANADA || customer?.gstTreatment === 'overseas' ? 'ca_export' : 'ca_domestic')
+      : customer && branch
       ? resolveSupplyType({ branchStateCode: branch.stateCode, placeOfSupply: pos, customerTreatment: customer.gstTreatment })
       : 'intra'),
-    [customer, branch, pos],
+    [customer, branch, pos, canadian, s.org?.gstRegistrationType],
   );
 
   const onCustomer = (id: string) => {
@@ -308,16 +316,17 @@ export function SalesDocumentForm({ kind, editing }: {
     }
     const tax = sumTax(lines.map((l) => computeLineTax({
       ratePaise: l.ratePaise, qty: l.qty, discountPct: effectiveDiscountPct(l), gstRatePct: l.gstRatePct, cessRatePct: l.cessRatePct, supplyType,
+      province: pos, date,
     }).tax));
     const sub = lines.reduce((t, l) => t + Math.round(l.ratePaise * l.qty), 0);
     // Under reverse charge the buyer pays the GST: the document charges none, and says how much it is.
     const charged = rcm ? 0 : totalTaxPaise(tax);
-    const { rounded, roundOff } = roundToRupee(tax.taxablePaise + charged + extra);
+    const { rounded, roundOff } = canadian ? { rounded: tax.taxablePaise + charged + extra, roundOff: 0 } : roundToRupee(tax.taxablePaise + charged + extra);
     return {
       sub, discount: sub - tax.taxablePaise, taxable: tax.taxablePaise, tax: rcm ? null : tax, rcmTax: rcm ? totalTaxPaise(tax) : 0,
       roundOff, total: rounded, qty: lines.reduce((t, l) => t + (l.qty || 0), 0),
     };
-  }, [lines, supplyType, isChallan, rcm, shipping, adjustment]);
+  }, [lines, supplyType, isChallan, rcm, shipping, adjustment, canadian, pos, date]);
   const incomeAccounts = useMemo(
     () => s.accounts.filter((a) => a.type === 'income').map((a) => ({ value: a.id, label: `${a.code ? `${a.code} · ` : ''}${a.name}` })),
     [s.accounts],
@@ -490,8 +499,8 @@ export function SalesDocumentForm({ kind, editing }: {
         {(customer || isQuote || isChallan) && (
           <FormRow label="Place of Supply" required={!isChallan}>
             <Combobox
-              options={PLACES} value={pos} onChange={(v) => { setPlaceOfSupply(v); setPosTouched(true); }}
-              placeholder="" searchPlaceholder="Search states" showAvatar={false}
+              options={canadian ? stateOptions('CA') : PLACES} value={pos} onChange={(v) => { setPlaceOfSupply(v); setPosTouched(true); }}
+              placeholder="" searchPlaceholder={canadian ? 'Search provinces' : 'Search states'} showAvatar={false}
             />
           </FormRow>
         )}
@@ -577,7 +586,7 @@ export function SalesDocumentForm({ kind, editing }: {
             />
           </FormRow>
         )}
-        {(isQuote || isOrder) && (
+        {(isQuote || isOrder) && !canadian && (
           <FormRow label="">
             <label className="flex items-center gap-2 text-[13px]" data-slot="reverse-charge">
               <Checkbox checked={reverseCharge} onCheckedChange={(v) => setReverseCharge(v === true)} />
@@ -595,7 +604,7 @@ export function SalesDocumentForm({ kind, editing }: {
 
       <div className="space-y-3">
         <h2 className="text-sm font-semibold">Item Table</h2>
-        <LineItemsEditor docDate={date} lines={lines} onChange={setLines} priceFor={priceFor} supplyType={supplyType}
+        <LineItemsEditor docDate={date} lines={lines} onChange={setLines} priceFor={priceFor} supplyType={supplyType} province={canadian ? pos : null}
           {...(isCredit ? { accountOptions: incomeAccounts, accountValues: lineAccounts, onAccountChange: (k: string, v: string) => setLineAccounts((m) => ({ ...m, [k]: v })) } : {})} />
         {isChallan && <p className="text-xs text-muted-foreground">A delivery challan moves goods without selling them: it carries their value, and no GST.</p>}
         {linesWithoutCode.length > 0 && (
@@ -643,13 +652,20 @@ export function SalesDocumentForm({ kind, editing }: {
             {totals.discount > 0 && (
               <div className="flex items-center justify-between"><dt className="text-muted-foreground">Discount</dt><dd className="tabular text-destructive">−{formatINR(totals.discount)}</dd></div>
             )}
-            {totals.tax && totals.tax.cgstPaise > 0 && (
+            {canadian && totals.tax && (
+              <>
+                {totals.tax.cgstPaise > 0 && <div className="flex items-center justify-between"><dt className="text-muted-foreground">GST</dt><dd className="tabular">{formatINR(totals.tax.cgstPaise)}</dd></div>}
+                {totals.tax.sgstPaise > 0 && <div className="flex items-center justify-between"><dt className="text-muted-foreground">{caTaxLabels(pos).sgst}</dt><dd className="tabular">{formatINR(totals.tax.sgstPaise)}</dd></div>}
+                {totals.tax.igstPaise > 0 && <div className="flex items-center justify-between"><dt className="text-muted-foreground">HST</dt><dd className="tabular">{formatINR(totals.tax.igstPaise)}</dd></div>}
+              </>
+            )}
+            {!canadian && totals.tax && totals.tax.cgstPaise > 0 && (
               <>
                 <div className="flex items-center justify-between"><dt className="text-muted-foreground">CGST</dt><dd className="tabular">{formatINR(totals.tax.cgstPaise)}</dd></div>
                 <div className="flex items-center justify-between"><dt className="text-muted-foreground">{stateTaxLabel(pos)}</dt><dd className="tabular">{formatINR(totals.tax.sgstPaise)}</dd></div>
               </>
             )}
-            {totals.tax && totals.tax.igstPaise > 0 && (
+            {!canadian && totals.tax && totals.tax.igstPaise > 0 && (
               <div className="flex items-center justify-between"><dt className="text-muted-foreground">IGST</dt><dd className="tabular">{formatINR(totals.tax.igstPaise)}</dd></div>
             )}
             <div className="flex items-center justify-between gap-3" data-slot="shipping-row">

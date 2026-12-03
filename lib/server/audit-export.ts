@@ -15,6 +15,7 @@ import { sql } from 'kysely';
 import type { Executor } from './db';
 import { auditRows, changeText, changesIn, istStamp, typeKey, type AuditFilterInput } from './audit-query';
 import { toPaiseFromSql } from './money-sql';
+import { currencySymbol, moneyLocale } from '../money';
 
 export const AUDIT_EXPORT_MAX = 200_000;
 const BATCH = 10_000;
@@ -22,7 +23,7 @@ const BATCH = 10_000;
 /** A deleted document's type as the trail names it, where deleted_documents names it otherwise. */
 const DELETED_TYPE: Record<string, string> = { journal_entry: 'journal' };
 
-const rupees = (p: number) => `₹${(p / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const rupees = (p: number) => `${currencySymbol()}${(p / 100).toLocaleString(moneyLocale().locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 export function auditExportHeader(withIp: boolean): string[] {
   return ['Date and time (IST)', 'User', 'Action', 'Record type', 'Record ID', 'Record', 'Detail', 'Reason', ...(withIp ? ['IP address'] : []), 'Fields changed (old → new)', 'What was deleted'];

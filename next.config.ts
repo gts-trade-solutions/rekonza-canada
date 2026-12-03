@@ -2,6 +2,8 @@ import path from 'node:path';
 import type { NextConfig } from 'next';
 
 const nextConfig: NextConfig = {
+  // Do not tell the world which framework answers (security scan, 2026-12-03).
+  poweredByHeader: false,
   // A stray lockfile in the parent folder makes Next guess the wrong workspace
   // root, so pin it to this project.
   turbopack: {

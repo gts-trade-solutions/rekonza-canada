@@ -15,6 +15,8 @@ import { outstandingBeyondDocuments } from '@/lib/server/services/party-outstand
 import { stockPosition } from '@/lib/server/reports/stock';
 import { addOpeningDocument, booksStartDate } from '@/lib/server/services/opening-balances';
 import { ownedBy } from '@/lib/server/own-records';
+import { homeCurrency, isCanadian } from '@/lib/server/services/tax-profile';
+import { sinProblem } from '@/lib/payroll/canada';
 
 const ListQuery = z.object({
   kind: z.enum(['customer', 'vendor', 'both', 'all']).optional(),
@@ -65,6 +67,7 @@ export const GET = route(
         'msme_category', 'msme_activity', 'msme_agreement_days', 'bank_account_name', 'bank_account_no', 'bank_ifsc', 'bank_name', 'currency', 'price_list_id',
         'tds_applicable', 'tds_section', 'billing_address', 'shipping_address', 'notes', 'is_archived', 'updated_at', 'bill_wise',
         'constitution', 'gst_status', 'gst_registered_on', 'cin', 'incorporated_on', 'country', 'supplies',
+        'ca_t5018', 'ca_sin', 'ca_nr4_code', 'ca_nr4_rate', 'ca_recipient_type', 'ca_foreign_tax_id', 'ca_pad_agreed_on', 'ca_pad_kind', 'ca_marketplace_collects',
         'contact_type', 'salutation', 'first_name', 'last_name', 'mobile', 'language', 'website', 'twitter', 'facebook', 'skype',
         'department', 'designation', 'tax_preference', 'tax_exemption_reason', 'created_at', 'opening_balance',
         'billing_attention', 'billing_street2', 'billing_city', 'billing_state', 'billing_pincode', 'billing_country', 'billing_phone', 'billing_fax',
@@ -205,6 +208,10 @@ export const GET = route(
         incorporatedOn: c.incorporated_on ? String(c.incorporated_on).slice(0, 10) : null,
         country: c.country,
         supplies: c.supplies,
+        // Canada (migration 142): a construction subcontractor (T5018), and a non-resident's NR4 code and rate.
+        caT5018: !!c.ca_t5018, hasCaSin: !!c.ca_sin, caNr4Code: c.ca_nr4_code, caNr4Rate: c.ca_nr4_rate != null ? Number(c.ca_nr4_rate) : null,
+        caRecipientType: c.ca_recipient_type, caForeignTaxId: c.ca_foreign_tax_id, caMarketplaceCollects: c.ca_marketplace_collects,
+        caPadAgreedOn: c.ca_pad_agreed_on ? String(c.ca_pad_agreed_on).slice(0, 10) : null, caPadKind: c.ca_pad_kind,
         billingAddress: c.billing_address,
         shippingAddress: c.shipping_address,
         notes: c.notes,
@@ -230,13 +237,14 @@ export const GET = route(
   { permission: { module: 'sales', action: 'view' } },
 );
 
-const GSTIN = /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]$/;
+const GSTIN_OR_BN = /^(\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]|\d{9}RT\d{4})$/;
 
 const ContactInput = z.object({
   kind: z.enum(['customer', 'vendor', 'both']),
   displayName: z.string().trim().min(1, 'A contact needs a name.').max(200),
   legalName: z.string().trim().max(200).nullish(),
-  gstin: z.string().trim().toUpperCase().regex(GSTIN, 'That is not a valid 15-character GSTIN.').nullish()
+  // A GSTIN, or for a Canadian company a GST/HST number (123456789RT0001).
+  gstin: z.string().trim().toUpperCase().regex(GSTIN_OR_BN, 'That is not a valid 15-character GSTIN or GST/HST number.').nullish()
     .or(z.literal('').transform(() => null)),
   pan: z.string().trim().toUpperCase().regex(/^[A-Z]{5}\d{4}[A-Z]$/, 'A PAN is five letters, four digits, a letter.').nullish()
     .or(z.literal('').transform(() => null)),
@@ -262,7 +270,8 @@ const ContactInput = z.object({
   // A masked number (••••1234) comes back from a form that was shown one: leave the stored number as it is.
   bankAccountNo: z.preprocess((v) => (isMasked(v) ? undefined : v), z.string().trim().regex(/^[0-9A-Za-z]{6,34}$/, 'An account number is 6 to 34 letters and digits.').nullish()
     .or(z.literal('').transform(() => null))),
-  bankIfsc: z.string().trim().toUpperCase().regex(/^[A-Z]{4}0[A-Z0-9]{6}$/, 'An IFSC is four letters, a zero, then six letters or digits.').nullish()
+  // An IFSC, or a Canadian routing number: 0, the 3-digit institution and the 5-digit transit (migration 147).
+  bankIfsc: z.string().trim().toUpperCase().regex(/^([A-Z]{4}0[A-Z0-9]{6}|0\d{8})$/, 'An IFSC is four letters, a zero, then six letters or digits; a Canadian routing number is the 3-digit institution and 5-digit transit numbers.').nullish()
     .or(z.literal('').transform(() => null)),
   bankName: z.string().trim().max(120).nullish(),
   /** The currency they are invoiced or billed in. */
@@ -284,6 +293,18 @@ const ContactInput = z.object({
   country: z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/, 'Pick the country.').nullish().or(z.literal('').transform(() => null)),
   /** What a customer buys: the items its documents offer. */
   supplies: z.enum(['goods', 'service', 'both']).optional(),
+  // Canada (migration 142).
+  caT5018: z.boolean().optional(),
+  caSin: z.string().trim().max(15).nullish(),
+  caNr4Code: z.string().trim().regex(/^\d{2}$/, 'An NR4 income code is two digits.').nullish().or(z.literal('').transform(() => null)),
+  caNr4Rate: z.number().min(0).max(25).nullish(),
+  caRecipientType: z.number().int().min(1).max(5).nullish(),
+  caForeignTaxId: z.string().trim().max(20).nullish().or(z.literal('').transform(() => null)),
+  // A customer's pre-authorized debit agreement (migration 157).
+  caPadAgreedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish().or(z.literal('').transform(() => null)),
+  caPadKind: z.enum(['business', 'personal']).nullish(),
+  /** A marketplace that collects the provincial sales tax, or all of it, on sales through it (migration 147). */
+  caMarketplaceCollects: z.enum(['provincial', 'all', 'by_law']).nullish().or(z.literal('').transform(() => null)),
   billingAddress: z.string().trim().max(500).nullish(),
   shippingAddress: z.string().trim().max(500).nullish(),
   notes: z.string().trim().max(1000).nullish(),
@@ -354,7 +375,7 @@ function sectionsOf(input: Partial<z.infer<typeof ContactInput>>): string | null
   return undefined;
 }
 
-function toRow(input: z.infer<typeof ContactInput>) {
+function toRow(input: z.infer<typeof ContactInput>, home = 'INR') {
   return {
     kind: input.kind,
     display_name: input.displayName,
@@ -377,7 +398,8 @@ function toRow(input: z.infer<typeof ContactInput>) {
     bank_account_no: seal(input.bankAccountNo ?? null),
     bank_ifsc: input.bankIfsc ?? null,
     bank_name: input.bankName ?? null,
-    currency: input.currency ?? 'INR',
+    // Left out, the contact is in the company's own currency (INR, or CAD for a Canadian company).
+    currency: input.currency ?? home,
     price_list_id: input.priceListId ?? null,
     tds_applicable: sectionsOf(input) ? 1 : 0,
     tds_section: sectionsOf(input) ?? null,
@@ -388,6 +410,15 @@ function toRow(input: z.infer<typeof ContactInput>) {
     incorporated_on: input.incorporatedOn ?? null,
     country: input.country ?? null,
     supplies: input.supplies ?? 'both',
+    ca_t5018: input.caT5018 ? 1 : 0,
+    ca_sin: seal(input.caSin ? input.caSin.replace(/[\s-]/g, '') : null),
+    ca_nr4_code: input.caNr4Code ?? null,
+    ca_nr4_rate: input.caNr4Rate != null ? String(input.caNr4Rate) : null,
+    ca_recipient_type: input.caRecipientType ?? null,
+    ca_foreign_tax_id: input.caForeignTaxId ?? null,
+    ca_pad_agreed_on: input.caPadAgreedOn ?? null,
+    ca_pad_kind: input.caPadAgreedOn ? input.caPadKind ?? 'business' : null,
+    ca_marketplace_collects: input.caMarketplaceCollects ?? null,
     billing_address: input.billingAddress ?? null,
     shipping_address: input.shippingAddress ?? null,
     notes: input.notes ?? null,
@@ -404,7 +435,9 @@ function toRow(input: z.infer<typeof ContactInput>) {
  * code. Letting those disagree produces invoices with the wrong place of supply
  * — which is the difference between charging IGST and charging CGST+SGST.
  */
-function checkGstin(input: Partial<z.infer<typeof ContactInput>>) {
+function checkGstin(input: Partial<z.infer<typeof ContactInput>>, canadian = false) {
+  const sin = sinProblem(input.caSin);
+  if (sin) throw new ApiError(400, `SIN: ${sin}`, 'bad_request', { SIN: sin });
   // The rules live in lib/validation/masters.ts, shared with the bulk import,
   // so an import accepts exactly what this form accepts (status review 7).
   // A registered party carries a GSTIN whose first two digits are its state;
@@ -414,7 +447,7 @@ function checkGstin(input: Partial<z.infer<typeof ContactInput>>) {
   const problems = contactProblems({
     gstin: input.gstin, pan: input.pan, gstTreatment: input.gstTreatment, stateCode: input.stateCode, country: input.country,
     email: input.email, phone: input.phone, mobile: input.mobile, pincode: input.billingPincode, shippingPincode: input.shippingPincode,
-  });
+  }, { canadian });
   if (problems.length) {
     throw new ApiError(400, `${problems[0].field}: ${problems[0].message}`, 'bad_request',
       Object.fromEntries(problems.map((p) => [p.field, p.message])));
@@ -455,13 +488,13 @@ async function duplicates(orgId: number, input: { displayName?: string; gstin?: 
 export const POST = route(
   async ({ orgId, user, branchId, req }) => {
     const input = await body(req, CreateInput);
-    checkGstin(input);
+    checkGstin(input, await isCanadian(db, orgId));
     const warnings = await duplicates(orgId, input);
 
     const id = await transaction(async (trx) => {
       const inserted = await trx
         .insertInto('contacts')
-        .values({ org_id: orgId, ...toRow(input) })
+        .values({ org_id: orgId, ...toRow(input, await homeCurrency(trx, orgId)) })
         .executeTakeFirstOrThrow();
       const id = Number(inserted.insertId);
       if (input.openingBalancePaise) {
@@ -516,7 +549,7 @@ export const PATCH = route(
       // Only what the edit sends: a number already on file is left as it was.
       email: input.email, phone: input.phone, mobile: input.mobile,
       billingPincode: input.billingPincode, shippingPincode: input.shippingPincode,
-    });
+    }, await isCanadian(db, orgId));
     // Only what the edit changes is checked against the others: the party
     // already on file is not its own duplicate.
     const warnings = await duplicates(orgId, {
@@ -562,6 +595,16 @@ export const PATCH = route(
     set('incorporated_on', input.incorporatedOn);
     set('country', input.country);
     set('supplies', input.supplies);
+    set('ca_t5018', input.caT5018 === undefined ? undefined : input.caT5018 ? 1 : 0);
+    // A SIN left out on an edit stays as it was; sent, it replaces (or clears) the one on file.
+    set('ca_sin', input.caSin === undefined ? undefined : seal(input.caSin ? input.caSin.replace(/[\s-]/g, '') : null));
+    set('ca_nr4_code', input.caNr4Code);
+    set('ca_marketplace_collects', input.caMarketplaceCollects);
+    set('ca_nr4_rate', input.caNr4Rate === undefined ? undefined : input.caNr4Rate == null ? null : String(input.caNr4Rate));
+    set('ca_recipient_type', input.caRecipientType);
+    set('ca_foreign_tax_id', input.caForeignTaxId);
+    set('ca_pad_agreed_on', input.caPadAgreedOn);
+    set('ca_pad_kind', input.caPadAgreedOn === undefined ? undefined : input.caPadAgreedOn ? input.caPadKind ?? 'business' : null);
     set('billing_address', input.billingAddress);
     set('shipping_address', input.shippingAddress);
     set('notes', input.notes);

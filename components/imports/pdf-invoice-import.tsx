@@ -72,6 +72,8 @@ export function PdfInvoiceImport({ incoming }: { incoming?: File[] | null }) {
   const canSales = usePermission('sales', 'create');
   const canPurchases = usePermission('purchases', 'create');
   const org = useAppStore((s) => s.org);
+  // A Canadian company's invoices carry GST/HST numbers, not GSTINs.
+  const taxId = org?.country === 'CA' ? 'GST/HST number' : 'GSTIN';
   const branch = useAppStore((s) => s.branches.find((b) => b.id === s.activeBranchId) ?? s.branches[0]);
   const [rows, setRows] = useState<Row[]>([]);
   const [failed, setFailed] = useState<{ file: string; message: string }[]>([]);
@@ -189,9 +191,9 @@ export function PdfInvoiceImport({ incoming }: { incoming?: File[] | null }) {
         <Card className="space-y-2 border-t-4 border-t-blue-500 p-5">
           <p className="text-sm font-semibold">How each invoice is placed</p>
           <ul className="list-disc space-y-1.5 pl-5 text-xs leading-relaxed text-muted-foreground">
-            <li><span className="font-medium text-foreground">Your GSTIN as the seller:</span> your own invoice, brought in as a sales invoice under its own number.</li>
-            <li><span className="font-medium text-foreground">Your GSTIN as the buyer:</span> another company&apos;s invoice to you, brought in as a bill.</li>
-            <li><span className="font-medium text-foreground">The other company:</span> found among your customers and suppliers by GSTIN or name, or added as a new one.</li>
+            <li><span className="font-medium text-foreground">Your {taxId} as the seller:</span> your own invoice, brought in as a sales invoice under its own number.</li>
+            <li><span className="font-medium text-foreground">Your {taxId} as the buyer:</span> another company&apos;s invoice to you, brought in as a bill.</li>
+            <li><span className="font-medium text-foreground">The other company:</span> found among your customers and suppliers by {taxId} or name, or added as a new one.</li>
             <li><span className="font-medium text-foreground">The year:</span> from the invoice date, April to March. Each invoice goes into its own year.</li>
           </ul>
           <p className="text-xs text-muted-foreground">Anything read wrongly can be put right in the list before it goes in.</p>
@@ -244,6 +246,7 @@ export function PdfInvoiceImport({ incoming }: { incoming?: File[] | null }) {
 }
 
 function ReviewRow({ row: r, onEdit, onRemove }: { row: Row; onEdit: (change: (r: Row) => Row) => void; onRemove: () => void }) {
+  const canadian = useAppStore((s) => s.org?.country) === 'CA';
   const taxable = r.reading.lines.reduce((t, l) => t + lineTaxable(l), 0);
   const tax = r.reading.lines.reduce((t, l) => t + lineTax(l), 0);
   const fy = financialYear(r.date);
@@ -268,9 +271,10 @@ function ReviewRow({ row: r, onEdit, onRemove }: { row: Row; onEdit: (change: (r
           <Input className="h-8 text-xs" value={r.partyName} aria-label="Other company" data-slot="pdf-party"
             onChange={(e) => onEdit((x) => ({ ...x, partyName: e.target.value }))} />
           <div className="grid grid-cols-2 gap-1.5">
-            <Input className="h-8 font-mono text-[11px]" value={r.partyGstin} placeholder="GSTIN" aria-label="GSTIN"
+            <Input className="h-8 font-mono text-[11px]" value={r.partyGstin} placeholder={canadian ? 'GST/HST number' : 'GSTIN'} aria-label="GSTIN"
               onChange={(e) => onEdit((x) => ({ ...x, partyGstin: e.target.value.toUpperCase() }))} />
-            <Input className="h-8 text-xs" value={r.partyState} placeholder="State (no GSTIN)" aria-label="State" disabled={!!r.partyGstin}
+            {/* A GSTIN carries its state; a GST/HST number does not, so a Canadian party always gives its province. */}
+            <Input className="h-8 text-xs" value={r.partyState} placeholder={canadian ? 'Province (ON, QC…)' : 'State (no GSTIN)'} aria-label="State" disabled={!canadian && !!r.partyGstin}
               onChange={(e) => onEdit((x) => ({ ...x, partyState: e.target.value }))} />
           </div>
         </div>
@@ -299,7 +303,7 @@ function ReviewRow({ row: r, onEdit, onRemove }: { row: Row; onEdit: (change: (r
       )}
       <details className="border-t px-3 py-2 text-xs">
         <summary className="cursor-pointer text-muted-foreground">
-          {r.reading.lines.length} line{r.reading.lines.length === 1 ? '' : 's'} · {formatINR(taxable)} before tax, {formatINR(tax)} GST
+          {r.reading.lines.length} line{r.reading.lines.length === 1 ? '' : 's'} · {formatINR(taxable)} before tax, {formatINR(tax)} {canadian ? 'sales tax' : 'GST'}
         </summary>
         <div className="mt-2 overflow-x-auto">
           <table className="w-full min-w-[460px] text-xs">
@@ -309,7 +313,7 @@ function ReviewRow({ row: r, onEdit, onRemove }: { row: Row; onEdit: (change: (r
                 <th className="px-2 py-1 text-left font-semibold">HSN/SAC</th>
                 <th className="px-2 py-1 text-right font-semibold">Qty</th>
                 <th className="px-2 py-1 text-right font-semibold">Rate</th>
-                <th className="px-2 py-1 text-right font-semibold">GST</th>
+                <th className="px-2 py-1 text-right font-semibold">{canadian ? 'Tax' : 'GST'}</th>
                 <th className="px-2 py-1 text-right font-semibold">Amount</th>
               </tr>
             </thead>

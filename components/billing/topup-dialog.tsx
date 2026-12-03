@@ -19,10 +19,10 @@ import {
 import { TestCheckoutDialog, usePurchase } from '@/components/billing/purchase';
 import { billing, type BillingOverview } from '@/lib/api/billing';
 import { TYPICAL_CREDITS_PER_QUESTION, formatCredits, type PackCode } from '@/lib/billing/catalog';
-import { formatINR } from '@/lib/money';
+import { formatRupees, RUPEE } from '@/lib/money';
 import { cn } from '@/lib/utils';
 
-const whole = (paise: number) => `₹${Math.round(paise / 100).toLocaleString('en-IN')}`;
+const whole = (paise: number) => `${RUPEE}${Math.round(paise / 100).toLocaleString('en-IN')}`;
 
 export function TopUpDialog({
   open,
@@ -127,7 +127,7 @@ export function TopUpDialog({
                       </p>
                       <p className="mt-3 text-xl font-semibold tabular-nums">{whole(p.pricePaise)}</p>
                       <p className="text-[11px] text-muted-foreground">
-                        {formatINR(p.withGstPaise)} with GST · ₹{(perCredit(p) / 100).toFixed(2)} a credit
+                        {formatRupees(p.withGstPaise)} with GST · ₹{(perCredit(p) / 100).toFixed(2)} a credit
                       </p>
                       <Button
                         size="sm"

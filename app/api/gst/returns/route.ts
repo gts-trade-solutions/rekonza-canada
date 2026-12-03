@@ -8,6 +8,7 @@ import {
   deleteGstr3bPayment, gstr3bPaymentFor, gstr3bSettlement, recordGstr3bPayment, updateGstr3bPayment,
 } from '@/lib/server/gst/gstr3b-payment';
 import { claimDecisions, claimShifts } from '@/lib/server/gst/itc-claims';
+import { currencySymbol } from '@/lib/money';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // The return filing reports (status review 7, item 11):
@@ -92,7 +93,7 @@ export const POST = route(
       await logAudit({
         trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'create',
         targetType: 'gst_tax_payment', targetId: r.id, targetLabel: `GSTR-3B ${input.period}`,
-        detail: `GSTR-3B ${input.period}: ₹${(r.creditUsedPaise / 100).toFixed(2)} set off from credit and ₹${(r.cashPaise / 100).toFixed(2)} paid in cash on ${input.paidOn}${input.cpin ? ` (CPIN ${input.cpin})` : ''}`,
+        detail: `GSTR-3B ${input.period}: ${currencySymbol()}${(r.creditUsedPaise / 100).toFixed(2)} set off from credit and ${currencySymbol()}${(r.cashPaise / 100).toFixed(2)} paid in cash on ${input.paidOn}${input.cpin ? ` (CPIN ${input.cpin})` : ''}`,
         ...auditMeta(req),
       });
       return r;

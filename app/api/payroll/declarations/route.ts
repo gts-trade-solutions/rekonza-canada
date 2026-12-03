@@ -5,6 +5,7 @@ import { hasPermission } from '@/lib/rbac';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import { SECTIONS, listDeclarations, reviewProof, saveDeclaration, submitProof } from '@/lib/server/payroll/declarations';
 import { deleteDeclaration } from '@/lib/server/payroll/changes';
+import { currencySymbol } from '@/lib/money';
 
 // Investment declarations for the year, and the proofs that follow them.
 
@@ -30,7 +31,7 @@ export const POST = route(
       await logAudit({
         trx, orgId, actorUserId: user.userId, actorName: user.name, action: input.id ? 'update' : 'create',
         targetType: 'tax_declaration', targetId: id, targetLabel: `${input.section} declaration`,
-        detail: `Declared ₹${(input.declaredPaise / 100).toFixed(2)} under ${input.section} for ${input.fyStart}-${String(input.fyStart + 1).slice(2)}`, ...auditMeta(req),
+        detail: `Declared ${currencySymbol()}${(input.declaredPaise / 100).toFixed(2)} under ${input.section} for ${input.fyStart}-${String(input.fyStart + 1).slice(2)}`, ...auditMeta(req),
       });
       return { id: asId(id) };
     });
@@ -53,7 +54,7 @@ export const PATCH = route(
       await logAudit({
         trx, orgId, actorUserId: user.userId, actorName: user.name, action: input.action === 'review' && input.accept ? 'approve' : 'update',
         targetType: 'tax_declaration', targetId: input.id, targetLabel: 'Investment declaration',
-        detail: input.action === 'proof' ? `Proof for ₹${(input.provedPaise / 100).toFixed(2)} submitted`
+        detail: input.action === 'proof' ? `Proof for ${currencySymbol()}${(input.provedPaise / 100).toFixed(2)} submitted`
           : input.accept ? 'Proof accepted' : `Proof not accepted: ${input.note}`,
         ...auditMeta(req),
       });

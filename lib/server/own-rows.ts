@@ -17,7 +17,7 @@ import { sql } from 'kysely';
 import type { db } from './db';
 import { currentRole } from './http';
 import { assertOwned, canSee, CREATOR_COLUMN, ownerScope, type OwnedTable } from './own-records';
-import { ruleFor, mayApprove, type ApprovalDoc } from './services/approvals';
+import { approvalProgress, canTakeStep, userCustomRole, type ApprovalDoc } from './services/approvals';
 import { toPaiseFromSql } from './money-sql';
 import type { Executor } from './db';
 import type { RoleName } from '../types';
@@ -76,8 +76,11 @@ export async function pendingForMe(
     .where(sql.ref('id') as never, '=', id as never).where(sql.ref('org_id') as never, '=', orgId as never)
     .executeTakeFirst() as { approval_status: string; total: string } | undefined;
   if (!row || row.approval_status !== 'pending') return false;
-  const rule = await ruleFor(ex, orgId, doc, toPaiseFromSql(row.total));
-  return !!rule && mayApprove(role, rule.approverRole);
+  const p = await approvalProgress(ex, orgId, doc, id, toPaiseFromSql(row.total));
+  if (!p) return false;
+  // A step naming a custom role or a person needs to know who is asking: the scoped user's own id (own-records.ts).
+  const userId = ownerScope();
+  return canTakeStep({ userId: userId ?? 0, role, customRoleId: userId ? await userCustomRole(ex as typeof db, userId) : null }, p);
 }
 
 /** The table behind each printable kind (lib/print-doc.ts). */

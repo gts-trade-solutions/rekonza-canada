@@ -19,6 +19,8 @@ import 'server-only';
 import { db, type Executor } from '../db';
 import { ApiError } from '../http';
 import { isValidGstin } from '../../tax/gst';
+import { businessNumberProblem, normaliseBusinessNumber } from '../../tax/canada';
+import { taxProfile } from '../services/tax-profile';
 import { sampleFromPdf, type Direction, type InvoiceReading, type ReadParty } from '../../imports/pdf-invoices';
 import { capturedLines, chargedRead, isoDate, paise, sumNotes, type CaptureDeps, type CaptureFile, type CaptureSpec } from './bill-capture';
 
@@ -66,6 +68,44 @@ const PROMPT =
 
 export const INVOICE_SPEC: CaptureSpec = { name: 'tax_invoice', schema: SCHEMA, prompt: PROMPT, what: 'invoice' };
 
+// A Canadian company's invoices (2026-12-02): the same keys, asked in Canadian
+// terms: GST/HST numbers and provinces, the combined GST/HST + PST/QST rate, dollars.
+const caParty = (who: string) => ({
+  [`${who}_name`]: { type: ['string', 'null'] },
+  [`${who}_gstin`]: { type: ['string', 'null'], description: `The ${who}'s GST/HST registration number (123456789RT0001), as printed; not a QST or PST number` },
+  [`${who}_state`]: { type: ['string', 'null'], description: `The ${who}'s province, as its two-letter code (ON, QC, BC…), or the country if outside Canada` },
+});
+const CA_INVOICE_SCHEMA = {
+  ...SCHEMA,
+  properties: {
+    ...SCHEMA.properties,
+    ...caParty('seller'),
+    ...caParty('buyer'),
+    lines: {
+      type: 'array',
+      items: {
+        type: 'object', additionalProperties: false, required: ['description', 'hsn_sac', 'quantity', 'unit_rate', 'gst_rate_pct'],
+        properties: {
+          description: { type: 'string' },
+          hsn_sac: { type: ['string', 'null'], description: 'Always null: Canadian invoices carry no HSN code' },
+          quantity: { type: 'number' },
+          unit_rate: { type: 'number', description: 'Dollars per unit before sales tax and after any line discount' },
+          gst_rate_pct: { type: 'number', description: 'The combined sales tax rate: GST or HST, plus PST or QST where charged (5, 13, 15, 12, 11, 14.975…). 0 if none.' },
+        },
+      },
+    },
+    taxable_total: { type: ['number', 'null'], description: 'Dollars before sales tax' },
+    tax_total: { type: ['number', 'null'], description: 'All GST/HST, PST and QST, in dollars' },
+    grand_total: { type: ['number', 'null'], description: 'Dollars, as printed' },
+  },
+};
+const CA_INVOICE_PROMPT =
+  'Read this Canadian invoice and return its fields. Its sales taxes are the GST or HST, and a PST, RST or QST where ' +
+  'charged. The seller is the party issuing the invoice; the buyer is the party it is billed to. Copy names, GST/HST ' +
+  'numbers and amounts exactly as printed; amounts in dollars as plain numbers; dates as yyyy-mm-dd. Use null for ' +
+  'anything not on the invoice rather than guessing.';
+export const CA_INVOICE_SPEC: CaptureSpec = { name: 'tax_invoice', schema: CA_INVOICE_SCHEMA, prompt: CA_INVOICE_PROMPT, what: 'invoice' };
+
 export interface CapturedInvoice {
   seller: ReadParty;
   buyer: ReadParty;
@@ -82,15 +122,16 @@ const text = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slic
 const gstinOf = (v: unknown) => (typeof v === 'string' ? v.replace(/\s/g, '').toUpperCase() || null : null);
 
 /** The model's JSON (or a sample's), tidied. Exported for the tests. */
-export function toCapturedInvoice(raw: Record<string, unknown>): CapturedInvoice {
-  const p = (who: string): ReadParty => ({ name: text(raw[`${who}_name`], 200), gstin: gstinOf(raw[`${who}_gstin`]), state: text(raw[`${who}_state`], 60) });
+export function toCapturedInvoice(raw: Record<string, unknown>, country: 'IN' | 'CA' = 'IN'): CapturedInvoice {
+  const number = (v: unknown) => { const g = gstinOf(v); return country === 'CA' && g ? normaliseBusinessNumber(g) ?? g : g; };
+  const p = (who: string): ReadParty => ({ name: text(raw[`${who}_name`], 200), gstin: number(raw[`${who}_gstin`]), state: text(raw[`${who}_state`], 60) });
   return {
     seller: p('seller'),
     buyer: p('buyer'),
     number: text(raw.invoice_number, 50),
     date: isoDate(raw.invoice_date),
     dueDate: isoDate(raw.due_date),
-    lines: capturedLines(raw.lines),
+    lines: capturedLines(raw.lines, country),
     taxablePaise: paise(raw.taxable_total as number | null),
     taxPaise: paise(raw.tax_total as number | null),
     totalPaise: paise(raw.grand_total as number | null),
@@ -112,15 +153,23 @@ export function whoseInvoice(inv: CapturedInvoice, ours: { gstins: string[]; nam
 }
 
 /** What to look at before bringing it in. */
-export function invoiceNotes(inv: CapturedInvoice, direction: Direction, by: InvoiceReading['by']): string[] {
+export function invoiceNotes(inv: CapturedInvoice, direction: Direction, by: InvoiceReading['by'], country: 'IN' | 'CA' = 'IN'): string[] {
   const notes: string[] = [];
   const other = direction === 'sale' ? inv.buyer : inv.seller;
-  if (by === 'guess') notes.push('Neither GSTIN on it is one of yours, so it is taken as a supplier\'s bill. Switch it to a sale if your company issued it.');
+  const ca = country === 'CA';
+  if (by === 'guess') notes.push(`Neither ${ca ? 'GST/HST number' : 'GSTIN'} on it is one of yours, so it is taken as a supplier's bill. Switch it to a sale if your company issued it.`);
   if (!other.name) notes.push(`The ${direction === 'sale' ? 'customer' : 'supplier'}'s name was not found.`);
-  if (other.gstin && !isValidGstin(other.gstin)) notes.push(`The GSTIN read, ${other.gstin}, fails its check digit: compare it with the invoice.`);
-  if (!other.gstin && !other.state) notes.push('No GSTIN or state for the other company: give the state, for the tax to be worked out.');
+  if (ca) {
+    const problem = other.gstin ? businessNumberProblem(other.gstin) : null;
+    if (problem) notes.push(`The GST/HST number read, ${other.gstin}: ${problem}`);
+    // A GST/HST number says nothing of the province, unlike a GSTIN.
+    if (!other.state) notes.push('No province for the other company: give it, for the tax to be worked out.');
+  } else {
+    if (other.gstin && !isValidGstin(other.gstin)) notes.push(`The GSTIN read, ${other.gstin}, fails its check digit: compare it with the invoice.`);
+    if (!other.gstin && !other.state) notes.push('No GSTIN or state for the other company: give the state, for the tax to be worked out.');
+  }
   if (!inv.number) notes.push('No invoice number was found.');
-  else if (direction === 'sale' && inv.number.length > 16) notes.push(`${inv.number} is longer than the 16 characters GST allows for an invoice number.`);
+  else if (!ca && direction === 'sale' && inv.number.length > 16) notes.push(`${inv.number} is longer than the 16 characters GST allows for an invoice number.`);
   if (!inv.date) notes.push('No invoice date was found.');
   if (!inv.lines.length) notes.push('No lines were found.');
   notes.push(...sumNotes(inv.lines, inv.taxablePaise, inv.totalPaise, 'invoice'));
@@ -151,13 +200,13 @@ export async function matchParty(ex: Executor, orgId: number, p: ReadParty) {
   return null;
 }
 
-function reading(file: string, inv: CapturedInvoice, direction: Direction, by: InvoiceReading['by'], matched: InvoiceReading['matched'], chargedMc: number, sample: boolean): InvoiceReading {
+function reading(file: string, inv: CapturedInvoice, direction: Direction, by: InvoiceReading['by'], matched: InvoiceReading['matched'], chargedMc: number, sample: boolean, country: 'IN' | 'CA' = 'IN'): InvoiceReading {
   const other = direction === 'sale' ? inv.buyer : inv.seller;
   return {
     file, direction, by, party: other, seller: inv.seller, buyer: inv.buyer, matched,
     number: inv.number, date: inv.date, dueDate: inv.dueDate,
     lines: inv.lines, taxablePaise: inv.taxablePaise, taxPaise: inv.taxPaise, totalPaise: inv.totalPaise,
-    notes: invoiceNotes(inv, direction, by), chargedMc, sample,
+    notes: invoiceNotes(inv, direction, by, country), chargedMc, sample,
   };
 }
 
@@ -168,11 +217,12 @@ function reading(file: string, inv: CapturedInvoice, direction: Direction, by: I
 export async function captureInvoice(orgId: number, userId: number, file: CaptureFile, deps: CaptureDeps = {}): Promise<InvoiceReading> {
   const ex = deps.ex ?? db;
   const sample = file.contentType === 'application/pdf' ? sampleFromPdf(new Uint8Array(file.bytes)) : null;
-  const read = sample ? { raw: sample, chargedMc: 0 } : await chargedRead(orgId, userId, file, INVOICE_SPEC, 'invoice-capture', deps);
-  const inv = toCapturedInvoice(read.raw);
+  const country = (await taxProfile(ex, orgId)).country;
+  const read = sample ? { raw: sample, chargedMc: 0 } : await chargedRead(orgId, userId, file, country === 'CA' ? CA_INVOICE_SPEC : INVOICE_SPEC, 'invoice-capture', deps);
+  const inv = toCapturedInvoice(read.raw, sample ? 'IN' : country);
   const { direction, by } = whoseInvoice(inv, await ourIdentity(ex, orgId));
   const other = direction === 'sale' ? inv.buyer : inv.seller;
-  return reading(file.filename, inv, direction, by, await matchParty(ex, orgId, other), read.chargedMc, !!sample);
+  return reading(file.filename, inv, direction, by, await matchParty(ex, orgId, other), read.chargedMc, !!sample, sample ? 'IN' : country);
 }
 
 /**

@@ -24,11 +24,12 @@ import { useApi } from '@/lib/api/use-api';
 import { usePermission } from '@/lib/store/hooks';
 import { downloadWorkbook } from '@/lib/xlsx';
 import { useAppStore } from '@/lib/store';
+import { currencySymbol, moneyLocale } from '@/lib/money';
 
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 export const monthName = (m: string) => `${MON[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
 const r2 = (p: number) => (p / 100).toFixed(2);
-const rupees = (p: number) => `₹${(p / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`;
+const rupees = (p: number) => `${currencySymbol()}${(p / 100).toLocaleString(moneyLocale().locale, { minimumFractionDigits: 2 })}`;
 const th = 'px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground';
 const td = 'px-3 py-1.5';
 const err = (e: unknown) => (e instanceof Error ? e.message : String(e));

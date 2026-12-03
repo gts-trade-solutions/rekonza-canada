@@ -6,6 +6,7 @@ import { hasPermission } from '@/lib/rbac';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import { cancelLoan, giveLoan, listLoans } from '@/lib/server/payroll/loans';
 import { deleteLoan, updateLoan } from '@/lib/server/payroll/changes';
+import { currencySymbol } from '@/lib/money';
 
 // Salary advances and loans to employees, recovered through payroll.
 
@@ -28,8 +29,8 @@ export const POST = route(
       const id = await giveLoan(trx, orgId, user.userId, input);
       await logAudit({
         trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'create', targetType: 'employee_loan', targetId: id,
-        targetLabel: `${input.kind === 'loan' ? 'Loan' : 'Advance'} of ₹${(input.amountPaise / 100).toFixed(2)}`,
-        detail: `Gave a ${input.kind}, recovered at ₹${(input.instalmentPaise / 100).toFixed(2)} a month from ${input.firstMonth}`, ...auditMeta(req),
+        targetLabel: `${input.kind === 'loan' ? 'Loan' : 'Advance'} of ${currencySymbol()}${(input.amountPaise / 100).toFixed(2)}`,
+        detail: `Gave a ${input.kind}, recovered at ${currencySymbol()}${(input.instalmentPaise / 100).toFixed(2)} a month from ${input.firstMonth}`, ...auditMeta(req),
       });
       return { id: asId(id) };
     });
@@ -67,7 +68,7 @@ export const PUT = route(
       await logAudit({
         trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'update', targetType: 'employee_loan', targetId: input.id,
         targetLabel: `${input.kind === 'loan' ? 'Loan' : 'Advance'} to ${r.name}`,
-        detail: `Changed to ₹${(input.amountPaise / 100).toFixed(2)}, recovered at ₹${(input.instalmentPaise / 100).toFixed(2)} a month from ${input.firstMonth}`
+        detail: `Changed to ${currencySymbol()}${(input.amountPaise / 100).toFixed(2)}, recovered at ${currencySymbol()}${(input.instalmentPaise / 100).toFixed(2)} a month from ${input.firstMonth}`
           + (r.reposted ? '; its entry reversed and posted again' : ''),
         ...auditMeta(req),
       });

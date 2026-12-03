@@ -44,7 +44,8 @@ export async function queueIrns(ex: Executor, orgId: number, opts: { invoiceId?:
 
 /** Every book, from the scheduler. */
 export async function runAutoIrn(): Promise<number> {
-  const orgs = await db.selectFrom('organizations').select('id').execute();
+  // Indian companies only: a Canadian company has no e-invoice to register (migration 140).
+  const orgs = await db.selectFrom('organizations').select('id').where('country', '=', 'IN').execute();
   let n = 0;
   for (const o of orgs) {
     try {

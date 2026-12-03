@@ -20,8 +20,9 @@ import { toPaiseFromSql, toSqlFromPaise } from '../money-sql';
 import { badRequest, conflict, forbidden, notFound } from '../http';
 import { assertOwned, ownedBy } from '../own-records';
 import { postManualJournal, type ManualJournalInput } from './journals';
-import { mayApprove, recordApprovalAction, ruleFor } from './approvals';
+import { mayApprove, mayRejectAt, recordApprovalAction, ruleFor, takeApprovalStep } from './approvals';
 import { postReversal } from './voucher-reversals';
+import { currencySymbol, moneyLocale } from '../../money';
 
 export type HeldKind = 'optional' | 'post_dated' | 'approval';
 export type SaveMode = 'post' | 'optional' | 'post_dated';
@@ -31,7 +32,7 @@ export function indiaToday(now = new Date()): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(now);
 }
 
-const rupees = (p: Paise) => `₹${(p / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`;
+const rupees = (p: Paise) => `${currencySymbol()}${(p / 100).toLocaleString(moneyLocale().locale, { minimumFractionDigits: 2 })}`;
 const roleName = (r: RoleName) => (r === 'admin' ? 'an admin' : `an ${r}`);
 const totalOf = (input: ManualJournalInput) => input.lines.reduce((t, l) => t + (l.debitPaise ?? 0), 0);
 
@@ -156,8 +157,11 @@ export async function approveHeldJournal(trx: Trx, orgId: number, user: { userId
       : 'You entered this journal. Someone else has to approve it.');
   }
   const input = inputOf(row);
-  const rule = await ruleFor(trx, orgId, 'journal', row.reverses_entry_id ? toPaiseFromSql(row.total_amount) : totalOf(input));
-  if (rule && !mayApprove(user.role, rule.approverRole)) throw forbidden(`This ${row.reverses_entry_id ? 'reversal' : 'journal'} needs approval by ${roleName(rule.approverRole)}.`);
+  const what = `this ${row.reverses_entry_id ? 'reversal' : 'journal'}`;
+  // The approval matrix (approvals.ts): a step before the last is recorded and the entry keeps waiting.
+  const step = await takeApprovalStep(trx, orgId, user, 'journal', id, row.reverses_entry_id ? toPaiseFromSql(row.total_amount) : totalOf(input), what, note);
+  if (!step.final) return { pending: true as const, step: step.step, of: step.of, nextRole: step.nextRole };
+  note = step.note;
   // A reversal waiting for its checker: the entry it names is reversed on the date asked for.
   if (row.reverses_entry_id) {
     const entry = await postReversal(trx, orgId, row.reverses_entry_id, {
@@ -166,21 +170,21 @@ export async function approveHeldJournal(trx: Trx, orgId: number, user: { userId
     });
     await markPosted(trx, id, entry.id, user.userId);
     await recordApprovalAction(trx, orgId, 'journal', id, 'approved', user.userId, note);
-    return entry;
+    return { ...entry, pending: false as const, step: step.step, of: step.of, nextRole: null };
   }
   const entry = await postManualJournal(trx, orgId, row.created_by_user_id, { ...input, approved: true });
   await markPosted(trx, id, entry.id, user.userId);
   await recordApprovalAction(trx, orgId, 'journal', id, 'approved', user.userId, note);
-  return entry;
+  return { ...entry, pending: false as const, step: step.step, of: step.of, nextRole: null };
 }
 
 export async function rejectHeldJournal(trx: Trx, orgId: number, user: { userId: number; role: RoleName }, id: number, reason: string) {
   const row = await load(trx, orgId, id, { deciding: true });
   if (row.kind !== 'approval') throw conflict('That entry is not waiting for approval.');
   if (!reason.trim()) throw badRequest('Say why it is being sent back.');
-  const rule = await ruleFor(trx, orgId, 'journal', toPaiseFromSql(row.total_amount));
-  if (rule && !mayApprove(user.role, rule.approverRole) && row.created_by_user_id !== user.userId) {
-    throw forbidden(`Only ${roleName(rule.approverRole)} can send this journal back.`);
+  const needs = await mayRejectAt(trx, orgId, user, 'journal', id, toPaiseFromSql(row.total_amount));
+  if (needs && row.created_by_user_id !== user.userId) {
+    throw forbidden(`Only ${needs} can send this journal back at this step.`);
   }
   await trx.updateTable('held_journals').set({
     status: 'rejected', note: reason.trim(), decided_by_user_id: user.userId, decided_at: new Date(),

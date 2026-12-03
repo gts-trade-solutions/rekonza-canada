@@ -32,8 +32,10 @@ import { einvoiceApplicability, irnRequired, registrationOn } from './statutory'
 import { bestDiscount, discountsFor, pricesFor } from './price-lists';
 import { batchesForSale } from './batches';
 import { seriesFor } from './voucher-types';
-import { costLines, type DocumentLineInput } from './lines';
-import { roundToRupee } from '../../money';
+import { costLines, type CostedDocument, type DocumentLineInput } from './lines';
+import { taxProfile } from './tax-profile';
+import { canadianSaleSupply } from './canada-supply';
+import { roundToRupee, currencySymbol, moneyLocale } from '../../money';
 import { toPaiseFromSql, toSqlFromPaise } from '../money-sql';
 import { assertApproved, recordDiscardedIfPending, ruleFor, submitForApproval } from './approvals';
 import { allocateNumber, assertGstDocNumber, postEntry, reverseEntry, type DraftLine } from '../ledger/posting';
@@ -42,6 +44,9 @@ import { ApiError, badRequest, notFound } from '../http';
 import { tcsRateOn } from '../tax/rates';
 import { itemSaleAccounts } from './item-accounts';
 import { plain, recordDeletion, reverseForChange, unlinkDocument } from './doc-delete';
+import { homeCurrency } from './tax-profile';
+import { currentFyStartMonth } from '../money-context';
+import { revenueScheduleBlocker } from './revenue-recognition';
 
 /** '26-27' for any date in the 2026-27 financial year. */
 /** Whether every line is a service: by its item, or by a SAC (99…) code. */
@@ -70,9 +75,16 @@ export async function setExportDetails(trx: Trx, orgId: number, invoiceId: numbe
   }).where('id', '=', invoiceId).execute();
 }
 
-export function fyLabelFor(date: string): string {
+/**
+ * The fiscal year a document number carries: "26-27" for India's April to
+ * March, or the calendar year, "2026", for a company whose year starts in
+ * January, as a Canadian one's does (migration 140). The month comes from the
+ * request's company (money-context.ts); outside a request it is April.
+ */
+export function fyLabelFor(date: string, startMonth: number = currentFyStartMonth()): string {
   const [y, m] = date.split('-').map(Number);
-  const start = m < 4 ? y - 1 : y;
+  if (startMonth === 1) return String(y);
+  const start = m < startMonth ? y - 1 : y;
   return `${String(start).slice(2)}-${String((start + 1) % 100).padStart(2, '0')}`;
 }
 
@@ -179,9 +191,9 @@ export interface CreateInvoiceInput {
 export interface ForeignCurrency { currency: string; rate: number }
 
 /** The currency of a document, or null for rupees. */
-export function foreignOf(input: { currency?: string; exchangeRate?: number }): ForeignCurrency | null {
-  const c = (input.currency ?? 'INR').trim().toUpperCase();
-  if (c === 'INR') return null;
+export function foreignOf(input: { currency?: string; exchangeRate?: number }, home = 'INR'): ForeignCurrency | null {
+  const c = (input.currency ?? home).trim().toUpperCase();
+  if (c === home) return null;
   if (!/^[A-Z]{3}$/.test(c)) throw badRequest('A currency is a three-letter code, such as USD.');
   if (!(input.exchangeRate && input.exchangeRate > 0)) throw badRequest(`Give the exchange rate: rupees for one ${c}.`);
   return { currency: c, rate: input.exchangeRate };
@@ -259,7 +271,9 @@ export async function createInvoice(
   const replace = opts.replace ?? null;
   if (!input.lines.length) throw badRequest('An invoice needs at least one line.');
   // A customer on a price list is charged from it, on any line that names no price.
-  if (!foreignOf(input) && input.lines.some((l) => l.itemId && l.ratePaise === undefined)) {
+  // The company's own currency: rupees, or Canadian dollars for a Canadian company.
+  const home = await homeCurrency(trx, orgId);
+  if (!foreignOf(input, home) && input.lines.some((l) => l.itemId && l.ratePaise === undefined)) {
     const prices = await pricesFor(trx, orgId, input.customerId);
     if (prices) {
       input = { ...input, lines: input.lines.map((l) => (l.itemId && l.ratePaise === undefined && prices.has(l.itemId) ? { ...l, ratePaise: prices.get(l.itemId)! } : l)) };
@@ -272,7 +286,7 @@ export async function createInvoice(
       input = { ...input, lines: input.lines.map((l) => (l.itemId && l.discountPct === undefined ? { ...l, discountPct: bestDiscount(rules, l.itemId, l.qty) || undefined } : l)) };
     }
   }
-  const fx = foreignOf(input);
+  const fx = foreignOf(input, home);
   const foreign = fx ? foreignTotals(input) : null;
   if (fx) input = inRupees(input, fx.rate);
 
@@ -286,7 +300,7 @@ export async function createInvoice(
 
   const customer = await trx
     .selectFrom('contacts')
-    .select(['id', 'display_name', 'state_code', 'gst_treatment', 'pan', 'gstin'])
+    .select(['id', 'display_name', 'state_code', 'gst_treatment', 'pan', 'gstin', 'ca_marketplace_collects'])
     .where('id', '=', input.customerId)
     .where('org_id', '=', orgId)
     .executeTakeFirst();
@@ -294,80 +308,98 @@ export async function createInvoice(
 
   // Goods go to the ship-to; services to the customer (lib/tax/gst.ts).
   const ship = input.shipTo?.stateCode ? input.shipTo : null;
-  if (ship && !/^\d{2}$/.test(ship.stateCode)) throw badRequest('The ship-to state is a two-digit state code.');
-  if (ship?.pincode && !/^[1-9]\d{5}$/.test(ship.pincode)) throw badRequest('A ship-to PIN code is six digits.');
-  const placeOfSupply = placeOfSupplyFor({
-    billToState: customer.state_code,
-    shipToState: ship?.stateCode,
-    shipToThirdParty: !!ship?.thirdParty,
-    servicesOnly: ship ? await servicesOnly(trx, orgId, input.lines) : true,
-    override: input.placeOfSupply,
-  });
-  // A composition dealer, or a business not registered at all, issues a bill
-  // of supply with no tax on it. A composition dealer may not supply across a
-  // state border either, exports and SEZs included (CGST Act s.10(2)(d), (2A)(c)).
-  const registration = await registrationOn(trx, orgId, input.date);
-
-  // An export goes without IGST only under a Letter of Undertaking in force on
-  // its date; otherwise IGST is paid on it and claimed back (lib/tax/gst.ts
-  // exportTaxFor). A debit note is part of the supply it corrects, so it
-  // always takes what that invoice took, and the LUT that invoice went under.
-  const exporting = registration === 'regular' && isExportSupply(customer.gst_treatment, placeOfSupply);
-  const trade = exporting ? await tradeProfile(trx, orgId) : null;
-  let exportWithTax: boolean | undefined;
-  let lutArn = trade?.lutArn ?? null;
+  let placeOfSupply: string;
+  let supplyType: SupplyType;
+  let costed: CostedDocument;
+  let marketCollected: 'provincial' | 'all' | null = null;
+  let lutArn: string | null = null;
   const exportNotes: string[] = [];
-  if (exporting) {
-    const against = input.docKind === 'debit_note' && input.againstInvoiceId
-      ? await trx.selectFrom('invoices').select(['supply_type', 'export_lut_arn']).where('id', '=', input.againstInvoiceId).where('org_id', '=', orgId).executeTakeFirst()
-      : null;
-    if (against && (against.supply_type === 'export_lut' || against.supply_type === 'export_with_tax')) {
-      exportWithTax = against.supply_type === 'export_with_tax';
-      lutArn = against.export_lut_arn ?? lutArn;
-    } else {
-      const decided = exportTaxFor(trade, input.date, { asked: input.exportWithTax, source: input.exportFromSource, history: input.exportAsBilled });
-      if (decided.refused) {
-        throw badRequest(`${decided.refused}, so this export cannot go with IGST nil. Raise it with IGST paid, or record the LUT in Settings → Organisation.`);
+  let eco: { gstin: string; section: '52' | '9_5' } | null = null;
+  const canadian = (await taxProfile(trx, orgId)).country === 'CA';
+  if (canadian) {
+    // A Canadian company's sale: by province, GST/HST and PST/QST (canada-supply.ts).
+    ({ placeOfSupply, supplyType, costed, marketplace: marketCollected } = await canadianSaleSupply(trx, orgId, {
+      customer, ship, override: input.placeOfSupply,
+      servicesOnly: ship ? await servicesOnly(trx, orgId, input.lines) : true,
+      lines: input.lines, date: input.date,
+      indian: { reverseCharge: !!input.reverseCharge, billOfSupply: !!input.billOfSupply, eco: !!input.eco?.gstin?.trim(), tcs: !!input.tcsCode, exportWithTax: input.exportWithTax === true },
+    }));
+  } else {
+    // Goods go to the ship-to; services to the customer (lib/tax/gst.ts).
+    if (ship && !/^\d{2}$/.test(ship.stateCode)) throw badRequest('The ship-to state is a two-digit state code.');
+    if (ship?.pincode && !/^[1-9]\d{5}$/.test(ship.pincode)) throw badRequest('A ship-to PIN code is six digits.');
+    placeOfSupply = placeOfSupplyFor({
+      billToState: customer.state_code,
+      shipToState: ship?.stateCode,
+      shipToThirdParty: !!ship?.thirdParty,
+      servicesOnly: ship ? await servicesOnly(trx, orgId, input.lines) : true,
+      override: input.placeOfSupply,
+    });
+    // A composition dealer, or a business not registered at all, issues a bill
+    // of supply with no tax on it. A composition dealer may not supply across a
+    // state border either, exports and SEZs included (CGST Act s.10(2)(d), (2A)(c)).
+    const registration = await registrationOn(trx, orgId, input.date);
+
+    // An export goes without IGST only under a Letter of Undertaking in force on
+    // its date; otherwise IGST is paid on it and claimed back (lib/tax/gst.ts
+    // exportTaxFor). A debit note is part of the supply it corrects, so it
+    // always takes what that invoice took, and the LUT that invoice went under.
+    const exporting = registration === 'regular' && isExportSupply(customer.gst_treatment, placeOfSupply);
+    const trade = exporting ? await tradeProfile(trx, orgId) : null;
+    let exportWithTax: boolean | undefined;
+    lutArn = trade?.lutArn ?? null;
+    if (exporting) {
+      const against = input.docKind === 'debit_note' && input.againstInvoiceId
+        ? await trx.selectFrom('invoices').select(['supply_type', 'export_lut_arn']).where('id', '=', input.againstInvoiceId).where('org_id', '=', orgId).executeTakeFirst()
+        : null;
+      if (against && (against.supply_type === 'export_lut' || against.supply_type === 'export_with_tax')) {
+        exportWithTax = against.supply_type === 'export_with_tax';
+        lutArn = against.export_lut_arn ?? lutArn;
+      } else {
+        const decided = exportTaxFor(trade, input.date, { asked: input.exportWithTax, source: input.exportFromSource, history: input.exportAsBilled });
+        if (decided.refused) {
+          throw badRequest(`${decided.refused}, so this export cannot go with IGST nil. Raise it with IGST paid, or record the LUT in Settings → Organisation.`);
+        }
+        if (decided.note) exportNotes.push(decided.note);
+        exportWithTax = decided.withTax;
       }
-      if (decided.note) exportNotes.push(decided.note);
-      exportWithTax = decided.withTax;
     }
-  }
-  let supplyType = resolveSupplyType({
-    branchStateCode: branch.state_code,
-    placeOfSupply,
-    customerTreatment: customer.gst_treatment as never,
-    exportWithTax,
-  }) as SupplyType;
+    supplyType = resolveSupplyType({
+      branchStateCode: branch.state_code,
+      placeOfSupply,
+      customerTreatment: customer.gst_treatment as never,
+      exportWithTax,
+    }) as SupplyType;
 
-  if (registration === 'composition' && supplyType !== 'intra' && supplyType !== 'nil_or_exempt') {
-    throw badRequest(
-      'A composition dealer cannot make an inter-state supply, an export or a supply to an SEZ. ' +
-        'Check the place of supply, or leave composition first (Settings → Statutory).',
-    );
-  }
-  if (registration !== 'regular') supplyType = 'nil_or_exempt';
+    if (registration === 'composition' && supplyType !== 'intra' && supplyType !== 'nil_or_exempt') {
+      throw badRequest(
+        'A composition dealer cannot make an inter-state supply, an export or a supply to an SEZ. ' +
+          'Check the place of supply, or leave composition first (Settings → Statutory).',
+      );
+    }
+    if (registration !== 'regular') supplyType = 'nil_or_exempt';
 
-  let costed = await costLines(trx, orgId, supplyType, input.lines, 'sale_price', input.date);
-  // A bill of supply carries no tax: a registered business raises one only for exempt, nil-rated or non-GST goods.
-  if (input.billOfSupply && registration === 'regular' && costed.lines.some((c) => c.gstRatePct > 0)) {
-    throw badRequest('A bill of supply carries no tax: every line must be exempt, nil-rated or non-GST (0%). Raise a tax invoice for taxable goods.');
-  }
-  if (input.reverseCharge) {
-    if (input.billOfSupply) throw badRequest('A bill of supply carries no tax, so it cannot be under reverse charge.');
-    const problem = reverseChargeProblem({ buyerGstin: customer.gstin, supplyType });
-    if (problem) throw badRequest(problem);
-    costed = withoutTax(costed);
-  }
-  // Through an e-commerce operator: under s.9(5) the operator is the one liable
-  // for the tax, so this invoice charges none (as with reverse charge).
-  const eco = input.eco?.gstin?.trim() ? { gstin: input.eco.gstin.trim().toUpperCase(), section: input.eco.section } : null;
-  if (eco) {
-    if (!/^\d{2}[A-Z0-9]{13}$/.test(eco.gstin)) throw badRequest('Give the e-commerce operator\'s GSTIN: 15 characters, as on its TCS registration.');
-    if (['export_lut', 'export_with_tax', 'sez'].includes(supplyType)) throw badRequest('An export or SEZ supply is not made through an e-commerce operator\'s TCS or section 9(5).');
-    if (eco.section === '9_5') {
-      if (input.reverseCharge) throw badRequest('Under section 9(5) the operator pays the tax; the invoice cannot be under reverse charge as well.');
+    costed = await costLines(trx, orgId, supplyType, input.lines, 'sale_price', input.date);
+    // A bill of supply carries no tax: a registered business raises one only for exempt, nil-rated or non-GST goods.
+    if (input.billOfSupply && registration === 'regular' && costed.lines.some((c) => c.gstRatePct > 0)) {
+      throw badRequest('A bill of supply carries no tax: every line must be exempt, nil-rated or non-GST (0%). Raise a tax invoice for taxable goods.');
+    }
+    if (input.reverseCharge) {
+      if (input.billOfSupply) throw badRequest('A bill of supply carries no tax, so it cannot be under reverse charge.');
+      const problem = reverseChargeProblem({ buyerGstin: customer.gstin, supplyType });
+      if (problem) throw badRequest(problem);
       costed = withoutTax(costed);
+    }
+    // Through an e-commerce operator: under s.9(5) the operator is the one liable
+    // for the tax, so this invoice charges none (as with reverse charge).
+    eco = input.eco?.gstin?.trim() ? { gstin: input.eco.gstin.trim().toUpperCase(), section: input.eco.section } : null;
+    if (eco) {
+      if (!/^\d{2}[A-Z0-9]{13}$/.test(eco.gstin)) throw badRequest('Give the e-commerce operator\'s GSTIN: 15 characters, as on its TCS registration.');
+      if (['export_lut', 'export_with_tax', 'sez'].includes(supplyType)) throw badRequest('An export or SEZ supply is not made through an e-commerce operator\'s TCS or section 9(5).');
+      if (eco.section === '9_5') {
+        if (input.reverseCharge) throw badRequest('Under section 9(5) the operator pays the tax; the invoice cannot be under reverse charge as well.');
+        costed = withoutTax(costed);
+      }
     }
   }
   const computed = costed.lines;
@@ -376,12 +408,13 @@ export async function createInvoice(
   // sells an asset. Nothing else: an invoice line is never a liability or a cost.
   const ownAccounts = [...new Set(input.lines.map((l) => l.accountId).filter((x): x is number => !!x))];
   if (ownAccounts.length) {
-    const found = await trx.selectFrom('accounts').select(['id', 'code', 'type'])
+    const found = await trx.selectFrom('accounts').select(['id', 'code', 'type', 'subtype'])
       .where('org_id', '=', orgId).where('id', 'in', ownAccounts).execute();
     for (const id of ownAccounts) {
       const a = found.find((f) => f.id === id);
-      if (!a || (a.type !== 'income' && a.code !== CODE.ASSET_DISPOSAL)) {
-        throw badRequest('An invoice line can be credited only to an income account, or to Asset Disposal Clearing.');
+      // A lessor's finance lease payment reduces the net investment in the lease (migration 152).
+      if (!a || (a.type !== 'income' && a.code !== CODE.ASSET_DISPOSAL && !(a.type === 'asset' && a.subtype === 'lease_receivable'))) {
+        throw badRequest('An invoice line can be credited only to an income account, to Asset Disposal Clearing, or to a net investment in leases.');
       }
     }
   }
@@ -408,7 +441,8 @@ export async function createInvoice(
     tcsCode = rate.code;
   }
   const gross = tax.taxablePaise + totalTaxPaise(tax) + shipping + adjustment + tcs;
-  const { rounded, roundOff } = input.roundTotal === false ? { rounded: gross, roundOff: 0 } : roundToRupee(gross);
+  // Rounding the total to the rupee is an Indian invoice habit; a Canadian invoice is to the cent.
+  const { rounded, roundOff } = input.roundTotal === false || canadian ? { rounded: gross, roundOff: 0 } : roundToRupee(gross);
 
   // Goods, services, or a mix — inferred from the lines when the caller is
   // silent. It decides which GSTR-1 table the supply is reported in.
@@ -502,6 +536,9 @@ export async function createInvoice(
       place_of_supply: placeOfSupply,
       supply_type: supplyType,
       supply_kind: supplyKind,
+      // A sale through a marketplace that collects the tax itself (migration 147): what it collects, for the returns.
+      marketplace_collects: costed.marketplaceTaxPaise !== undefined ? marketCollected : null,
+      marketplace_tax: toSqlFromPaise(costed.marketplaceTaxPaise ?? 0),
       status,
       subtotal: toSqlFromPaise(tax.taxablePaise),
       doc_discount: toSqlFromPaise(0),
@@ -552,11 +589,11 @@ export async function createInvoice(
     await trx.updateTable('invoices').set({
       ...changed,
       journal_entry_id: null,
-      currency: 'INR', exchange_rate: '1', fc_subtotal: null, fc_total: null,
+      currency: home, exchange_rate: '1', fc_subtotal: null, fc_total: null,
     } as Updateable<DB['invoices']>).where('id', '=', replace.id).where('org_id', '=', orgId).execute();
     invoiceId = replace.id;
   } else {
-    const inserted = await trx.insertInto('invoices').values(values).executeTakeFirstOrThrow();
+    const inserted = await trx.insertInto('invoices').values({ ...values, currency: home }).executeTakeFirstOrThrow();
     invoiceId = Number(inserted.insertId);
   }
   if (series.voucherTypeId && !replace) {
@@ -776,6 +813,8 @@ export async function voidInvoice(
     .executeTakeFirst();
   if (!inv) throw notFound('Invoice not found.');
   if (inv.status === 'void') throw new ApiError(409, 'That invoice is already void.', 'conflict');
+  const spread = await revenueScheduleBlocker(trx, orgId, inv);
+  if (spread) throw new ApiError(409, spread, 'locked_document');
 
   if (toPaiseFromSql(inv.amount_paid) > 0) {
     throw new ApiError(
@@ -853,6 +892,9 @@ async function changeBlocker(trx: Trx, orgId: number, inv: { id: number; number:
   if (inv.status === 'void') {
     return what === 'edit' ? `${inv.number} is void. Clone it to raise it again.` : null;
   }
+  // Revenue spread over time from it (services/revenue-recognition.ts): its schedule goes first.
+  const spread = await revenueScheduleBlocker(trx, orgId, inv);
+  if (spread) return spread;
   const irn = await trx.selectFrom('einvoices').select('status').where('invoice_id', '=', inv.id).where('org_id', '=', orgId).executeTakeFirst();
   if (irn?.status === 'submitted') {
     return `${inv.number} has a registered IRN, so the government holds it as issued. Cancel the e-invoice first ` +
@@ -928,7 +970,7 @@ export async function updateInvoice(
   const paid = toPaiseFromSql(inv.amount_paid);
   if (paid > made.totalPaise) {
     throw new ApiError(409,
-      `₹${(paid / 100).toLocaleString('en-IN')} has already been received against ${inv.number}; the new total cannot be less. ` +
+      `${currencySymbol()}${(paid / 100).toLocaleString(moneyLocale().locale)} has already been received against ${inv.number}; the new total cannot be less. ` +
       'Remove a payment or credit first.', 'has_payments');
   }
   if (issued) {

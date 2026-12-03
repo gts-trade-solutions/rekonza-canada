@@ -30,6 +30,7 @@ import { gstr3bForm, gstr3bPeriod } from './gstr3b-form';
 import { itcReconciliation } from './compliance';
 import { claimShifts, shiftTotal } from './itc-claims';
 import { ZERO_HEADS, type Gstr3bHeads } from '../../gst/gstr3b-layout';
+import { currencySymbol, moneyLocale } from '../../money';
 
 const p = toPaiseFromSql;
 const fromRupees = (n: unknown) => Math.round(Number(n ?? 0) * 100);
@@ -43,7 +44,7 @@ const sub = (a: Gstr3bHeads, b: Gstr3bHeads): Gstr3bHeads => ({
 });
 const isZero = (h: Gstr3bHeads) => !h.taxablePaise && !h.igstPaise && !h.cgstPaise && !h.sgstPaise && !h.cessPaise;
 const taxOf = (h: Gstr3bHeads) => h.igstPaise + h.cgstPaise + h.sgstPaise + h.cessPaise;
-const rupees = (paise: number) => `₹${(paise / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const rupees = (paise: number) => `${currencySymbol()}${(paise / 100).toLocaleString(moneyLocale().locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 export interface CompareRow {
   key: string;

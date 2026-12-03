@@ -19,6 +19,9 @@ type Approval = {
   status: 'none' | 'pending' | 'approved' | 'rejected';
   needed: boolean;
   approverRole: string | null;
+  /** The approval matrix: the step it waits at, of how many. */
+  step?: number;
+  of?: number;
   rejectionReason: string | null;
   submittedById: string | null;
 };
@@ -59,12 +62,15 @@ export function ApprovalBar({
   };
 
   if (approval.status === 'pending') {
+    // The approval matrix: a step before the last leaves it waiting for the next role.
+    const matrix = (approval.of ?? 1) > 1;
+    const last = !matrix || approval.step === approval.of;
     return (
       <Card className="flex flex-wrap items-center gap-3 border-sky-500/40 bg-sky-500/5 p-4" data-slot="approval-bar">
         <Clock className="size-4 shrink-0 text-sky-600" />
         <p className="min-w-0 flex-1 text-sm">
-          <span className="font-medium">Waiting for approval by {roleName(approval.approverRole)}.</span>{' '}
-          {mine ? 'You submitted it, so someone else has to approve it.' : 'It posts the moment it is approved.'}
+          <span className="font-medium">Waiting for approval by {roleName(approval.approverRole)}{matrix ? ` (step ${approval.step} of ${approval.of})` : ''}.</span>{' '}
+          {mine ? 'You submitted it, so someone else has to approve it.' : last ? 'It posts the moment it is approved.' : 'The next step follows; it posts at the last.'}
         </p>
         {canDecide && (
           <div className="flex gap-2">
@@ -74,8 +80,8 @@ export function ApprovalBar({
             }}>
               <Undo2 className="size-3.5" /> Send back
             </Button>
-            <Button size="sm" className="gap-1.5" disabled={busy} onClick={() => void run(() => approvals.approve(doc, id), `${number} approved and posted`)}>
-              {busy ? <Loader2 className="size-3.5 animate-spin" /> : <CheckCircle2 className="size-3.5" />} Approve and post
+            <Button size="sm" className="gap-1.5" disabled={busy} onClick={() => void run(() => approvals.approve(doc, id), last ? `${number} approved and posted` : `Step ${approval.step} of ${approval.of} approved; ${number} waits for the next`)}>
+              {busy ? <Loader2 className="size-3.5 animate-spin" /> : <CheckCircle2 className="size-3.5" />} {last ? 'Approve and post' : `Approve step ${approval.step}`}
             </Button>
           </div>
         )}

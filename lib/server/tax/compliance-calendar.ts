@@ -47,6 +47,7 @@ import { depositDueDate, returnDueDate, type Quarter } from './tds-returns';
 import { certificateDueDate } from './tds-certificates';
 import { statutoryRegister, type StatutoryComponent } from '../payroll/statutory-dues';
 import { salaryTdsMonths } from '../payroll/salary-tds';
+import { currencySymbol, moneyLocale } from '../../money';
 
 export type Area = 'gst' | 'tds' | 'income_tax' | 'roc' | 'msme' | 'payroll';
 
@@ -261,7 +262,7 @@ export function ptDueDate(stateCode: string | null, month: string): { date: stri
 
 const COMPONENT_KEY: Record<StatutoryComponent, string> = { pf: 'pf', esi: 'esi', pt: 'pt', lwf: 'lwf' };
 type AutoDone = { on: string; reference: string | null; by: string; paid: CalendarRow['paid'] };
-const inr = (paise: number) => `₹${(paise / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`;
+const inr = (paise: number) => `${currencySymbol()}${(paise / 100).toLocaleString(moneyLocale().locale, { minimumFractionDigits: 2 })}`;
 
 /**
  * What Payroll has recorded as paid or filed, by calendar key and period, and
@@ -330,7 +331,8 @@ export async function calendarProfile(ex: Executor, orgId: number): Promise<Cale
   const company = o.deductor_type ? ['K', 'M'].includes(o.deductor_type) : COMPANY_NAME.test(o.legal_name ?? o.name);
   return {
     registration: o.gst_registration_type,
-    frequency: o.gst_filing_frequency,
+    // 'annual' is a Canadian GST/HST period (migration 140); an Indian return is monthly or quarterly.
+    frequency: o.gst_filing_frequency === 'annual' ? 'quarterly' : o.gst_filing_frequency,
     stateCode: branch?.state_code ?? null,
     einvoicing: !!o.aato_above_5cr,
     deductsTds: !!o.tan,

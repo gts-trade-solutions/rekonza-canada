@@ -20,6 +20,7 @@ import type { Paise } from '../../types';
 import { toPaiseFromSql, toSqlFromPaise } from '../money-sql';
 import { badRequest } from '../http';
 import { createInvoice } from './sales';
+import { currencySymbol, moneyLocale } from '../../money';
 
 const DAY = 86_400_000;
 const t = (d: string) => Date.parse(`${d}T00:00:00Z`);
@@ -76,7 +77,7 @@ export async function raiseInterestInvoice(
     branchId: o.branchId, customerId: o.customerId, date: o.asOf, dueDate: o.asOf, status: 'draft',
     subject: 'Interest on overdue invoices',
     lines: rows.map((r) => ({
-      description: `Interest at ${o.ratePct}% a year on ${r.number} (₹${(r.balancePaise / 100).toLocaleString('en-IN')} overdue) for ${r.days} days, ${r.from} to ${r.to}`,
+      description: `Interest at ${o.ratePct}% a year on ${r.number} (${currencySymbol()}${(r.balancePaise / 100).toLocaleString(moneyLocale().locale)} overdue) for ${r.days} days, ${r.from} to ${r.to}`,
       hsnSac: r.hsnSac ?? undefined, qty: 1, ratePaise: r.interestPaise, gstRatePct: r.gstRatePct,
     })),
   });

@@ -7,6 +7,7 @@ import { recordBillOfEntry, voidBillOfEntry } from '@/lib/server/services/bill-o
 import { BillOfEntryBody, toBillOfEntryInput } from '@/lib/server/bill-of-entry-input';
 import { ownedBy } from '@/lib/server/own-records';
 import { assertOwnedRow } from '@/lib/server/own-guard';
+import { currencySymbol } from '@/lib/money';
 
 // Bills of entry: what customs charged on goods imported (services/bill-of-entry.ts).
 
@@ -45,7 +46,7 @@ export const POST = route(
       const made = await recordBillOfEntry(trx, orgId, user.userId, toBillOfEntryInput(input));
       await logAudit({
         trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'create', targetType: 'bill_of_entry', targetId: made.id,
-        targetLabel: input.boeNo, detail: `Bill of entry ${input.boeNo}, ${input.portCode}: ₹${(made.totalPaise / 100).toFixed(2)} paid at customs`, ...auditMeta(req),
+        targetLabel: input.boeNo, detail: `Bill of entry ${input.boeNo}, ${input.portCode}: ${currencySymbol()}${(made.totalPaise / 100).toFixed(2)} paid at customs`, ...auditMeta(req),
       });
       return made;
     });

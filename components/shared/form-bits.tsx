@@ -6,7 +6,7 @@ import type { ReactNode } from 'react';
 import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
-import { toRupees } from '@/lib/money';
+import { currencySymbol, toRupees } from '@/lib/money';
 
 export function Field({
   label,
@@ -81,7 +81,7 @@ export function MoneyInput({
   return (
     <div className="relative">
       <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">
-        ₹
+        {currencySymbol()}
       </span>
       <Input
         type="number"

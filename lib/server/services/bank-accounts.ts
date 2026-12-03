@@ -17,6 +17,7 @@ import { sql } from 'kysely';
 import type { Trx } from '../db';
 import { badRequest, notFound } from '../http';
 import { createBankAccount } from './banking';
+import { homeCurrency } from './tax-profile';
 
 export const BANK_CURRENCIES = ['AED', 'AUD', 'CAD', 'CNY', 'EUR', 'GBP', 'INR', 'SAR', 'USD', 'ZAR', 'JPY'] as const;
 
@@ -36,11 +37,12 @@ export interface BankAccountInput {
   openingDate?: string | null;
 }
 
-function clean(input: BankAccountInput) {
+function clean(input: BankAccountInput, home = 'INR') {
   const name = input.name.trim();
   // Zoho's own words for an empty name.
   if (!name) throw badRequest('Please enter a valid account name.');
-  const currency = (input.currency || 'INR').toUpperCase();
+  // In the company's own currency (INR, or CAD for a Canadian company) unless another is chosen.
+  const currency = (input.currency || home).toUpperCase();
   if (!(BANK_CURRENCIES as readonly string[]).includes(currency)) throw badRequest(`${currency} is not a currency an account can be held in here.`);
   const card = input.kind === 'card';
   // A card has neither an account number nor an IFSC on Zoho's form.
@@ -70,7 +72,7 @@ async function primaryOnly(trx: Trx, orgId: number, id: number) {
 
 /** Zoho's Add Bank or Credit Card: the account and its ledger account. */
 export async function addBankAccount(trx: Trx, orgId: number, userId: number | null, input: BankAccountInput) {
-  const c = clean(input);
+  const c = clean(input, await homeCurrency(trx, orgId));
   await assertUniqueName(trx, orgId, c.name);
   const created = await createBankAccount(trx, orgId, userId, {
     kind: input.kind, name: c.name, bankName: c.bankName, accountLast4: c.number ? c.number.slice(-4) : null, ifsc: c.ifsc,
@@ -89,7 +91,7 @@ export async function updateBankAccount(trx: Trx, orgId: number, id: number, inp
   const row = await trx.selectFrom('bank_accounts').select(['id', 'kind', 'ledger_account_id'])
     .where('id', '=', id).where('org_id', '=', orgId).executeTakeFirst();
   if (!row) throw notFound('That account does not exist.');
-  const c = clean({ ...input, kind: row.kind === 'card' ? 'card' : 'bank' });
+  const c = clean({ ...input, kind: row.kind === 'card' ? 'card' : 'bank' }, await homeCurrency(trx, orgId));
   await assertUniqueName(trx, orgId, c.name, id);
   await trx.updateTable('bank_accounts').set({
     name: c.name, account_code: c.code, currency: c.currency, account_number: c.number,

@@ -19,6 +19,7 @@ import { api, ApiError } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
 import { cn } from '@/lib/utils';
 import { dayLabel } from '@/lib/date-range';
+import { currencySymbol, moneyLocale } from '@/lib/money';
 
 type Status = 'in_place' | 'partial' | 'off' | 'attention';
 type Enforcement = 'off' | 'warn' | 'block';
@@ -107,7 +108,7 @@ export function ControlsPanel({ canEdit }: { canEdit: boolean }) {
     setBusy(true);
     try {
       const r = await api.post<{ from: string; openingPaise: number }>('/api/settings/stock-accounting', { action: 'switch', from });
-      toast.success('Perpetual inventory is on', { description: `₹${(r.openingPaise / 100).toLocaleString('en-IN')} of stock on hand taken into the ledger on ${r.from}.` });
+      toast.success('Perpetual inventory is on', { description: `${currencySymbol()}${(r.openingPaise / 100).toLocaleString(moneyLocale().locale)} of stock on hand taken into the ledger on ${r.from}.` });
       await state.refetch();
     } catch (e) {
       toast.error('Not switched', { description: e instanceof ApiError ? e.message : String(e) });

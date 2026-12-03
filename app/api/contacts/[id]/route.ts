@@ -207,6 +207,10 @@ export const GET = route(
         incorporatedOn: c.incorporated_on ? String(c.incorporated_on).slice(0, 10) : null,
         country: c.country,
         supplies: c.supplies,
+        // Canada (migration 142): a construction subcontractor (T5018), and a non-resident's NR4 code and rate.
+        caT5018: !!c.ca_t5018, hasCaSin: !!c.ca_sin, caNr4Code: c.ca_nr4_code, caNr4Rate: c.ca_nr4_rate != null ? Number(c.ca_nr4_rate) : null,
+        caRecipientType: c.ca_recipient_type, caForeignTaxId: c.ca_foreign_tax_id, caMarketplaceCollects: c.ca_marketplace_collects,
+        caPadAgreedOn: c.ca_pad_agreed_on ? String(c.ca_pad_agreed_on).slice(0, 10) : null, caPadKind: c.ca_pad_kind,
         billingAddress: c.billing_address,
         shippingAddress: c.shipping_address,
         notes: c.notes,

@@ -32,6 +32,7 @@ import { KindOfBusinessSelect } from '@/components/shared/kind-of-business';
 import { companyTypeFrom } from '@/lib/company-profile';
 import { SupplyKindPicker } from '@/components/forms/supply-kind-picker';
 import { countryCurrency, countryOptions } from '@/lib/countries';
+import { baseCurrency } from '@/lib/money';
 
 type Editable = Omit<ContactRow, 'receivablePaise' | 'payablePaise' | 'invoiceCount' | 'billCount'>;
 
@@ -76,7 +77,7 @@ export function ContactEditDialog({ contact, onClose, onSaved }: {
     if (v === 'overseas') return setF({ ...f, gstTreatment: v, stateCode: '96', gstin: null });
     if (f.gstTreatment !== 'overseas' && f.stateCode !== '96') return setF({ ...f, gstTreatment: v });
     const indian = contact?.stateCode && contact.stateCode !== '96' ? contact.stateCode : homeState;
-    setF({ ...f, gstTreatment: v, stateCode: indian, country: null, currency: 'INR' });
+    setF({ ...f, gstTreatment: v, stateCode: indian, country: null, currency: baseCurrency() });
   };
   const isVendor = f.kind !== 'customer';
   const set = <K extends keyof Editable>(k: K, v: Editable[K]) => setF({ ...f, [k]: v });
@@ -106,7 +107,7 @@ export function ContactEditDialog({ contact, onClose, onSaved }: {
         ...(f.kind !== 'vendor' ? { supplies: f.supplies ?? 'both' } : {}),
         billingAddress: n(f.billingAddress), shippingAddress: n(f.shippingAddress),
         bankAccountName: n(f.bankAccountName), bankAccountNo: n(f.bankAccountNo) ?? '', bankIfsc: n(f.bankIfsc) ?? '',
-        bankName: n(f.bankName), notes: n(f.notes), currency: (f.currency || 'INR').toUpperCase(),
+        bankName: n(f.bankName), notes: n(f.notes), currency: (f.currency || baseCurrency()).toUpperCase(),
         ...(f.kind === 'vendor' ? {} : { priceListId: f.priceListId || null }),
       });
       toast.success(`${f.displayName} saved`);
@@ -139,7 +140,7 @@ export function ContactEditDialog({ contact, onClose, onSaved }: {
             {f.gstTreatment === 'overseas' && (
               <Field label="Country" error={errors.country}>
                 <Combobox options={countryOptions()} value={f.country ?? ''} placeholder="Select the country" searchPlaceholder="Search countries" showAvatar={false}
-                  onChange={(v) => setF({ ...f, country: v, currency: !f.currency || f.currency === 'INR' ? countryCurrency(v) : f.currency })} />
+                  onChange={(v) => setF({ ...f, country: v, currency: !f.currency || f.currency === baseCurrency() ? countryCurrency(v) : f.currency })} />
               </Field>
             )}
             {f.kind !== 'vendor' && (
@@ -272,7 +273,7 @@ export function ContactEditDialog({ contact, onClose, onSaved }: {
 
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Currency" hint="Invoices and bills for an overseas party can be in their currency">
-              <Input value={f.currency ?? 'INR'} onChange={(e) => set('currency', e.target.value.toUpperCase().slice(0, 3))} className="font-mono" maxLength={3} />
+              <Input value={f.currency ?? baseCurrency()} onChange={(e) => set('currency', e.target.value.toUpperCase().slice(0, 3))} className="font-mono" maxLength={3} />
             </Field>
             {f.kind !== 'vendor' && (
               <Field label="Price list" hint="What they are charged when it is not the item's own price">

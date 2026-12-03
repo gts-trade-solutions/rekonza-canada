@@ -5,6 +5,7 @@ import { logAudit, auditMeta } from '@/lib/server/audit';
 import { deleteStatementLine, editStatementLine } from '@/lib/server/services/banking-changes';
 import { toPaiseFromSql } from '@/lib/server/money-sql';
 import { findMatches, linksOf } from '@/lib/server/services/bank-match';
+import { homeCurrency } from '@/lib/server/services/tax-profile';
 
 // One bank line, as Zoho's side panel shows it: Best Matches and Possible
 // Matches (bank-match.ts), a search over everything else open in the books,
@@ -42,12 +43,13 @@ export const GET = route(
     } = null;
     if (q.party) {
       const contactId = Number(q.party);
+      const home = await homeCurrency(db, orgId);
       const docs = line.direction === 'in'
         ? await db.selectFrom('invoices').select(['id', 'number', 'invoice_date as date', 'due_date', 'total', 'amount_paid'])
-          .where('org_id', '=', orgId).where('customer_id', '=', contactId).where('currency', '=', 'INR')
+          .where('org_id', '=', orgId).where('customer_id', '=', contactId).where('currency', '=', home)
           .where('status', 'in', ['approved', 'sent', 'overdue', 'partially_paid']).orderBy('due_date').orderBy('id').execute()
         : await db.selectFrom('bills').select(['id', 'internal_no as number', 'bill_date as date', 'due_date', 'total', 'amount_paid'])
-          .where('org_id', '=', orgId).where('vendor_id', '=', contactId).where('currency', '=', 'INR')
+          .where('org_id', '=', orgId).where('vendor_id', '=', contactId).where('currency', '=', home)
           .where('status', 'in', ['open', 'overdue', 'partially_paid']).orderBy('due_date').orderBy('id').execute();
       // A refund goes out of an advance: money in refunds a vendor's, money out a customer's.
       const advances = await db.selectFrom('payments').select(['id', 'number', 'payment_date', 'unapplied_amount'])

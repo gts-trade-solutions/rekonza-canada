@@ -29,7 +29,7 @@ import type { Paise, SupplyType } from '../../types';
 import { exportTaxFor, exportTaxOf, isExportSupply, resolveSupplyType, totalTaxPaise } from '../../tax/gst';
 import { tradeProfile } from './trade-profile';
 import { indiaToday } from './held-journals';
-import { roundToRupee } from '../../money';
+import { currencySymbol, moneyLocale } from '../../money';
 import { toPaiseFromSql, toSqlFromPaise } from '../money-sql';
 import { allocateNumber, allocateOrgNumber, assertGstDocNumber, postEntry, reverseEntry, type DraftLine } from '../ledger/posting';
 import { seriesFor } from './voucher-types';
@@ -37,6 +37,9 @@ import { registrationOn } from './statutory';
 import { afterStockMoved, returnCostLines } from './stock-ledger';
 import { CODE, accountIds, requireAccount } from '../ledger/chart-of-accounts';
 import { costLines, type DocumentLineInput } from './lines';
+import { roundedTotal, taxProfile } from './tax-profile';
+import { provinceProblem } from './canada-supply';
+import { OUTSIDE_CANADA, resolveMarketplace } from '../../tax/canada';
 import { fyLabelFor, createInvoice } from './sales';
 import { ApiError, badRequest, conflict, notFound } from '../http';
 import { voidReason, voidStamp } from './void-reason';
@@ -55,6 +58,8 @@ interface PartyContext {
   customerName: string;
   placeOfSupply: string;
   supplyType: SupplyType;
+  /** A Canadian customer that is a marketplace collecting the tax itself (migration 147). */
+  marketplace?: 'provincial' | 'all' | null;
 }
 
 /**
@@ -90,12 +95,27 @@ async function partyContext(
 
   const customer = await trx
     .selectFrom('contacts')
-    .select(['id', 'display_name', 'state_code', 'gst_treatment'])
+    .select(['id', 'display_name', 'state_code', 'gst_treatment', 'ca_marketplace_collects'])
     .where('id', '=', customerId)
     .where('org_id', '=', orgId)
     .executeTakeFirst();
   if (!customer) throw notFound('That customer does not exist.');
 
+  // A Canadian company: the province, and GST/HST with PST/QST (canada-supply.ts).
+  const profile = await taxProfile(trx, orgId);
+  if (profile.country === 'CA') {
+    const pos = placeOfSupplyOverride || (customer.gst_treatment === 'overseas' ? OUTSIDE_CANADA : customer.state_code);
+    const problem = provinceProblem(pos, placeOfSupplyOverride ? 'The place of supply' : `The customer ${customer.display_name}`);
+    if (problem) throw badRequest(problem);
+    return {
+      branchStateCode: branch.state_code,
+      branchGstin: branch.gstin,
+      customerName: customer.display_name,
+      placeOfSupply: pos,
+      supplyType: !profile.gstRegistered ? 'nil_or_exempt' : pos === OUTSIDE_CANADA ? 'ca_export' : 'ca_domestic',
+      marketplace: resolveMarketplace(customer.ca_marketplace_collects, pos, date ?? new Date().toISOString().slice(0, 10)),
+    };
+  }
   const placeOfSupply = placeOfSupplyOverride || customer.state_code;
   // A composition dealer, or a business not registered at all, charges no GST (services/sales.ts).
   const unregistered = date ? (await registrationOn(trx, orgId, date)) !== 'regular' : false;
@@ -262,9 +282,9 @@ export async function createEstimate(
   await checkPeople(trx, orgId, input);
   const ctx = await partyContext(trx, orgId, input.branchId, input.customerId, input.placeOfSupply, input.date);
   const costed = await reverseCharged(trx, orgId, input.customerId, ctx.supplyType,
-    await costLines(trx, orgId, ctx.supplyType, input.lines, 'sale_price', input.date), input.reverseCharge);
+    await costLines(trx, orgId, ctx.supplyType, input.lines, 'sale_price', input.date, ctx.placeOfSupply, ctx.marketplace), input.reverseCharge);
   const extras = extrasOf(input);
-  const { rounded } = roundToRupee(costed.tax.taxablePaise + totalTaxPaise(costed.tax) + extras.shipping + extras.adjustment);
+  const { rounded } = await roundedTotal(trx, orgId, costed.tax.taxablePaise + totalTaxPaise(costed.tax) + extras.shipping + extras.adjustment);
   if (input.retainerPct != null && !(input.retainerPct > 0 && input.retainerPct <= 100)) {
     throw badRequest('The retainer is a per cent of the quote, above 0 and up to 100.');
   }
@@ -364,9 +384,9 @@ export async function createSalesOrder(
   await checkPeople(trx, orgId, input);
   const ctx = await partyContext(trx, orgId, input.branchId, input.customerId, input.placeOfSupply, input.date, { fromSource: input.exportFromSource });
   const costed = await reverseCharged(trx, orgId, input.customerId, ctx.supplyType,
-    await costLines(trx, orgId, ctx.supplyType, input.lines, 'sale_price', input.date), input.reverseCharge);
+    await costLines(trx, orgId, ctx.supplyType, input.lines, 'sale_price', input.date, ctx.placeOfSupply, ctx.marketplace), input.reverseCharge);
   const extras = extrasOf(input);
-  const { rounded } = roundToRupee(costed.tax.taxablePaise + totalTaxPaise(costed.tax) + extras.shipping + extras.adjustment);
+  const { rounded } = await roundedTotal(trx, orgId, costed.tax.taxablePaise + totalTaxPaise(costed.tax) + extras.shipping + extras.adjustment);
 
   const series = await seriesFor(trx, orgId, 'SO', input.voucherTypeId);
   const number = opts.replace?.number ??
@@ -665,10 +685,10 @@ export async function createCreditNote(
   const rcInvoice = input.againstInvoiceId
     ? Number((await trx.selectFrom('invoices').select('reverse_charge').where('id', '=', input.againstInvoiceId).where('org_id', '=', orgId).executeTakeFirst())?.reverse_charge ?? 0) === 1
     : false;
-  const costedAll = await costLines(trx, orgId, ctx.supplyType, input.lines, 'sale_price', input.date);
+  const costedAll = await costLines(trx, orgId, ctx.supplyType, input.lines, 'sale_price', input.date, ctx.placeOfSupply, ctx.marketplace);
   const costed = rcInvoice ? withoutTax(costedAll) : costedAll;
   const extras = extrasOf(input);
-  const { rounded } = roundToRupee(costed.tax.taxablePaise + totalTaxPaise(costed.tax) + extras.shipping + extras.adjustment);
+  const { rounded } = await roundedTotal(trx, orgId, costed.tax.taxablePaise + totalTaxPaise(costed.tax) + extras.shipping + extras.adjustment);
 
   // Zoho's ACCOUNT column: a line may come back out of another income head (as an invoice line may go to one).
   const namedAccounts = [...new Set(input.lines.map((l) => l.accountId).filter((x): x is number => !!x))];
@@ -728,8 +748,8 @@ export async function createCreditNote(
     const creditable = toPaiseFromSql(invoice.total) - toPaiseFromSql(earlier?.t ?? '0');
     if (rounded > creditable) {
       throw badRequest(
-        `The credit (₹${(rounded / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })}) is more than ${invoice.number} has left to credit ` +
-          `(₹${(creditable / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })}). Credit no more than the invoice, or raise it without linking an invoice.`,
+        `The credit (${currencySymbol()}${(rounded / 100).toLocaleString(moneyLocale().locale, { minimumFractionDigits: 2 })}) is more than ${invoice.number} has left to credit ` +
+          `(${currencySymbol()}${(creditable / 100).toLocaleString(moneyLocale().locale, { minimumFractionDigits: 2 })}). Credit no more than the invoice, or raise it without linking an invoice.`,
       );
     }
   }
@@ -959,7 +979,7 @@ export async function applyCreditNote(
   const wanted = input.allocations.filter((a) => a.amountPaise > 0);
   if (!wanted.length) throw badRequest('Give an amount against at least one invoice.');
   const total = wanted.reduce((t, a) => t + a.amountPaise, 0);
-  if (total > left) throw badRequest(`Only ₹${(left / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })} is left on ${cn.number} to apply.`);
+  if (total > left) throw badRequest(`Only ${currencySymbol()}${(left / 100).toLocaleString(moneyLocale().locale, { minimumFractionDigits: 2 })} is left on ${cn.number} to apply.`);
   if (input.date < String(cn.note_date).slice(0, 10)) throw badRequest('A credit cannot be applied before the credit note was raised.');
   for (const a of wanted) {
     const inv = await trx.selectFrom('invoices').select(['id', 'number', 'customer_id', 'status', 'total', 'amount_paid'])
@@ -967,7 +987,7 @@ export async function applyCreditNote(
     if (!inv || inv.customer_id !== cn.customer_id) throw badRequest('Apply a credit note only to its own customer\'s invoices.');
     if (inv.status === 'void' || inv.status === 'draft') throw badRequest(`Invoice ${inv.number} is ${inv.status}, so no credit can be set against it.`);
     const open = toPaiseFromSql(inv.total) - toPaiseFromSql(inv.amount_paid);
-    if (a.amountPaise > open) throw badRequest(`Invoice ${inv.number} has only ₹${(open / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })} left to pay.`);
+    if (a.amountPaise > open) throw badRequest(`Invoice ${inv.number} has only ${currencySymbol()}${(open / 100).toLocaleString(moneyLocale().locale, { minimumFractionDigits: 2 })} left to pay.`);
     await trx.updateTable('invoices').set((eb) => ({ amount_paid: eb('amount_paid', '+', toSqlFromPaise(a.amountPaise as Paise)) })).where('id', '=', inv.id).execute();
     await trx.insertInto('credit_note_applications').values({
       org_id: orgId, credit_note_id: creditNoteId, invoice_id: inv.id, amount: toSqlFromPaise(a.amountPaise as Paise), applied_on: input.date, created_by_user_id: userId,

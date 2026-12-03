@@ -8,6 +8,7 @@ import { createSession, cookieOptions, SESSION_COOKIE } from '@/lib/server/auth/
 import { route, body, ApiError, asId } from '@/lib/server/http';
 import { logAudit } from '@/lib/server/audit';
 import { GST_STATES, isValidGstin } from '@/lib/tax/gst';
+import { businessNumberProblem, isProvince, normaliseBusinessNumber, provinceName, provincialRegistrationProblem } from '@/lib/tax/canada';
 import { clientIp } from '@/lib/server/client-ip';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -28,10 +29,15 @@ const PAN_RE = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
 
 const RegisterInput = z.object({
   businessName: z.string().trim().min(2, 'Enter your business name.').max(200),
-  stateCode: z
-    .string()
-    .trim()
-    .refine((c) => c in GST_STATES, 'Choose the state you are registered in.'),
+  // India, as every company was before, or Canada (migration 140).
+  country: z.enum(['IN', 'CA']).default('IN'),
+  // An Indian state's GST code, or a Canadian province's two letters.
+  stateCode: z.string().trim().min(2, 'Choose the state or province you are registered in.').max(2),
+  // Canada: the GST/HST number (123456789RT0001), the provincial taxes it is
+  // registered for, and the reporting period the CRA gave it.
+  businessNumber: z.string().trim().toUpperCase().optional().or(z.literal('')),
+  provincialRegistrations: z.record(z.string(), z.string()).optional(),
+  filingFrequency: z.enum(['monthly', 'quarterly', 'annual']).optional(),
   // Optional: plenty of businesses trade below the registration threshold, and
   // refusing them an account would be refusing the customers who most need
   // simple books.
@@ -65,8 +71,22 @@ export const POST = route(
     // mismatch between the two fields means one of them is a typo, and getting
     // it wrong here would put CGST+SGST where IGST belongs on every invoice
     // this business ever raises.
-    const gstin = input.gstin || null;
-    if (gstin) {
+    const canadian = input.country === 'CA';
+    if (canadian ? !isProvince(input.stateCode) : !(input.stateCode in GST_STATES)) {
+      throw new ApiError(400, canadian ? 'Choose the province or territory the business is in.' : 'Choose the state you are registered in.', 'bad_state');
+    }
+    // A Canadian company's GST/HST number sits where an Indian branch keeps its GSTIN.
+    const bn = canadian ? normaliseBusinessNumber(input.businessNumber) : null;
+    if (canadian) {
+      const problem = businessNumberProblem(bn);
+      if (problem) throw new ApiError(400, problem, 'bad_business_number');
+      for (const [prov, num] of Object.entries(input.provincialRegistrations ?? {})) {
+        const p = provincialRegistrationProblem(prov, num);
+        if (p) throw new ApiError(400, p, 'bad_provincial_registration');
+      }
+    }
+    const gstin = canadian ? bn : input.gstin || null;
+    if (gstin && !canadian) {
       if (!isValidGstin(gstin)) {
         throw new ApiError(400, 'That GSTIN is not valid. Check it against your registration certificate.', 'bad_gstin');
       }
@@ -81,7 +101,7 @@ export const POST = route(
 
     // Characters 3–12 of a GSTIN are the holder's PAN, so it never has to be
     // asked for twice.
-    const pan = (input.pan || (gstin ? gstin.slice(2, 12) : '')) || null;
+    const pan = canadian ? null : (input.pan || (gstin ? gstin.slice(2, 12) : '')) || null;
     if (pan && !PAN_RE.test(pan)) {
       throw new ApiError(400, 'That PAN is not in the right format (AAAAA9999A).', 'bad_pan');
     }
@@ -109,7 +129,7 @@ export const POST = route(
       if (existingGstin) {
         throw new ApiError(
           409,
-          'That GSTIN is already registered here. Ask the account owner to invite you.',
+          canadian ? 'That GST/HST number is already registered here. Ask the account owner to invite you.' : 'That GSTIN is already registered here. Ask the account owner to invite you.',
           'gstin_taken',
         );
       }
@@ -148,9 +168,13 @@ export const POST = route(
           // Defaulting the other way would have the app charging GST on every
           // invoice raised by someone who is not allowed to collect it.
           gstRegistrationType: gstin ? 'regular' : 'unregistered',
+          country: input.country,
+          provincialRegistrations: canadian ? input.provincialRegistrations ?? null : null,
+          // The CRA gives a business under $1.5 million of sales an annual period.
+          filingFrequency: canadian ? input.filingFrequency ?? 'annual' : undefined,
         },
         branch: {
-          name: `${GST_STATES[input.stateCode]} — ${input.businessName}`.slice(0, 150),
+          name: `${canadian ? provinceName(input.stateCode) : GST_STATES[input.stateCode]} — ${input.businessName}`.slice(0, 150),
           stateCode: input.stateCode,
           gstin,
           address: null,
@@ -170,7 +194,9 @@ export const POST = route(
       targetType: 'organization',
       targetId: created.orgId,
       targetLabel: input.businessName,
-      detail: `Organisation created — ${gstin ? `GSTIN ${gstin}` : 'unregistered'}, ${GST_STATES[input.stateCode]}`,
+      detail: canadian
+        ? `Organisation created in Canada — ${gstin ? `GST/HST ${gstin}` : 'not registered for the GST/HST'}, ${provinceName(input.stateCode)}`
+        : `Organisation created — ${gstin ? `GSTIN ${gstin}` : 'unregistered'}, ${GST_STATES[input.stateCode]}`,
       ip,
       userAgent,
     });

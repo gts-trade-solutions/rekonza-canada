@@ -5,6 +5,7 @@ import { logAudit, auditMeta } from '@/lib/server/audit';
 import { exposure, listRates, revalue, setRate } from '@/lib/server/services/fx';
 import { feedCurrencies, getFxFeed, refreshRates, setFxFeed } from '@/lib/server/services/fx-feed';
 import { deleteRate, deleteRestatement, editRate, listRestatements } from '@/lib/server/services/accountant-changes';
+import { currencySymbol, moneyLocale } from '@/lib/money';
 
 // Exchange rates (typed, or fetched each day by the feed: services/fx-feed.ts),
 // and open foreign-currency balances restated at a period end.
@@ -40,7 +41,7 @@ export const POST = route(
       const r = await refreshRates(orgId, user.userId);
       await logAudit({
         orgId, actorUserId: user.userId, actorName: user.name, action: 'update', targetType: 'exchange_rate', targetId: 'feed',
-        detail: r.saved.length ? `Rates fetched for ${r.date}: ${r.saved.map((s) => `${s.currency} ₹${s.rate}`).join(', ')}` : 'Rates fetched: nothing new', ...auditMeta(req),
+        detail: r.saved.length ? `Rates fetched for ${r.date}: ${r.saved.map((s) => `${s.currency} ${currencySymbol()}${s.rate}`).join(', ')}` : 'Rates fetched: nothing new', ...auditMeta(req),
       });
       return r;
     }
@@ -58,7 +59,7 @@ export const POST = route(
         await logAudit({
           trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'update', targetType: 'exchange_rate',
           targetId: `${input.currency}:${input.date}`, targetLabel: input.currency,
-          detail: `${input.currency.toUpperCase()} at ₹${input.rate} on ${input.date}`, ...auditMeta(req),
+          detail: `${input.currency.toUpperCase()} at ${currencySymbol()}${input.rate} on ${input.date}`, ...auditMeta(req),
         });
         return { ok: true };
       }
@@ -66,7 +67,7 @@ export const POST = route(
       await logAudit({
         trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'create', targetType: 'journal', targetId: r.entryId,
         targetLabel: `Restatement ${input.date}`,
-        detail: `Foreign balances restated at ${input.date}: net ${r.netPaise >= 0 ? 'gain' : 'loss'} of ₹${(Math.abs(r.netPaise) / 100).toLocaleString('en-IN')}`,
+        detail: `Foreign balances restated at ${input.date}: net ${r.netPaise >= 0 ? 'gain' : 'loss'} of ${currencySymbol()}${(Math.abs(r.netPaise) / 100).toLocaleString(moneyLocale().locale)}`,
         ...auditMeta(req),
       });
       return r;
@@ -83,7 +84,7 @@ export const PATCH = route(
       const r = await editRate(trx, orgId, input.id, { date: input.date, rate: input.rate });
       await logAudit({
         trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'update', targetType: 'exchange_rate',
-        targetId: `${r.currency}:${input.date}`, targetLabel: r.currency, detail: `${r.currency} rate edited: ₹${input.rate} on ${input.date}`, ...auditMeta(req),
+        targetId: `${r.currency}:${input.date}`, targetLabel: r.currency, detail: `${r.currency} rate edited: ${currencySymbol()}${input.rate} on ${input.date}`, ...auditMeta(req),
       });
       return { ok: true };
     });
@@ -115,7 +116,7 @@ export const DELETE = route(
       const r = await deleteRate(trx, orgId, q.rate);
       await logAudit({
         trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'delete', targetType: 'exchange_rate',
-        targetId: `${r.currency}:${r.date}`, targetLabel: r.currency, detail: `Deleted the ${r.currency} rate of ₹${r.rate} on ${r.date}${q.reason ? ` — ${q.reason}` : ''}`, ...auditMeta(req),
+        targetId: `${r.currency}:${r.date}`, targetLabel: r.currency, detail: `Deleted the ${r.currency} rate of ${currencySymbol()}${r.rate} on ${r.date}${q.reason ? ` — ${q.reason}` : ''}`, ...auditMeta(req),
       });
       return { ok: true };
     });

@@ -18,7 +18,7 @@ import { Money } from '@/components/shared/money';
 import { ApiError, stockReconciliation, type StockReconciliationResponse } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
 import { usePermission } from '@/lib/store/hooks';
-import { formatINR } from '@/lib/money';
+import { baseCurrency, formatINR } from '@/lib/money';
 import { cn } from '@/lib/utils';
 
 const dmy = (d: string) => (d ? `${d.slice(8, 10)}-${d.slice(5, 7)}-${d.slice(0, 4)}` : '');
@@ -74,7 +74,7 @@ export default function StockReconciliationPage() {
               {d.totals.variancePaise === 0 ? <CheckCircle2 className="mt-0.5 size-4 shrink-0" /> : <AlertTriangle className="mt-0.5 size-4 shrink-0" />}
               <span>
                 {d.totals.variancePaise === 0
-                  ? `At ${dmy(d.asOf)} the stock valuation and the ledger agree to the paisa: variance ₹0.00.`
+                  ? `At ${dmy(d.asOf)} the stock valuation and the ledger agree to the ${baseCurrency() === 'INR' ? 'paisa' : 'cent'}: variance ${formatINR(0)}.`
                   : `At ${dmy(d.asOf)} the Inventory account differs from the valuation by ${formatINR(d.totals.variancePaise)}. Each item's reason is below.`}
               </span>
             </p>

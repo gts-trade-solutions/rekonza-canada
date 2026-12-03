@@ -4,7 +4,7 @@ import {
   ReceiptIndianRupee, Repeat, ScrollText, Settings, ShieldCheck, ShoppingCart,
   Truck, Users, Wallet, FileCheck2, HandCoins, ClipboardList, CalendarClock,
   FileMinus, Building, AlertTriangle, Split, Lock, ChartColumnBig, MonitorDown, PackageCheck, Scale, CalendarDays, CalendarCheck2, LifeBuoy,
-  ScanBarcode, BellRing, Download, Upload, ArrowLeftRight, FileUp, FileDown, AlertOctagon, Radar, FilePlus2, Timer, FolderKanban, Ship, PhoneCall, ListChecks, LayoutTemplate, Shuffle, Globe,
+  ScanBarcode, BellRing, Target, FileSignature, Store, Wrench, Download, Upload, ArrowLeftRight, FileUp, FileDown, AlertOctagon, Radar, FilePlus2, Timer, FolderKanban, Ship, PhoneCall, ListChecks, LayoutTemplate, Shuffle, Globe,
   House, ShoppingBasket, ShoppingBag, Clock, UserRoundCog, ChartNoAxesColumn, Folder,
 } from 'lucide-react';
 // Status review 7 (builders A and B).
@@ -23,6 +23,8 @@ export interface NavItem {
   feature?: FeatureKey | FeatureKey[];
   /** Lit only on its own address, not on the pages under it (which have rows of their own). */
   exact?: boolean;
+  /** Only in a company of this country (migration 140): India's GST screens, Canada's sales tax. */
+  country?: 'IN' | 'CA';
   /** false: known to quick find and the print guard, but not drawn in the sidebar (Settings: the top-bar gear). */
   sidebar?: boolean;
 }
@@ -42,6 +44,8 @@ export interface NavGroup {
   feature?: FeatureKey;
   /** Rekonza's own, not Zoho's: drawn below the rule that ends Zoho's menu. */
   extra?: boolean;
+  /** Only in a company of this country (migration 140). */
+  country?: 'IN' | 'CA';
 }
 
 export const NAV_GROUPS: NavGroup[] = [
@@ -74,6 +78,9 @@ export const NAV_GROUPS: NavGroup[] = [
     module: 'sales',
     items: [
       { label: 'Customers', href: '/sales/customers', icon: Users, module: 'sales' },
+      { label: 'CRM', href: '/crm', icon: Target, module: 'sales' },
+      { label: 'Contracts', href: '/contracts', icon: FileSignature, module: 'sales' },
+      { label: 'Franchise', href: '/franchise', icon: Store, module: 'sales' },
       { label: 'Quotes', href: '/sales/estimates', icon: FileText, module: 'sales' },
       // Zoho's "Retainer Invoices": the client asked for "Service Invoices" (their item 24).
       { label: 'Service Invoices', href: '/sales/retainers', icon: HandCoins, module: 'sales' },
@@ -84,12 +91,13 @@ export const NAV_GROUPS: NavGroup[] = [
       { label: 'Payments Received', href: '/sales/payments', icon: Wallet, module: 'sales' },
       { label: 'Credit Notes', href: '/sales/credit-notes', icon: FileMinus, module: 'sales' },
       // Zoho keeps e-way bills under Sales; the GST returns stay in GST & Taxes.
-      { label: 'e-Way Bills', href: '/gst/eway-bills', icon: Truck, module: 'gst', feature: ['gst', 'ewayBills'] },
+      { label: 'e-Way Bills', href: '/gst/eway-bills', icon: Truck, module: 'gst', feature: ['gst', 'ewayBills'], country: 'IN' },
       { label: 'Sales Receipts', href: '/sales/sales-receipts', icon: ReceiptIndianRupee, module: 'sales' },
       { label: 'Debit Notes', href: '/sales/debit-notes', icon: FilePlus2, module: 'sales' },
       { label: 'Interest on Overdue', href: '/sales/overdue-interest', icon: AlertTriangle, module: 'sales' },
       { label: 'Payment Reminders', href: '/sales/reminders', icon: BellRing, module: 'sales' },
       { label: 'Collections', href: '/sales/collections', icon: PhoneCall, module: 'sales' },
+      { label: 'Pre-authorized Debits', href: '/sales/pad', icon: Landmark, module: 'sales', country: 'CA' },
     ],
   },
   {
@@ -108,9 +116,9 @@ export const NAV_GROUPS: NavGroup[] = [
       { label: 'Payments Made', href: '/purchases/payments', icon: Banknote, module: 'purchases' },
       { label: 'Vendor Credits', href: '/purchases/vendor-credits', icon: FileMinus, module: 'purchases' },
       { label: 'Goods Receipts', href: '/purchases/goods-receipts', icon: PackageCheck, module: 'purchases' },
-      { label: 'Bills of Entry (imports)', href: '/purchases/bills-of-entry', icon: Ship, module: 'purchases', feature: 'gst' },
+      { label: 'Bills of Entry (imports)', href: '/purchases/bills-of-entry', icon: Ship, module: 'purchases', feature: 'gst', country: 'IN' },
       { label: 'Payment Batches', href: '/purchases/payment-batches', icon: Landmark, module: 'purchases' },
-      { label: 'MSME Payments', href: '/purchases/msme-tracker', icon: AlertTriangle, module: 'purchases', badge: 'msmeRisk' },
+      { label: 'MSME Payments', href: '/purchases/msme-tracker', icon: AlertTriangle, module: 'purchases', badge: 'msmeRisk', country: 'IN' },
     ],
   },
   {
@@ -150,12 +158,18 @@ export const NAV_GROUPS: NavGroup[] = [
       { label: 'Journal Templates', href: '/accountant/journal-templates', icon: LayoutTemplate, module: 'accountant' },
       { label: 'Opening Balances', href: '/accountant/opening-balances', icon: FileCheck2, module: 'accountant' },
       { label: 'Fixed Assets', href: '/accountant/fixed-assets', icon: Building, module: 'accountant', feature: 'fixedAssets' },
+      { label: 'Asset Maintenance', href: '/accountant/asset-maintenance', icon: Wrench, module: 'accountant', feature: 'fixedAssets' },
+      { label: 'Leases', href: '/accountant/leases', icon: Building2, module: 'accountant' },
+      { label: 'Revenue Recognition', href: '/accountant/revenue-recognition', icon: CalendarClock, module: 'accountant' },
       { label: 'Balance Confirmations', href: '/accountant/balance-confirmations', icon: Scale, module: 'accountant' },
       { label: 'Approvals', href: '/approvals', icon: ShieldCheck, module: 'accountant', feature: 'approvals' },
       { label: 'Risk & Anomalies', href: '/analytics/risk', icon: Radar, module: 'analytics', feature: 'analytics' },
       { label: 'Cost Centres', href: '/accountant/cost-centres', icon: Split, module: 'accountant', feature: 'costCentres' },
       { label: 'Period Close', href: '/accountant/period-close', icon: CalendarClock, module: 'accountant' },
       { label: 'Audit Trail', href: '/accountant/audit-trail', icon: ShieldCheck, module: 'accountant' },
+      // Stage 6 (migration 147): the audit trail read for what deserves a second look, and FINTRAC's large cash reports.
+      { label: 'Audit Trail Review', href: '/accountant/audit-review', icon: Radar, module: 'accountant' },
+      { label: 'FINTRAC Cash Reports', href: '/accountant/fintrac', icon: Banknote, module: 'accountant', country: 'CA' },
       // Status review 7 (builder A): every reversal pair with its reason and who did it.
       { label: 'Reversed Vouchers', href: '/accountant/reversed-vouchers', icon: History, module: 'accountant' },
       // Status review 7, item 14: payroll and inventory against the general ledger.
@@ -166,11 +180,26 @@ export const NAV_GROUPS: NavGroup[] = [
   { label: 'Documents', icon: Folder, module: 'accountant', href: '/documents', items: [] },
 
   // ── What Rekonza has and Zoho has not, below a rule ───────────────────────
+  // A Canadian company's sales taxes (migration 140): the CRA's GST/HST return,
+  // Revenu Québec's QST return, and each province's PST return.
+  {
+    label: 'Sales Tax',
+    icon: ShieldCheck,
+    module: 'gst',
+    extra: true,
+    country: 'CA',
+    items: [
+      { label: 'GST/HST Return', href: '/sales-tax', icon: FileSpreadsheet, module: 'gst', exact: true },
+      { label: 'QST Return (Quebec)', href: '/sales-tax?tab=qst', icon: FileText, module: 'gst' },
+      { label: 'PST Returns', href: '/sales-tax?tab=pst', icon: FileText, module: 'gst' },
+    ],
+  },
   {
     label: 'GST & Taxes',
     icon: ShieldCheck,
     module: 'gst',
     extra: true,
+    country: 'IN',
     items: [
       { label: 'Compliance Calendar', href: '/gst/compliance-calendar', icon: CalendarDays, module: 'gst', badge: 'complianceDue' },
       { label: 'Return Status', href: '/gst/return-status', icon: CalendarCheck2, module: 'gst' },
@@ -192,12 +221,50 @@ export const NAV_GROUPS: NavGroup[] = [
       { label: 'GST Reconciliation', href: '/gst/reconciliation', icon: Scale, module: 'gst', registration: 'regular', feature: 'gst' },
     ],
   },
+  // A Canadian company's year-end returns (migration 142): T5018, NR4, capital cost allowance and the T2's GIFI.
+  {
+    label: 'Tax Returns',
+    icon: FileSpreadsheet,
+    module: 'reports',
+    extra: true,
+    country: 'CA',
+    items: [
+      { label: 'T5018 Contract Payments', href: '/tax-returns', icon: FileText, module: 'reports', exact: true },
+      { label: 'NR4 Non-Residents', href: '/tax-returns?tab=nr4', icon: FileText, module: 'reports' },
+      { label: 'CCA (Schedule 8)', href: '/tax-returns?tab=cca', icon: BarChart3, module: 'reports' },
+      { label: 'GIFI (T2)', href: '/tax-returns?tab=gifi', icon: BookOpen, module: 'reports' },
+      { label: 'Schedule 1 & Tax', href: '/tax-returns?tab=schedule1', icon: Scale, module: 'reports' },
+    ],
+  },
+  // A Canadian company's payroll (migration 141): CPP, EI, income tax, remittances, T4 and ROE.
   {
     label: 'Payroll',
     icon: HandCoins,
     module: 'payroll',
     feature: 'payroll',
     extra: true,
+    country: 'CA',
+    items: [
+      { label: 'Pay Runs', href: '/payroll/canada', icon: Wallet, module: 'payroll', exact: true },
+      { label: 'Employees', href: '/payroll/canada?tab=employees', icon: Users, module: 'payroll' },
+      { label: 'Remittances', href: '/payroll/canada?tab=remittances', icon: Banknote, module: 'payroll' },
+      { label: 'T4 Slips', href: '/payroll/canada?tab=t4', icon: FileText, module: 'payroll' },
+      { label: 'RL-1 Slips (Quebec)', href: '/payroll/canada?tab=rl1', icon: FileText, module: 'payroll' },
+      { label: 'Record of Employment', href: '/payroll/canada?tab=roe', icon: FileCheck2, module: 'payroll' },
+      // Employer health taxes, Quebec contributions and workers' compensation (migration 150).
+      { label: 'Employer Taxes', href: '/payroll/canada?tab=employer-taxes', icon: Landmark, module: 'payroll' },
+      // Repaid with the next pay run, the receipts' GST/HST claimed back (migration 148).
+      { label: 'Expense Claims', href: '/payroll/claims', icon: Receipt, module: 'payroll' },
+    ],
+  },
+  {
+    label: 'Payroll',
+    icon: HandCoins,
+    module: 'payroll',
+    feature: 'payroll',
+    extra: true,
+    // Indian payroll (PF, ESI, TDS, Form 16); Canada's comes with its own stage.
+    country: 'IN',
     items: [
       { label: 'Payroll', href: '/payroll/runs', icon: Wallet, module: 'payroll' },
       { label: 'Employees', href: '/payroll/employees', icon: Users, module: 'payroll' },
@@ -225,9 +292,9 @@ export const NAV_GROUPS: NavGroup[] = [
       { label: 'Import from QuickBooks', href: '/settings/import/quickbooks', icon: FileUp, module: 'accountant' },
       // Status review 7, item 3: every import, its rows left out and why, and undo.
       { label: 'Import History', href: '/import/history', icon: History, module: 'accountant' },
-      { label: 'Import from Tally', href: '/tally/import', icon: Download, module: 'tally', feature: 'tally' },
+      { label: 'Import from Tally', href: '/tally/import', icon: Download, module: 'tally', feature: 'tally', country: 'IN' },
       { label: 'Export CSV, Text, Excel', href: '/settings/export', icon: FileDown, module: 'accountant' },
-      { label: 'Export to Tally', href: '/tally/export', icon: Upload, module: 'tally', feature: 'tally' },
+      { label: 'Export to Tally', href: '/tally/export', icon: Upload, module: 'tally', feature: 'tally', country: 'IN' },
       { label: 'Tableau, Power BI, OneStream', href: '/settings?tab=developer', icon: ChartColumnBig, module: 'settings' },
     ],
   },
@@ -238,6 +305,7 @@ export const NAV_GROUPS: NavGroup[] = [
     module: 'tally',
     feature: 'tally',
     extra: true,
+    country: 'IN',
     items: [
       { label: 'Import from Tally', href: '/tally/import', icon: Download, module: 'tally' },
       { label: 'Export to Tally', href: '/tally/export', icon: Upload, module: 'tally' },

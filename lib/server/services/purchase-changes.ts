@@ -29,6 +29,7 @@ import { removeLandedCost } from './landed-cost';
 import { bankLineMatched, plain, recordDeletion, reverseForChange, unlinkDocument } from './doc-delete';
 import { recordBillOfEntry, type BillOfEntryInput } from './bill-of-entry';
 import { recordDiscardedIfPending } from './approvals';
+import { currencySymbol, moneyLocale } from '../../money';
 
 const locked = (message: string) => new ApiError(409, message, 'locked_document');
 const ymd = (d: unknown) => String(d instanceof Date ? d.toISOString() : d).slice(0, 10);
@@ -238,7 +239,7 @@ export async function updateBill(trx: Trx, orgId: number, userId: number | null,
 
   const paid = toPaiseFromSql(bill.amount_paid);
   if (paid > made.totalPaise) {
-    throw new ApiError(409, `₹${(paid / 100).toLocaleString('en-IN')} has already been paid or credited on ${bill.internal_no}; the new total cannot be less. ` +
+    throw new ApiError(409, `${currencySymbol()}${(paid / 100).toLocaleString(moneyLocale().locale)} has already been paid or credited on ${bill.internal_no}; the new total cannot be less. ` +
       'Remove a payment or credit first.', 'has_payments');
   }
   const after = await trx.selectFrom('bills').select(['tds_amount', 'bill_date']).where('id', '=', billId).executeTakeFirstOrThrow();
@@ -246,7 +247,7 @@ export async function updateBill(trx: Trx, orgId: number, userId: number | null,
     for (const d of new Set([ymd(bill.bill_date), ymd(after.bill_date)])) {
       const challan = await tdsChallanFor(trx, orgId, d);
       if (challan) {
-        const rupees = (v: string) => `₹${(toPaiseFromSql(v) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`;
+        const rupees = (v: string) => `${currencySymbol()}${(toPaiseFromSql(v) / 100).toLocaleString(moneyLocale().locale, { minimumFractionDigits: 2 })}`;
         throw locked(`${bill.internal_no}: the edit changes the TDS on it from ${rupees(bill.tds_amount)} to ${rupees(after.tds_amount)}, ` +
           `but the TDS for ${d.slice(0, 7)} was deposited in challan ${challan}. Keep the TDS as it was.`);
       }

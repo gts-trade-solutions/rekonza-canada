@@ -71,7 +71,7 @@ import { PAYMENT_TERMS, termsOptions } from '@/lib/options';
 import { PRESETS } from '@/lib/date-range';
 import { today as todayIso } from '@/lib/selectors';
 import { GST_TREATMENTS } from '@/components/contacts/contact-form';
-import { formatINR, formatINRCompact } from '@/lib/money';
+import { formatINR, formatINRCompact, baseCurrency } from '@/lib/money';
 import { downloadWorkbook } from '@/lib/xlsx';
 import { cn } from '@/lib/utils';
 
@@ -297,7 +297,7 @@ function Overview({ d, side, canEdit, onChanged }: { d: ContactDetail; side: Sid
           {/* Zoho's rows in Zoho's order; an empty one is left out, as Zoho leaves it. */}
           <dl>
             {side === 'customer' && <Row label="Customer Type">{c.contactType === 'individual' ? 'Individual' : 'Business'}</Row>}
-            <Row label="Default Currency">{c.currency ?? 'INR'}</Row>
+            <Row label="Default Currency">{c.currency ?? baseCurrency()}</Row>
             {side === 'customer' && <Row label="Price List">{c.priceListLabel}</Row>}
             <Row label="GST Treatment">{TREATMENT[c.gstTreatment] ?? titleCase(c.gstTreatment)}</Row>
             <Row label="GSTIN">{c.gstin}</Row>

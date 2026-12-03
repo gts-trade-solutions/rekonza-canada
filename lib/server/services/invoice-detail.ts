@@ -8,7 +8,7 @@ import { sql } from 'kysely';
 import { db } from '../db';
 import { asId, notFound } from '../http';
 import { toPaiseFromSql } from '../money-sql';
-import { ruleFor } from './approvals';
+import { approvalProgress, ruleFor } from './approvals';
 import { getValues } from './custom-fields';
 import { readTemplate } from '../../print-template';
 import { registrationOn } from './statutory';
@@ -139,6 +139,8 @@ export async function invoiceDetail(orgId: number, id: number) {
 
   const p = toPaiseFromSql;
   const rule = await ruleFor(db, orgId, 'invoice', p(inv.total));
+  // The approval matrix: the step a waiting invoice is at (services/approvals.ts).
+  const progress = inv.approval_status === 'pending' ? await approvalProgress(db, orgId, 'invoice', inv.id, p(inv.total)) : null;
   // A debit note names the invoice it corrects, by number and date (Rule 53(1A)).
   const against = inv.against_invoice_id
     ? await db.selectFrom('invoices').select(['id', 'number', 'invoice_date']).where('id', '=', inv.against_invoice_id).where('org_id', '=', orgId).executeTakeFirst()
@@ -190,14 +192,16 @@ export async function invoiceDetail(orgId: number, id: number) {
       status: inv.approval_status,
       // A draft a rule catches cannot be posted until someone approves it.
       needed: !!rule && inv.approval_status !== 'approved',
-      approverRole: rule?.approverRole ?? null,
+      approverRole: progress?.role ?? rule?.approverRole ?? null,
+      step: progress?.step ?? 1, of: progress?.of ?? rule?.chain.length ?? 1,
       rejectionReason: inv.rejection_reason,
       submittedById: inv.submitted_by_user_id ? asId(inv.submitted_by_user_id) : null,
     },
     date: inv.invoice_date,
     dueDate: inv.due_date,
     status: inv.status,
-    foreign: inv.currency !== 'INR' ? {
+    // Priced in another currency: it carries a total in that currency.
+    foreign: inv.fc_total !== null && inv.fc_total !== undefined ? {
       currency: inv.currency, rate: Number(inv.exchange_rate),
       totalPaise: toPaiseFromSql(inv.fc_total ?? '0'), paidPaise: toPaiseFromSql(inv.fc_amount_paid),
     } : null,

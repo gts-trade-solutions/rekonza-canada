@@ -35,11 +35,13 @@ import {
 import { useApi } from '@/lib/api/use-api';
 import { useAppStore } from '@/lib/store';
 import { usePermission } from '@/lib/store/hooks';
+import { currencySymbol, moneyLocale } from '@/lib/money';
+import { useCanadian } from '@/lib/tax/use-ca-rates';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const fmt = (iso: string | null) => (iso ? new Date(`${iso.slice(0, 10)}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
 const err = (e: unknown) => (e instanceof Error ? e.message : String(e));
-const rupees = (p: number) => `₹${(Math.abs(p) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`;
+const rupees = (p: number) => `${currencySymbol()}${(Math.abs(p) / 100).toLocaleString(moneyLocale().locale, { minimumFractionDigits: 2 })}`;
 const r2 = (p: number) => (p / 100).toFixed(2);
 const th = 'px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground';
 const currentFy = () => { const d = new Date(); return d.getMonth() < 3 ? d.getFullYear() - 1 : d.getFullYear(); };
@@ -56,6 +58,8 @@ export function DisposePanel({ d, onDone }: { d: AssetDetailFull; onDone: (pendi
   const [part, setPart] = useState(false);
   const [f, setF] = useState({ date: today(), customerId: '', sale: 0, rate: 18, bankId: '', partCost: 0, reason: '' });
   const [busy, setBusy] = useState(false);
+  // A Canadian company (migration 140): the invoice is charged the buyer's province's tax; no HSN, no section 18(6) floor.
+  const canadian = useCanadian();
   const sale = how === 'scrap' ? 0 : f.sale;
   const partCost = part ? f.partCost : 0;
   const preview = useApi(
@@ -80,7 +84,7 @@ export function DisposePanel({ d, onDone }: { d: AssetDetailFull; onDone: (pendi
         action: 'dispose', id: a.id, date: f.date, kind: how === 'scrap' ? 'scrapped' : 'sold',
         proceedsVia: how === 'scrap' ? null : how, customerId: how === 'invoice' ? f.customerId : null,
         bankAccountId: how === 'bank' ? f.bankId : null, salePaise: how === 'scrap' ? null : f.sale,
-        gstRatePct: how === 'invoice' ? f.rate : null, partCostPaise: part ? f.partCost : null, reason: f.reason || null,
+        gstRatePct: how === 'invoice' && !canadian ? f.rate : null, partCostPaise: part ? f.partCost : null, reason: f.reason || null,
       });
       if (r.pending) {
         toast.success('Disposal sent for approval', { description: `Nothing is posted until ${r.approverRole === 'admin' ? 'an admin' : `an ${r.approverRole}`} other than you approves it (Disposals tab).` });
@@ -133,8 +137,10 @@ export function DisposePanel({ d, onDone }: { d: AssetDetailFull; onDone: (pendi
         {how === 'invoice' && (
           <>
             <Field label="Buyer" required><ContactPicker kind="customer" value={f.customerId} onChange={(x) => setF({ ...f, customerId: x })} /></Field>
-            <Field label="Sale value before GST" required><MoneyInput valuePaise={f.sale} onChangePaise={(v) => setF({ ...f, sale: v })} /></Field>
-            <Field label="GST rate %"><Input type="number" min={0} max={40} value={f.rate} onChange={(e) => setF({ ...f, rate: Number(e.target.value) })} /></Field>
+            <Field label={canadian ? 'Sale value before tax' : 'Sale value before GST'} required><MoneyInput valuePaise={f.sale} onChangePaise={(v) => setF({ ...f, sale: v })} /></Field>
+            {canadian
+              ? <p className="self-end pb-2 text-xs text-muted-foreground" data-slot="dispose-ca-tax">The invoice is charged the GST/HST, and any PST/QST, of the buyer&apos;s province.</p>
+              : <Field label="GST rate %"><Input type="number" min={0} max={40} value={f.rate} onChange={(e) => setF({ ...f, rate: Number(e.target.value) })} /></Field>}
           </>
         )}
         {how === 'bank' && (
@@ -150,14 +156,15 @@ export function DisposePanel({ d, onDone }: { d: AssetDetailFull; onDone: (pendi
         )}
         <Field label="Reason or note" className="sm:col-span-2"><Input value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} placeholder="Replaced by a new model; worn out; insurance claim…" /></Field>
       </div>
-      {how === 'bank' && <p className="text-xs text-muted-foreground">No tax invoice is raised: use this when GST does not apply (an unregistered business, an insurer settling a claim). A registered business selling a used asset sells by tax invoice.</p>}
-      {how === 'invoice' && minimum > 0 && (
+      {how === 'bank' && canadian && <p className="text-xs text-muted-foreground">No invoice is raised: use this when no GST/HST applies (a company not registered for it, an insurer settling a claim). A registrant selling a used asset charges the tax on an invoice.</p>}
+      {how === 'bank' && !canadian && <p className="text-xs text-muted-foreground">No tax invoice is raised: use this when GST does not apply (an unregistered business, an insurer settling a claim). A registered business selling a used asset sells by tax invoice.</p>}
+      {how === 'invoice' && !canadian && minimum > 0 && (
         <p className={`text-xs ${tax < minimum ? 'text-destructive' : 'text-muted-foreground'}`}>
           Credit of <Money value={advice.data?.itcClaimedPaise ?? 0} /> was taken on it. GST on its sale must be at least <Money value={minimum} /> —
           the credit less five percentage points a quarter (section 18(6), rule 44(6)). At {f.rate}% this sale carries <Money value={tax} />.
         </p>
       )}
-      {how === 'invoice' && !a.hsnSac && <p className="text-xs text-destructive">Add the asset&apos;s HSN code first (Details tab): the invoice needs it.</p>}
+      {how === 'invoice' && !canadian && !a.hsnSac && <p className="text-xs text-destructive">Add the asset&apos;s HSN code first (Details tab): the invoice needs it.</p>}
 
       {p && (
         <div className="space-y-2 rounded-md bg-muted/40 p-2.5" data-slot="dispose-preview">
@@ -451,6 +458,9 @@ export function DisposalsTab({ onOpen }: { onOpen: (id: string) => void }) {
 
 /** The fixed asset schedule, as the notes to the accounts print it, with its ties to the ledger. */
 export function ScheduleTab() {
+  // A Canadian company's note: "construction in progress", and no Schedule III (2026-12-02).
+  const canadian = useAppStore((st) => st.org?.country) === 'CA';
+  const cipName = canadian ? 'Construction in progress' : 'Capital work-in-progress';
   const [fy, setFy] = useState(currentFy());
   const state = useApi(() => assetDisposals.schedule(fy), [fy]);
   const d = state.data;
@@ -464,7 +474,7 @@ export function ScheduleTab() {
     ...d.rows.map((r) => [r.label, ...cols.map(([k]) => r2(r[k]))]),
     ['Total', ...cols.map(([k]) => r2(d.total[k]))],
     [],
-    ['Capital work-in-progress', 'Opening', r2(d.cwip.openingPaise), 'Spent', r2(d.cwip.additionsPaise), 'Put to use', r2(d.cwip.capitalisedPaise), 'Closing', r2(d.cwip.closingPaise)],
+    [cipName, 'Opening', r2(d.cwip.openingPaise), 'Spent', r2(d.cwip.additionsPaise), 'Put to use', r2(d.cwip.capitalisedPaise), 'Closing', r2(d.cwip.closingPaise)],
     [],
     ['Check', 'Register', 'Ledger', 'Difference'],
     ...d.ties.map((t) => [t.label, r2(t.registerPaise), r2(t.ledgerPaise), r2(t.differencePaise)]),
@@ -476,7 +486,7 @@ export function ScheduleTab() {
           <SelectTrigger className="h-9 w-40" data-slot="schedule-fy"><SelectValue /></SelectTrigger>
           <SelectContent>{[0, 1, 2, 3].map((i) => currentFy() - i).map((y) => <SelectItem key={y} value={String(y)}>FY {y}-{String((y + 1) % 100).padStart(2, '0')}</SelectItem>)}</SelectContent>
         </Select>
-        <p className="text-xs text-muted-foreground">Property, plant and equipment as the notes to the accounts set it out (Schedule III, Division I).</p>
+        <p className="text-xs text-muted-foreground">{canadian ? 'Property, plant and equipment as the notes to the financial statements set it out: cost, depreciation and net book value by class.' : 'Property, plant and equipment as the notes to the accounts set it out (Schedule III, Division I).'}</p>
         <div className="ml-auto flex gap-2">
           <Button size="sm" variant="outline" className="gap-1.5" onClick={() => window.print()}><Printer className="size-3.5" /> Print</Button>
           <Button size="sm" variant="outline" className="gap-1.5" disabled={!d} onClick={exportIt} data-slot="schedule-export"><Download className="size-3.5" /> Export</Button>
@@ -503,7 +513,7 @@ export function ScheduleTab() {
       {d && (
         <div className="grid gap-4 lg:grid-cols-2">
           <Card className="p-4 text-xs">
-            <p className="text-sm font-semibold">Capital work-in-progress</p>
+            <p className="text-sm font-semibold">{cipName}</p>
             <div className="mt-2 grid grid-cols-[1fr_auto] gap-y-1">
               <span>Opening</span><Money value={d.cwip.openingPaise} />
               <span>Spent in the year</span><Money value={d.cwip.additionsPaise} />
@@ -539,6 +549,7 @@ export function ScheduleTab() {
 /** Who approves a disposal before it posts, if anyone. Admins only. */
 export function DisposalApprovalCard() {
   const isAdmin = useAppStore((s) => s.session?.role) === 'admin';
+  const canadianCo = useCanadian();
   const state = useApi(() => assetDisposals.approval(), []);
   const [f, setF] = useState<{ isActive: boolean; threshold: number; role: string } | null>(null);
   const v = f ?? (state.data ? { isActive: state.data.isActive, threshold: state.data.thresholdPaise, role: state.data.approverRole } : null);
@@ -561,7 +572,7 @@ export function DisposalApprovalCard() {
       </div>
       <div className="grid gap-3 sm:grid-cols-[auto_12rem_12rem_auto] sm:items-end">
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={v.isActive} disabled={!isAdmin} onChange={(e) => setF({ ...v, isActive: e.target.checked })} data-slot="disposal-approval-on" /> Disposals need approval</label>
-        <Field label="From (₹, WDV or proceeds)"><MoneyInput valuePaise={v.threshold} onChangePaise={(p) => setF({ ...v, threshold: p })} /></Field>
+        <Field label={canadianCo ? `From (${currencySymbol()}, net book value or proceeds)` : 'From (₹, WDV or proceeds)'}><MoneyInput valuePaise={v.threshold} onChangePaise={(p) => setF({ ...v, threshold: p })} /></Field>
         <Field label="Approved by">
           <Select value={v.role} onValueChange={(r) => setF({ ...v, role: String(r) })} disabled={!isAdmin}>
             <SelectTrigger><SelectValue /></SelectTrigger>

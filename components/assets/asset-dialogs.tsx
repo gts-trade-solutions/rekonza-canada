@@ -25,7 +25,11 @@ import { accounts as accountApi, api, assetDisposals, bills as billApi, fixedAss
 import { DisposePanel, DisposalHistory, DisposedSummary, SplitPanel } from '@/components/assets/asset-disposal';
 import { useApi } from '@/lib/api/use-api';
 import { useAppStore } from '@/lib/store';
+
+/** India's "capital work in progress"; a Canadian company's "construction in progress" (2026-12-02). */
+const useCip = () => (useAppStore((st) => st.org?.country) === 'CA' ? { short: 'Construction in progress', long: 'construction in progress' } : { short: 'CWIP', long: 'capital work in progress' });
 import { usePermission } from '@/lib/store/hooks';
+import { currencySymbol, moneyLocale } from '@/lib/money';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const fmt = (iso: string | null) => (iso ? new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
@@ -44,6 +48,7 @@ function usePayingAccounts() {
 export function AddAssetDialog({ open, classes, onClose, onDone }: {
   open: boolean; classes: AssetClassRow[]; onClose: () => void; onDone: (id: string) => void;
 }) {
+  const cip = useCip();
   const branches = useAppStore((s) => s.branches);
   const activeBranch = useAppStore((s) => s.activeBranchId);
   const paying = usePayingAccounts();
@@ -59,7 +64,7 @@ export function AddAssetDialog({ open, classes, onClose, onDone }: {
   useEffect(() => { if (open) setF((x) => ({ ...x, branchId: x.branchId || activeBranch || branches[0]?.id || '' })); }, [open, activeBranch, branches]);
 
   const billOptions = (billsState.data?.bills ?? []).filter((b) => b.status !== 'void' && b.status !== 'draft')
-    .map((b) => ({ value: b.id, label: `${b.internalNo} · ${b.vendorName}`, sublabel: `${b.vendorInvoiceNo} · ₹${(b.subtotalPaise / 100).toLocaleString('en-IN')}` }));
+    .map((b) => ({ value: b.id, label: `${b.internalNo} · ${b.vendorName}`, sublabel: `${b.vendorInvoiceNo} · ${currencySymbol()}${(b.subtotalPaise / 100).toLocaleString(moneyLocale().locale)}` }));
 
   const save = async () => {
     setBusy(true);
@@ -124,7 +129,7 @@ export function AddAssetDialog({ open, classes, onClose, onDone }: {
               </Field>
             )}
             {f.source === 'bill' && (
-              <Field label="Bill" required className="sm:col-span-2" hint="Its line should be in a fixed-asset or CWIP ledger">
+              <Field label="Bill" required className="sm:col-span-2" hint={`Its line should be in a fixed-asset or ${cip.short} ledger`}>
                 <Combobox options={billOptions} value={f.billId} onChange={(v) => setF({ ...f, billId: v })} showAvatar={false} placeholder="Pick the bill" />
               </Field>
             )}
@@ -135,7 +140,7 @@ export function AddAssetDialog({ open, classes, onClose, onDone }: {
             )}
             <label className="flex items-center gap-2 text-sm sm:col-span-2">
               <input type="checkbox" checked={f.inUse} onChange={(e) => setF({ ...f, inUse: e.target.checked })} />
-              Already put to use — leave unticked while it is being built or installed (capital work in progress)
+              Already put to use — leave unticked while it is being built or installed ({cip.long})
             </label>
             {f.inUse && <Field label="Put to use on" required><Input type="date" value={f.putToUseOn} onChange={(e) => setF({ ...f, putToUseOn: e.target.value })} /></Field>}
             <DepreciationBasis f={f} cls={classes.find((c) => c.id === f.classId)} onChange={(x) => setF({ ...f, ...x })} />
@@ -172,6 +177,7 @@ export function AssetDialog({ id, canEdit, onClose, onChanged, startTab }: { id:
 }
 
 function AssetBody({ id, canEdit, onChanged, onClose, startTab }: { id: string; canEdit: boolean; onChanged: () => void; onClose: () => void; startTab?: 'history' | 'details' }) {
+  const cip = useCip();
   const state = useApi<AssetDetailFull>(() => assetDisposals.asset(id), [id]);
   const canDelete = usePermission('accountant', 'void');
   // Edit opens the Details tab, where everything about it but its cost can change.
@@ -189,7 +195,7 @@ function AssetBody({ id, canEdit, onChanged, onClose, startTab }: { id: string; 
       <DialogHeader>
         <DialogTitle className="flex items-center gap-2">
           <span className="font-mono text-sm text-muted-foreground">{a.tagNo}</span> {a.name}
-          <Badge variant="outline" className="text-[10px]" data-slot="asset-status">{a.status === 'cwip' ? 'CWIP' : a.status === 'in_use' ? 'In use' : `Disposed · ${a.disposalKind === 'sold' ? 'sold' : 'scrapped'} ${fmt(a.disposedOn)}`}</Badge>
+          <Badge variant="outline" className="text-[10px]" data-slot="asset-status">{a.status === 'cwip' ? cip.short : a.status === 'in_use' ? 'In use' : `Disposed · ${a.disposalKind === 'sold' ? 'sold' : 'scrapped'} ${fmt(a.disposedOn)}`}</Badge>
           {d.disposals.some((x) => x.status === 'pending') && <Badge variant="outline" className="border-amber-500/40 text-[10px] text-amber-700">Disposal waiting for approval</Badge>}
         </DialogTitle>
         {a.status !== 'disposed' && (canEdit || canDelete) && (
@@ -313,13 +319,14 @@ function Details({ d, canEdit, onSaved }: { d: AssetDetailFull; canEdit: boolean
 }
 
 function CwipActions({ id, onDone }: { id: string; onDone: () => void }) {
+  const cip = useCip();
   const paying = usePayingAccounts();
   const [cost, setCost] = useState({ date: today(), amount: 0, from: '', description: '' });
   const [useOn, setUseOn] = useState(today());
   const addCost = async () => {
     try {
       await fixedAssets.act({ action: 'cost', id, date: cost.date, amountPaise: cost.amount, fromAccountId: cost.from, description: cost.description || null });
-      toast.success('Cost added to capital work in progress');
+      toast.success(`Cost added to ${cip.long}`);
       setCost({ ...cost, amount: 0, description: '' });
       onDone();
     } catch (e) {
@@ -327,7 +334,7 @@ function CwipActions({ id, onDone }: { id: string; onDone: () => void }) {
     }
   };
   const capitalise = async () => {
-    if (!window.confirm('Put it to use? Its whole cost moves out of CWIP into its ledger, and depreciation starts from that day.')) return;
+    if (!window.confirm(`Put it to use? Its whole cost moves out of ${cip.short} into its ledger, and depreciation starts from that day.`)) return;
     try {
       await fixedAssets.act({ action: 'put-to-use', id, date: useOn });
       toast.success('Put to use');

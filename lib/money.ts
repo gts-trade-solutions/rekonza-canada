@@ -37,38 +37,114 @@ export function roundToRupee(paise: Paise): { rounded: Paise; roundOff: Paise } 
   return { rounded, roundOff: rounded - paise };
 }
 
-const inrFmt = new Intl.NumberFormat('en-IN', {
-  style: 'currency',
-  currency: 'INR',
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
+// ── The company's currency ───────────────────────────────────────────────────
+//
+// Amounts are shown in the company's own currency: rupees, with Indian digit
+// grouping (₹12,34,567.89), for an Indian company; Canadian dollars
+// ($1,234,567.89) for a Canadian one (migration 140). The functions below kept
+// their INR names, because some four hundred call sites use them; what they
+// print follows the company.
+//
+//   in the browser   setMoneyLocale(), from the company's settings when they load
+//   on the server    a per-request source (lib/server/money-context.ts), set by
+//                    route() from the company the request is for, since one
+//                    server answers many companies at once
+//
+// Integer minor units (paise, cents) are the same arithmetic in both.
 
-const inrFmtWhole = new Intl.NumberFormat('en-IN', {
-  style: 'currency',
-  currency: 'INR',
-  minimumFractionDigits: 0,
-  maximumFractionDigits: 0,
-});
+export interface MoneyLocale { currency: string; locale: string }
 
-/** ₹12,34,567.89 — Indian digit grouping. */
-export function formatINR(paise: Paise): string {
-  return inrFmt.format(paise / 100);
+export const INDIA_MONEY: MoneyLocale = { currency: 'INR', locale: 'en-IN' };
+
+/** How a company's base currency is written. */
+export function moneyLocaleFor(currency: string | null | undefined): MoneyLocale {
+  const c = (currency || 'INR').toUpperCase();
+  if (c === 'INR') return INDIA_MONEY;
+  if (c === 'CAD') return { currency: 'CAD', locale: 'en-CA' };
+  if (c === 'USD') return { currency: 'USD', locale: 'en-US' };
+  return { currency: c, locale: 'en-CA' };
 }
+
+let browserLocale: MoneyLocale = INDIA_MONEY;
+let requestLocale: () => MoneyLocale | undefined = () => undefined;
+
+/** The browser's company, once its settings have loaded. */
+export function setMoneyLocale(l: MoneyLocale): void {
+  browserLocale = l;
+}
+
+/** On the server: where the current request's currency comes from (money-context.ts). */
+export function setMoneySource(fn: () => MoneyLocale | undefined): void {
+  requestLocale = fn;
+}
+
+export function moneyLocale(): MoneyLocale {
+  return requestLocale() ?? browserLocale;
+}
+
+/** The company's currency code: INR, CAD … */
+export function baseCurrency(): string {
+  return moneyLocale().currency;
+}
+
+const formats = new Map<string, Intl.NumberFormat>();
+function numberFormat(l: MoneyLocale, digits: 0 | 2): Intl.NumberFormat {
+  const key = `${l.locale}|${l.currency}|${digits}`;
+  let f = formats.get(key);
+  if (!f) {
+    f = new Intl.NumberFormat(l.locale, { style: 'currency', currency: l.currency, minimumFractionDigits: digits, maximumFractionDigits: digits });
+    formats.set(key, f);
+  }
+  return f;
+}
+
+/** The company's currency sign: ₹, $ … */
+export function currencySymbol(): string {
+  const l = moneyLocale();
+  return numberFormat(l, 0).formatToParts(0).find((p) => p.type === 'currency')?.value ?? l.currency;
+}
+
+/** ₹12,34,567.89 for an Indian company, $1,234,567.89 for a Canadian one. */
+export function formatINR(paise: Paise): string {
+  return numberFormat(moneyLocale(), 2).format(paise / 100);
+}
+
+/** The same, under the name that says what it does. */
+export const formatMoney = formatINR;
 
 /** ₹12,34,568 — for dashboards/tiles where paise are noise. */
 export function formatINRWhole(paise: Paise): string {
-  return inrFmtWhole.format(paise / 100);
+  return numberFormat(moneyLocale(), 0).format(paise / 100);
 }
 
-/** Compact: ₹12.3L / ₹1.2Cr — Indian units for tiles and charts. */
+/** Compact: ₹12.3L / ₹1.2Cr in India; $12.3K / $1.2M elsewhere — for tiles and charts. */
 export function formatINRCompact(paise: Paise): string {
   const r = Math.abs(paise) / 100;
   const sign = paise < 0 ? '-' : '';
-  if (r >= 1_00_00_000) return `${sign}₹${(r / 1_00_00_000).toFixed(2)}Cr`;
-  if (r >= 1_00_000) return `${sign}₹${(r / 1_00_000).toFixed(2)}L`;
-  if (r >= 1_000) return `${sign}₹${(r / 1_000).toFixed(1)}K`;
-  return `${sign}₹${r.toFixed(0)}`;
+  const sym = currencySymbol();
+  if (moneyLocale().currency === 'INR') {
+    if (r >= 1_00_00_000) return `${sign}${sym}${(r / 1_00_00_000).toFixed(2)}Cr`;
+    if (r >= 1_00_000) return `${sign}${sym}${(r / 1_00_000).toFixed(2)}L`;
+    if (r >= 1_000) return `${sign}${sym}${(r / 1_000).toFixed(1)}K`;
+    return `${sign}${sym}${r.toFixed(0)}`;
+  }
+  if (r >= 1_000_000_000) return `${sign}${sym}${(r / 1_000_000_000).toFixed(2)}B`;
+  if (r >= 1_000_000) return `${sign}${sym}${(r / 1_000_000).toFixed(2)}M`;
+  if (r >= 1_000) return `${sign}${sym}${(r / 1_000).toFixed(1)}K`;
+  return `${sign}${sym}${r.toFixed(0)}`;
+}
+
+// ── Always rupees ───────────────────────────────────────────────────────────
+// The app's own subscription and AI credits are priced and charged in rupees
+// (Razorpay), whatever the company's country: these never follow the company.
+export const RUPEE = '₹';
+/** ₹12,34,567.89, always. */
+export function formatRupees(paise: Paise): string {
+  return numberFormat(INDIA_MONEY, 2).format(paise / 100);
+}
+/** ₹12,34,568, always. */
+export function formatRupeesWhole(paise: Paise): string {
+  return numberFormat(INDIA_MONEY, 0).format(paise / 100);
 }
 
 /** Sum an array of paise values safely. */

@@ -4,6 +4,7 @@ import { route, body, idParam, asId } from '@/lib/server/http';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import { deleteBillOfEntry, updateBillOfEntry } from '@/lib/server/services/purchase-changes';
 import { BillOfEntryBody, toBillOfEntryInput } from '@/lib/server/bill-of-entry-input';
+import { currencySymbol } from '@/lib/money';
 
 // Edit and Delete on a bill of entry (services/purchase-changes.ts): its entry
 // for the duty and import IGST is reversed, and posted again for an edit.
@@ -18,7 +19,7 @@ export const PUT = route(
       const made = await updateBillOfEntry(trx, orgId, user.userId, id, toBillOfEntryInput(input));
       await logAudit({
         trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'update', targetType: 'bill_of_entry', targetId: id,
-        targetLabel: input.boeNo, detail: `Edited bill of entry ${input.boeNo}: ₹${(made.totalPaise / 100).toFixed(2)} paid at customs`,
+        targetLabel: input.boeNo, detail: `Edited bill of entry ${input.boeNo}: ${currencySymbol()}${(made.totalPaise / 100).toFixed(2)} paid at customs`,
         payload: { before: made.before, after: made.after }, ...auditMeta(req),
       });
       return made;

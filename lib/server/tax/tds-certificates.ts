@@ -26,6 +26,7 @@ import { toPaiseFromSql, toSqlFromPaise } from '../money-sql';
 import { badRequest, conflict, notFound } from '../http';
 import { quarterRange, returnDueDate, type Quarter } from './tds-returns';
 import { ACT_2025_FROM } from '../../tax/statutory-rates';
+import { currencySymbol } from '../../money';
 
 // ── Lower-deduction certificates ─────────────────────────────────────────────
 
@@ -83,7 +84,7 @@ export async function certificateRate(
     if (used + basePaise > cert.limitPaise) {
       return {
         cert: null, ratePct: undefined,
-        note: `Certificate ${cert.certificateNo} has ₹${((cert.limitPaise - used) / 100).toFixed(2)} left; this bill is deducted at the normal rate.`,
+        note: `Certificate ${cert.certificateNo} has ${currencySymbol()}${((cert.limitPaise - used) / 100).toFixed(2)} left; this bill is deducted at the normal rate.`,
       };
     }
   }

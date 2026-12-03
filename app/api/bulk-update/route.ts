@@ -5,6 +5,7 @@ import { hasPermission } from '@/lib/rbac';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import { toPaiseFromSql } from '@/lib/server/money-sql';
 import { bulkReclassify, reclassCandidates } from '@/lib/server/services/accountant-tools';
+import { currencySymbol, moneyLocale } from '@/lib/money';
 
 // Bulk update (services/accountant-tools.ts): the lines on an account a
 // reclassification may move, the moves made so far, and making one.
@@ -48,7 +49,7 @@ export const POST = route(async ({ orgId, user, role, req }) => {
     for (const e of r.entries) {
       await logAudit({
         trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'create', targetType: 'journal_entry', targetId: e.id, targetLabel: `#${e.entryNo}`,
-        detail: `Bulk update: ${r.lines} line(s), ₹${(r.movedPaise / 100).toLocaleString('en-IN')}, moved from ${r.fromName} to ${r.toName}`, ...auditMeta(req),
+        detail: `Bulk update: ${r.lines} line(s), ${currencySymbol()}${(r.movedPaise / 100).toLocaleString(moneyLocale().locale)}, moved from ${r.fromName} to ${r.toName}`, ...auditMeta(req),
       });
     }
     return { entries: r.entries.map((e) => ({ id: String(e.id), entryNo: e.entryNo })), lines: r.lines, movedPaise: r.movedPaise };

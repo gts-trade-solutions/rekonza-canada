@@ -21,6 +21,8 @@ import { computeLineTax, hsnRateOn, sumTax } from '../../tax/gst';
 import { toPaiseFromSql } from '../money-sql';
 import { badRequest } from '../http';
 import { hsnRateHistory } from '../tax/rates';
+import { caDefaultRate, caRateOptions } from '../../tax/canada';
+import { taxProfile } from './tax-profile';
 
 export interface DocumentLineInput {
   itemId?: number | null;
@@ -66,6 +68,8 @@ export interface CostedDocument {
   lines: CostedLine[];
   tax: DocTaxBreakup;
   supplyKind: SupplyKind;
+  /** A sale through a marketplace that collects the tax itself: the tax it collects, not charged here (migration 147). */
+  marketplaceTaxPaise?: Paise;
 }
 
 /**
@@ -86,6 +90,10 @@ export async function costLines(
   lines: DocumentLineInput[],
   priceField: 'sale_price' | 'purchase_price' = 'sale_price',
   date?: string,
+  /** A Canadian document (ca_domestic): the province its tax is for — its place of supply. */
+  province?: string | null,
+  /** A Canadian sale through a marketplace that collects the provincial tax, or all of it, itself. */
+  marketplace?: 'provincial' | 'all' | null,
 ): Promise<CostedDocument> {
   if (!lines.length) throw badRequest('A document needs at least one line.');
 
@@ -94,7 +102,7 @@ export async function costLines(
   const items = itemIds.length
     ? await trx
         .selectFrom('items')
-        .select(['id', 'name', 'kind', 'hsn_sac', 'uqc', 'gst_rate_pct', 'sale_price', 'purchase_price'])
+        .select(['id', 'name', 'kind', 'hsn_sac', 'uqc', 'gst_rate_pct', 'sale_price', 'purchase_price', 'tax_pref', 'pst_exempt'])
         .where('org_id', '=', orgId)
         .where('id', 'in', itemIds)
         .execute()
@@ -122,6 +130,16 @@ export async function costLines(
     rates: history.get(h.code),
   }]));
 
+  // A Canadian company's line is taxed by the province, not by its item's GST
+  // rate: the item says only whether it is taxable, zero-rated or exempt, and
+  // whether a provincial sales tax reaches it (lib/tax/canada.ts).
+  const canadian = supplyType === 'ca_domestic' || supplyType === 'ca_export';
+  const day = date ?? new Date().toISOString().slice(0, 10);
+  const profile = supplyType === 'ca_domestic' ? await taxProfile(trx, orgId) : null;
+  if (supplyType === 'ca_domestic' && !province) throw badRequest('Say which province the supply is made in.');
+  const allowed = supplyType === 'ca_domestic' ? new Set(caRateOptions(province!, day).map((o) => o.ratePct)) : null;
+
+  let marketplaceTax = 0;
   const costed = lines.map((l, idx) => {
     const item = l.itemId ? itemById.get(l.itemId) : undefined;
     if (l.itemId && !item) throw badRequest(`Line ${idx + 1} refers to an item that does not exist.`);
@@ -144,9 +162,42 @@ export async function costLines(
     const dated = code?.rates?.length ? hsnRateOn(code, date) : null;
     // Named rate, then the code's rate on the date, then the item's own, then
     // the code's current rate for a line with a code and no item.
-    const gstRatePct = l.gstRatePct ?? dated?.gstRatePct
+    let gstRatePct = l.gstRatePct ?? dated?.gstRatePct
       ?? (item ? Number(item.gst_rate_pct) : code?.gstRatePct ?? 0);
-    const cessRatePct = l.cessRatePct ?? (code ? hsnRateOn(code, date).cessRatePct : 0);
+    let cessRatePct = l.cessRatePct ?? (code ? hsnRateOn(code, date).cessRatePct : 0);
+    if (canadian) {
+      cessRatePct = 0;
+      if (supplyType === 'ca_export') gstRatePct = 0;
+      else {
+        // A sale is charged as this company is registered to charge; a
+        // purchase as a registered vendor in that province charges it.
+        const buying = priceField === 'purchase_price';
+        const rateOpts = {
+          province: province!, date: day, taxPref: item?.tax_pref ?? 'taxable', pstExempt: !!item?.pst_exempt,
+          gstRegistered: buying || profile!.gstRegistered,
+          provincialRegistrations: buying ? { [province!]: 'vendor' } : profile!.provincialRegistrations,
+        };
+        const market = buying ? null : marketplace ?? null;
+        const want = caDefaultRate({ ...rateOpts, marketplaceCollects: market });
+        gstRatePct = l.gstRatePct ?? want;
+        if (!allowed!.has(gstRatePct)) {
+          throw badRequest(`Line ${idx + 1}: ${gstRatePct}% is not a rate charged in ${province}. Choose one of ${[...allowed!].join('%, ')}%.`);
+        }
+        if (market) {
+          // What the marketplace collects is not charged again here.
+          const most = caDefaultRate({ ...rateOpts, taxPref: 'taxable', pstExempt: false, marketplaceCollects: market });
+          if (gstRatePct > most) {
+            throw badRequest(`Line ${idx + 1}: the marketplace collects ${market === 'all' ? 'all the sales tax' : 'the provincial sales tax'} on this sale, so the line is charged at most ${most}%.`);
+          }
+          // The tax it collects instead: the full rate's tax less what this line charges.
+          if (gstRatePct === want) {
+            const full = caDefaultRate(rateOpts);
+            const at = (pct: number) => computeLineTax({ ratePaise, qty: l.qty, discountPct: l.discountPct ?? 0, gstRatePct: pct, cessRatePct: 0, supplyType, province, date: day }).total;
+            marketplaceTax += Math.max(0, at(full) - at(want));
+          }
+        }
+      }
+    }
     const { taxable, tax, total } = computeLineTax({
       ratePaise,
       qty: l.qty,
@@ -154,6 +205,8 @@ export async function costLines(
       gstRatePct,
       cessRatePct,
       supplyType,
+      province,
+      date: day,
     });
 
     return {
@@ -180,5 +233,6 @@ export async function costLines(
     lines: costed,
     tax: sumTax(costed.map((c) => c.tax)),
     supplyKind: kinds.size > 1 ? 'both' : kinds.has('service') ? 'service' : 'goods',
+    ...(marketplace ? { marketplaceTaxPaise: marketplaceTax } : {}),
   };
 }

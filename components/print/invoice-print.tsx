@@ -20,7 +20,7 @@ import { Button } from '@/components/ui/button';
 import type { InvoiceDetail } from '@/lib/api/client';
 import { upiPayUri } from '@/lib/billing/upi';
 import { foreignWords, hsnHeading } from '@/lib/invoice-format';
-import { formatINR } from '@/lib/money';
+import { formatINR, currencySymbol } from '@/lib/money';
 import { stateName, stateTaxLabel } from '@/lib/tax/gst';
 import { cn } from '@/lib/utils';
 import { isPrintLanguage, PRINT_LANGUAGES, type PrintLanguage } from '@/lib/print-languages';
@@ -292,6 +292,9 @@ export function invoiceModel(inv: InvoiceDetail, copyLabel: string | null): Shee
   // Which tax columns the table needs. A bill of supply charges no tax at all;
   // otherwise the supply type decides between the CGST + SGST pair and IGST.
   const taxed = inv.seller.registration === 'regular' && inv.supplyType !== 'nil_or_exempt';
+  // A Canadian invoice (migration 140): its taxes listed under the sub total by the province, no per-line columns.
+  const ca = inv.supplyType === 'ca_domestic' ? { province: inv.placeOfSupply, date: inv.date } : null;
+  const canadianDoc = inv.supplyType === 'ca_domestic' || inv.supplyType === 'ca_export';
   const split = taxed && inv.supplyType === 'intra';
   const integrated = taxed && !split && (inv.tax.igstPaise > 0 || inv.supplyType === 'inter' || inv.supplyType === 'export_with_tax');
   const stateTax = stateTaxLabel(inv.placeOfSupply);
@@ -315,7 +318,8 @@ export function invoiceModel(inv: InvoiceDetail, copyLabel: string | null): Shee
     title,
     hsnLabel: hsnHeading(inv.lines.map((l) => l.hsnSac), format),
     unitless: format === 'services',
-    currency: fx?.currency ?? null,
+    // A Canadian invoice in the company's own dollars prints $, not ₹ (migration 140).
+    currency: fx?.currency ?? (canadianDoc ? 'CAD' : null),
     numberLabel: `${noun}#`,
     number: inv.number,
     copyLabel,
@@ -335,7 +339,7 @@ export function invoiceModel(inv: InvoiceDetail, copyLabel: string | null): Shee
       gstin: inv.seller.registration === 'unregistered' ? null : inv.seller.gstin,
       extra: [
         ...(inv.seller.tradeName ? [`Trading as ${inv.seller.tradeName}`] : []),
-        ...(inv.seller.pan ? [`PAN ${inv.seller.pan}`] : []),
+        ...(inv.seller.pan && !canadianDoc ? [`PAN ${inv.seller.pan}`] : []),
         ...(inv.seller.phone || inv.seller.email ? [[inv.seller.phone, inv.seller.email].filter(Boolean).join(' · ')] : []),
       ],
     },
@@ -363,17 +367,19 @@ export function invoiceModel(inv: InvoiceDetail, copyLabel: string | null): Shee
       ...(fx ? [{ label: 'Currency', value: fx.currency }] : []),
       ...(inv.ewayBill ? [{ label: 'E-Way Bill#', value: inv.ewayBill.number }] : []),
       ...(inv.printFields ?? []).map((f) => ({ label: f.label, value: f.value })),
-      ...(exp ? [] : [{ label: 'Reverse Charge', value: inv.reverseCharge ? 'Yes' : 'No' }]),
+      ...(exp || canadianDoc ? [] : [{ label: 'Reverse Charge', value: inv.reverseCharge ? 'Yes' : 'No' }]),
     ],
     balance: { label: 'Balance Due', paise: balancePaise },
     date: day(inv.date),
-    taxColumns: split ? 'split' : integrated ? 'integrated' : 'none',
+    taxColumns: canadianDoc ? 'none' : split ? 'split' : integrated ? 'integrated' : 'none',
     stateTax,
+    taxIdLabel: canadianDoc ? 'GST/HST No.' : 'GSTIN',
     lines,
     subTotalPaise: subTotal,
     totals: [
       ...(inv.shippingChargePaise ? [{ label: 'Shipping Charge', paise: cv(inv.shippingChargePaise) }] : []),
-      ...taxRows(lines, split, integrated, stateTax),
+      ...taxRows(lines, split, integrated, stateTax, ca),
+      ...(inv.supplyType === 'ca_export' ? [{ label: 'GST/HST (zero-rated export)', paise: 0 }] : []),
       ...(inv.supplyType === 'export_lut' ? [{ label: 'IGST (Nil, under LUT)', paise: 0 }] : []),
       ...(inv.tcsPaise ? [{ label: 'TCS', paise: cv(inv.tcsPaise) }] : []),
       ...(inv.adjustmentPaise ? [{ label: inv.adjustmentLabel ?? 'Adjustment', paise: cv(inv.adjustmentPaise) }] : []),
@@ -383,14 +389,15 @@ export function invoiceModel(inv: InvoiceDetail, copyLabel: string | null): Shee
     totalPaise,
     after: paidPaise > 0 ? [{ label: 'Payment Made', paise: -paidPaise }] : [],
     balanceRow: { label: 'Balance Due', paise: balancePaise },
-    words: fx ? foreignWords(totalPaise, fx.currency) : zohoWords(inv.totalPaise),
+    // Amounts in words are an Indian invoice's (in lakhs and crores); a Canadian one prints the figure.
+    words: canadianDoc ? null : fx ? foreignWords(totalPaise, fx.currency) : zohoWords(inv.totalPaise),
     notes: inv.notes,
     terms: inv.terms || inv.voucherType?.terms || null,
     payment: <PaymentDetails inv={inv} />,
     extra: fx ? (
       <div data-slot="invoice-inr-total">
         <p className="text-[#6c6c6c]">Total in Indian Rupees</p>
-        <p className="font-medium">{formatINR(inv.totalPaise)} at ₹{fx.rate} per {fx.currency}</p>
+        <p className="font-medium">{formatINR(inv.totalPaise)} at {currencySymbol()}{fx.rate} per {fx.currency}</p>
       </div>
     ) : null,
     irn: e.status === 'submitted' && e.irn ? <IrnBlock inv={inv} /> : null,
@@ -459,10 +466,18 @@ function PaymentDetails({ inv }: { inv: InvoiceDetail }) {
             <dt className="text-slate-500">Account no.</dt>
             <dd className="font-mono">{bank.accountNumber}</dd>
             {bank.ifsc && (
-              <>
-                <dt className="text-slate-500">IFSC</dt>
-                <dd className="font-mono">{bank.ifsc}</dd>
-              </>
+              /^0\d{8}$/.test(bank.ifsc) ? (
+                // A Canadian account: institution and transit, as a payer types them in.
+                <>
+                  <dt className="text-slate-500">Institution / transit</dt>
+                  <dd className="font-mono">{bank.ifsc.slice(1, 4)} / {bank.ifsc.slice(4)}</dd>
+                </>
+              ) : (
+                <>
+                  <dt className="text-slate-500">IFSC</dt>
+                  <dd className="font-mono">{bank.ifsc}</dd>
+                </>
+              )
             )}
             {(bank.bankName || bank.branchName) && (
               <>

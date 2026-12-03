@@ -4,6 +4,7 @@ import { route, body } from '@/lib/server/http';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import { assertOwnedRow } from '@/lib/server/own-guard';
 import { listBoms, listProductions, recordProduction, saveBom, voidProduction } from '@/lib/server/services/manufacturing';
+import { currencySymbol, moneyLocale } from '@/lib/money';
 
 // Bills of materials and production. See services/manufacturing.ts.
 
@@ -47,7 +48,7 @@ export const POST = route(
       }
       if (input.action === 'produce') {
         const r = await recordProduction(trx, orgId, user.userId, input);
-        await audit('production', r.id, r.number, `${r.number}: ${input.qty} made at ₹${(r.costPaise / 100).toLocaleString('en-IN')}`);
+        await audit('production', r.id, r.number, `${r.number}: ${input.qty} made at ${currencySymbol()}${(r.costPaise / 100).toLocaleString(moneyLocale().locale)}`);
         return { id: String(r.id), number: r.number, costPaise: r.costPaise, unitCostPaise: r.unitCostPaise, warnings: r.warnings };
       }
       await voidProduction(trx, orgId, input.id);

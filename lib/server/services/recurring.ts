@@ -18,6 +18,7 @@ import { createInvoice, markInvoiceSent, type InvoiceLineInput } from './sales';
 import { unbilled } from './projects';
 import { createPaymentLink, gatewayStatus } from './payment-links';
 import { createBill, createExpense } from './purchases';
+import { isCanadian } from './tax-profile';
 
 export type Frequency = 'daily' | 'weekly' | 'monthly' | 'quarterly' | 'yearly';
 
@@ -86,6 +87,8 @@ export async function runRecurringInvoice(trx: Trx, orgId: number, userId: numbe
   // up to the invoice date go on as lines at the project's rates, and are
   // marked billed with the invoice, so the next one does not bill them again.
   const projectIds = (typeof profile.project_ids === 'string' ? JSON.parse(profile.project_ids) : profile.project_ids ?? []) as number[];
+  // A Canadian invoice is charged its customer's province's tax (canada-supply.ts), not a rate kept on the project.
+  const canadian = await isCanadian(trx, orgId);
   const hourLines: InvoiceLineInput[] = [];
   const entryIds: number[] = [];
   for (const pid of projectIds) {
@@ -95,7 +98,7 @@ export async function runRecurringInvoice(trx: Trx, orgId: number, userId: numbe
     const u = await unbilled(trx, orgId, project.id, runDate);
     for (const t of u.time) {
       const hours = Math.round((t.minutes / 60) * 100) / 100;
-      hourLines.push({ description: `${project.name}: ${t.label} — ${hours} h`, hsnSac: project.sac_code || null, qty: hours, uqc: 'HRS', ratePaise: t.ratePaise, gstRatePct: Number(project.gst_rate_pct) });
+      hourLines.push({ description: `${project.name}: ${t.label} — ${hours} h`, hsnSac: project.sac_code || null, qty: hours, uqc: 'HRS', ratePaise: t.ratePaise, gstRatePct: canadian ? undefined : Number(project.gst_rate_pct) });
       entryIds.push(...t.entryIds);
     }
   }

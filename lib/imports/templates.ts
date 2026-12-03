@@ -396,6 +396,40 @@ export const ALIASES: Partial<Record<ImportKind, Record<string, string[]>>> = {
 };
 
 export const IMPORT_KINDS = Object.keys(TEMPLATES) as ImportKind[];
+
+// ── A Canadian company's templates (2026-12-02) ──────────────────────────────
+// The same keys, so the server reads them alike (lib/server/imports/run.ts),
+// under Canadian headings, with the columns India alone uses left out.
+
+/** India's columns a Canadian company has no use for. */
+const CA_DROP = new Set(['pan', 'msme_udyam_no', 'hsn_sac', 'export_igst', 'tds']);
+/** Canadian headings, examples and hints by column key. */
+const CA_COLUMN: Record<string, Partial<ColumnSpec>> = {
+  gstin: { label: 'GST/HST number', example: '123456789RT0001', hint: 'the Business Number, RT and the account number' },
+  state: { label: 'Province', example: 'ON', hint: 'two letters (ON, QC, BC…) or the name; Outside Canada for a party abroad' },
+  pincode: { label: 'Postal code', example: 'M5V 3L9' },
+  gst_rate: { label: 'Tax rate', example: '13', hint: "the province's combined rate (13 Ontario, 14.975 Quebec, 12 BC); blank for the province's own" },
+  unit: { hint: 'unit code: NOS, KGS, LTR, MTR, BOX…' },
+  phone: { example: '416-555-0100' },
+  city: { example: 'Toronto' },
+  address: { example: '100 King St W' },
+};
+/** Per template, where an example names an Indian party or place. */
+const CA_EXAMPLES: Partial<Record<ImportKind, Record<string, Partial<ColumnSpec>>>> = {
+  contacts: { name: { example: 'Toronto Garage Ltd' }, legal_name: { example: 'Toronto Garage Limited' } },
+  expenses: { total: { label: 'Amount paid, with tax', example: '1130', hint: 'what left the account; the GST/HST is worked out of it' } },
+};
+
+/** The template as a company of this country fills it in. */
+export function templateFor(kind: ImportKind, country: 'IN' | 'CA' = 'IN'): Template {
+  const t = TEMPLATES[kind];
+  if (country !== 'CA') return t;
+  return {
+    ...t,
+    description: t.description.replace(/\bGST\b/g, 'GST/HST'),
+    columns: t.columns.filter((c) => !CA_DROP.has(c.key)).map((c) => ({ ...c, ...CA_COLUMN[c.key], ...CA_EXAMPLES[kind]?.[c.key] })),
+  };
+}
 /** One import, one file: enough for a year's masters, small enough to check in one go. */
 export const MAX_IMPORT_ROWS = 5000;
 
@@ -405,17 +439,37 @@ const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
 export function columnFor(kind: ImportKind, heading: string): string | null {
   const h = squash(heading);
   if (!h) return null;
-  const col = TEMPLATES[kind].columns.find((c) => squash(c.key) === h || squash(c.label) === h);
+  const col = TEMPLATES[kind].columns.find((c) => squash(c.key) === h || squash(c.label) === h)
+    ?? templateFor(kind, 'CA').columns.find((c) => squash(c.label) === h);
   if (col) return col.key;
   // Zoho's export headings and other common names (ALIASES), for columns the template has.
   const names = ALIASES[kind] ?? {};
   const keys = new Set(TEMPLATES[kind].columns.map((c) => c.key));
-  return Object.entries(names).find(([key, list]) => keys.has(key) && list.some((a) => squash(a) === h))?.[0] ?? null;
+  return Object.entries(names).find(([key, list]) => keys.has(key) && list.some((a) => squash(a) === h))?.[0]
+    ?? Object.entries(CANADIAN_HEADINGS).find(([key, list]) => keys.has(key) && list.some((a) => squash(a) === h))?.[0]
+    ?? null;
 }
 
+/**
+ * A Canadian company's headings for the same columns (migration 140): the
+ * GSTIN column takes the GST/HST number, State the province, GST rate the
+ * province's combined rate (lib/server/imports/run.ts).
+ */
+export const CANADIAN_HEADINGS: Record<string, string[]> = {
+  gstin: ['GST/HST number', 'GST/HST No', 'GST HST Number', 'Business number', 'BN', 'GST/HST registration number'],
+  state: ['Province', 'Province/Territory', 'Province or territory', 'Province code'],
+  gst_rate: ['Tax rate', 'Sales tax rate', 'GST/HST rate', 'Tax %', 'Sales tax %'],
+};
+
+/** The note a Canadian company's import screen shows. */
+export const CANADIAN_IMPORT_NOTE =
+  "The columns are a Canadian company's: the GST/HST number, the province (ON, QC, BC …, or Outside Canada) and the "
+  + "province's combined tax rate (13 in Ontario, 14.975 in Quebec), blank for the province's own. A file with India's "
+  + 'headings (GSTIN, State, GST rate) is read the same.';
+
 /** The template as CSV: headings, then one example row. */
-export function templateCsv(kind: ImportKind): string {
-  const cols = TEMPLATES[kind].columns;
+export function templateCsv(kind: ImportKind, country: 'IN' | 'CA' = 'IN'): string {
+  const cols = templateFor(kind, country).columns;
   const cell = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
   return [cols.map((c) => cell(c.label)).join(','), cols.map((c) => cell(c.example)).join(',')].join('\n');
 }
@@ -425,8 +479,8 @@ export function templateCsv(kind: ImportKind): string {
  * second saying what each column takes. The example row lives only on the
  * second sheet, so a template filled in below it cannot import the example.
  */
-export function templateSheets(kind: ImportKind): Sheet[] {
-  const t = TEMPLATES[kind];
+export function templateSheets(kind: ImportKind, country: 'IN' | 'CA' = 'IN'): Sheet[] {
+  const t = templateFor(kind, country);
   return [
     { name: t.title, rows: [t.columns.map((c) => c.label)], widths: t.columns.map((c) => Math.max(12, c.label.length + 4, c.example.length + 2)) },
     {

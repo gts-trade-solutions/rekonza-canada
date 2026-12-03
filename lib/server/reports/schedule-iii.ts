@@ -74,6 +74,8 @@ export function defaultLine(a: { code: string; type: AccountBalance['type']; sub
       if (a.code === CODE.AP) return 'trade_payables';
       if (a.subtype === 'credit_card' || a.subtype === 'bank_od') return 'short_term_borrowings';
       if (a.subtype === 'loan') return 'long_term_borrowings';
+      // Lease liabilities (services/leases.ts): obligations under leases are borrowings.
+      if (a.subtype === 'lease') return 'long_term_borrowings';
       if (a.subtype === 'provision') return 'short_term_provisions';
       if (a.subtype === 'deposit') return 'other_long_term_liabilities';
       return 'other_current_liabilities';
@@ -83,6 +85,8 @@ export function defaultLine(a: { code: string; type: AccountBalance['type']; sub
       if (a.subtype === 'bank' || a.subtype === 'cash') return 'cash_equivalents';
       if (a.subtype === 'stock') return 'inventories';
       if (a.subtype === 'fixed_asset') return 'ppe';
+      // Right-of-use assets under leases (services/leases.ts).
+      if (a.subtype === 'right_of_use') return 'ppe';
       if (a.subtype === 'cwip') return 'cwip';
       if (a.subtype === 'intangible') return 'intangible_assets';
       if (a.subtype === 'investment') return 'non_current_investments';
@@ -97,7 +101,8 @@ export function defaultLine(a: { code: string; type: AccountBalance['type']; sub
       // Freight inward is part of what the goods cost.
       if ([CODE.PURCHASES, CODE.COGS, CODE.FREIGHT].includes(a.code as never)) return 'purchases_stock_in_trade';
       if (a.code === CODE.SALARIES || a.code === CODE.EMPLOYER_CONTRIBUTIONS) return 'employee_benefits';
-      if (a.code === CODE.TAX_INTEREST) return 'finance_costs';
+      // Interest on lease liabilities (account 6962, services/leases.ts) is a finance cost too.
+      if (a.code === CODE.TAX_INTEREST || a.code === '6962') return 'finance_costs';
       if (a.subtype === 'depreciation') return 'depreciation';
       return 'other_expenses';
   }

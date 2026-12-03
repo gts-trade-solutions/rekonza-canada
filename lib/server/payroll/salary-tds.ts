@@ -40,6 +40,7 @@ import { unseal } from '../crypto/fields';
 import { monthLabel } from '../../date-range';
 import { form16, form16Employees } from './form16';
 import { refuseFutureDate } from './paid-dates';
+import { currencySymbol, moneyLocale } from '../../money';
 
 const p = toPaiseFromSql;
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -324,7 +325,7 @@ export async function form24Q(ex: Executor, orgId: number, fy: number, quarter: 
   const noPan = ded.filter((d) => d.tdsPaise > 0 && !d.pan);
   if (noPan.length) issues.push({ level: 'warning', message: `${noPan.length} deduction(s) are for employees with no PAN: tax at 20% or more applies (section 206AA), and the return needs PANNOTAVBL.` });
   for (const u of unlinked) {
-    issues.push({ level: 'error', message: `${u.month}: ${u.name}'s TDS of ₹${(u.tdsPaise / 100).toLocaleString('en-IN')} has ₹${((u.tdsPaise - u.linkedPaise) / 100).toLocaleString('en-IN')} not linked to any challan. Record the challan for ${u.month}, or link again.` });
+    issues.push({ level: 'error', message: `${u.month}: ${u.name}'s TDS of ${currencySymbol()}${(u.tdsPaise / 100).toLocaleString(moneyLocale().locale)} has ${currencySymbol()}${((u.tdsPaise - u.linkedPaise) / 100).toLocaleString(moneyLocale().locale)} not linked to any challan. Record the challan for ${u.month}, or link again.` });
   }
   for (const m of months) {
     const mine = challans.filter((c) => c.forMonth === m);

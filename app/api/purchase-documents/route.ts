@@ -26,8 +26,8 @@ const SPEC: Record<Kind, { table: 'purchase_orders' | 'vendor_credits'; dateCol:
 
 const ListQuery = z.object({
   kind: z.enum(KINDS),
-  from: z.string().optional(),
-  to: z.string().optional(),
+  from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Give dates as yyyy-mm-dd.').optional(),
+  to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Give dates as yyyy-mm-dd.').optional(),
   status: z.string().optional(),
   vendorId: z.string().optional(),
   search: z.string().optional(),

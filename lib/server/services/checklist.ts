@@ -27,6 +27,7 @@ import { formatINR } from '../../money';
 import { supplyMix } from '../reports/supply-mix';
 import { tradeProfile } from './trade-profile';
 import { dayLabel } from '../../date-range';
+import { taxProfile } from './tax-profile';
 
 export type AreaStatus = 'in_use' | 'ready' | 'needs_setup';
 /** One point of the checklist, in the reviewer's words, with what this company's books show and where. */
@@ -437,5 +438,47 @@ export async function checklist(ex: Executor, orgId: number): Promise<ChecklistA
       outside: ['Bank APIs need the bank’s own agreement or an Account Aggregator partner; an ERP connects through the open API and webhooks.'],
     },
   ];
+  // A Canadian company (migration 140): Canada's sales taxes, payroll and
+  // year-end returns in place of India's GST, LUT, PF/ESI and TDS.
+  if ((await taxProfile(ex, orgId)).country === 'CA') {
+    const [caInv, caExports, caRuns, caRemit, t5018, nr4] = await Promise.all([
+      c('invoices', sql`AND supply_type = 'ca_domestic' AND status <> 'void'`),
+      c('invoices', sql`AND supply_type = 'ca_export' AND status <> 'void'`),
+      c('ca_pay_runs', sql`AND status IN ('posted', 'paid')`),
+      c('ca_remittances'),
+      c('contacts', sql`AND ca_t5018 = 1`),
+      c('contacts', sql`AND ca_nr4_code IS NOT NULL`),
+    ]);
+    POINTS.trade = [
+      ...POINTS.trade.filter((x) => x.label === 'Role adding' || x.label === 'Goods and services separately').map((x) => (x.label === 'Goods and services separately' ? { ...x, href: '/reports/sales-by-item' } : x)),
+      p('Domestic and international', `${plural(caInv, 'invoice')} within Canada, ${plural(caExports, 'export')} zero-rated`, '/sales/invoices', caInv > 0),
+    ];
+    POINTS.payroll = [
+      p('Employee records', plural(employees, 'employee'), '/payroll/canada?tab=employees', employees > 0),
+      p('Payroll processing', `${plural(caRuns, 'pay run')} posted: CPP/QPP, EI, QPIP and income tax held back`, '/payroll/canada', caRuns > 0),
+      p('Statutory remittances', `${plural(caRemit, 'remittance')} to the CRA and Revenu Québec; T4 and RL-1 slips and ROEs from the runs`, '/payroll/canada?tab=remittances', caRemit > 0),
+    ];
+    POINTS.gst = [
+      p('GST/HST return', `GST34 lines from ${plural(caInv, 'invoice')} and the bills' input tax credits`, '/sales-tax', caInv > 0),
+      p('QST and PST returns', 'Quebec QST, BC PST, Manitoba RST and Saskatchewan PST, by province', '/sales-tax?tab=pst', caInv > 0),
+      p('T5018 and NR4', `${plural(t5018, 'subcontractor')} for T5018; ${plural(nr4, 'non-resident')} with Part XIII tax held back`, '/tax-returns', t5018 + nr4 > 0),
+      p('CCA and GIFI', 'Schedule 8 from the asset register; Schedules 100 and 125 for the T2', '/tax-returns?tab=gifi', true),
+    ];
+    for (const a of areas) {
+      if (a.key === 'gst') {
+        a.area = 'Sales Tax & Compliance';
+        a.evidence = [
+          `GST/HST, QST and PST returns prepared from ${plural(caInv, 'invoice')}, the bills and the expenses, by province`,
+          `T5018 (${plural(t5018, 'subcontractor')}), NR4 (${plural(nr4, 'non-resident')}), CCA (Schedule 8) and GIFI for the T2`,
+        ];
+        a.screens = [{ label: 'GST/HST return', href: '/sales-tax' }, { label: 'QST return', href: '/sales-tax?tab=qst' }, { label: 'PST returns', href: '/sales-tax?tab=pst' }, { label: 'Tax returns', href: '/tax-returns' }];
+        a.outside = ['Filing itself is on the portals of the CRA, Revenu Québec and the provinces (or in certified T2 software); the returns here give the figures.'];
+      }
+      if (a.key === 'payroll') {
+        a.evidence = [`${plural(employees, 'employee')}; ${plural(caRuns, 'pay run')} posted by the CRA's payroll formulas; ${plural(caRemit, 'remittance')} recorded`, 'T4 and RL-1 slips and Records of Employment from the runs'];
+        a.screens = [{ label: 'Payroll (Canada)', href: '/payroll/canada' }];
+      }
+    }
+  }
   return areas.map((a) => ({ ...a, points: POINTS[a.key] ?? [] }));
 }

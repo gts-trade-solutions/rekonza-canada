@@ -7,6 +7,7 @@
 import type { DocTaxBreakup, GstTreatment, Paise, SupplyType, TaxPref } from '../types';
 import { mulQty, pctOf } from '../money';
 import { dayLabel } from '../date-range';
+import { caSplit } from './canada';
 
 /** GST state codes (first 2 digits of every GSTIN). '96' = foreign/other territory. */
 export const GST_STATES: Record<string, string> = {
@@ -227,6 +228,8 @@ export function supplyTypeLabel(s: SupplyType): string {
     case 'export_with_tax': return 'Export with IGST (refund claimable)';
     case 'sez': return 'SEZ supply — zero-rated';
     case 'nil_or_exempt': return 'Nil-rated / Exempt';
+    case 'ca_domestic': return 'Supply in Canada — GST/HST and provincial tax';
+    case 'ca_export': return 'Export from Canada — zero-rated';
   }
 }
 
@@ -249,6 +252,9 @@ export function computeLineTax(opts: {
   gstRatePct: number;
   cessRatePct?: number;
   supplyType: SupplyType;
+  /** A Canadian supply (ca_domestic): the province it is made in and its date, which say how the combined rate splits (lib/tax/canada.ts). */
+  province?: string | null;
+  date?: string | null;
 }): { taxable: Paise; tax: DocTaxBreakup; total: Paise } {
   const gross = mulQty(opts.ratePaise, opts.qty);
   const discount = pctOf(gross, opts.discountPct);
@@ -269,9 +275,20 @@ export function computeLineTax(opts: {
       igst = pctOf(taxable, opts.gstRatePct);
       cess = pctOf(taxable, opts.cessRatePct ?? 0);
       break;
+    case 'ca_domestic': {
+      // GST in cgst, the PST/RST/QST in sgst, the HST in igst. Each is taken
+      // on the line's taxable value and rounded on its own, as a Canadian
+      // invoice shows each tax.
+      const s = caSplit(opts.province ?? '', opts.date ?? new Date().toISOString().slice(0, 10), opts.gstRatePct);
+      cgst = pctOf(taxable, s.gstPct);
+      sgst = pctOf(taxable, s.pstPct);
+      igst = pctOf(taxable, s.hstPct);
+      break;
+    }
     case 'export_lut':
     case 'sez':
     case 'nil_or_exempt':
+    case 'ca_export':
       break; // zero-rated / no tax
   }
 

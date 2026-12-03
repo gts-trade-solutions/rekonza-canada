@@ -33,7 +33,8 @@ function LoginInner() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // A single sign-on that came back with a problem says so here (app/api/auth/sso).
+  const [error, setError] = useState<string | null>(params.get('sso_error'));
   const [busy, setBusy] = useState(false);
   const [demoBusy, setDemoBusy] = useState<string | null>(null);
   // Two-step sign-in: the password was right; now the code from the app.
@@ -203,6 +204,14 @@ function LoginInner() {
               <Button type="submit" className="w-full gap-2" disabled={busy}>
                 {busy ? <Loader2 className="size-4 animate-spin" /> : <LogIn className="size-4" />}
                 {busy ? 'Signing in…' : 'Sign in'}
+              </Button>
+              {/* The company's own identity provider (migration 147): the email's domain says which. */}
+              <Button type="button" variant="outline" className="w-full gap-2" disabled={busy} data-slot="login-sso"
+                onClick={() => {
+                  if (!email.trim()) { setError('Type your work email first, then sign in with single sign-on.'); return; }
+                  window.location.href = `/api/auth/sso/start?email=${encodeURIComponent(email.trim())}`;
+                }}>
+                <KeyRound className="size-4" /> Sign in with single sign-on
               </Button>
             </form>
             )}

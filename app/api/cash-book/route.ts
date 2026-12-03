@@ -4,6 +4,7 @@ import { route, body, query } from '@/lib/server/http';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import { cashBook, cashCountById, cashCounts, countCash, recountCash } from '@/lib/server/reports/cash-book';
 import { deleteCashCount } from '@/lib/server/services/banking-changes';
+import { currencySymbol, moneyLocale } from '@/lib/money';
 
 // The cash and bank book, and counting the cash. See reports/cash-book.ts.
 
@@ -32,7 +33,7 @@ export const POST = route(
       await logAudit({
         trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'create', targetType: 'cash_count', targetId: r.id,
         targetLabel: `Cash count ${input.date}`,
-        detail: `Cash counted ₹${(r.countedPaise / 100).toLocaleString('en-IN')} against ₹${(r.bookPaise / 100).toLocaleString('en-IN')} in the books`,
+        detail: `Cash counted ${currencySymbol()}${(r.countedPaise / 100).toLocaleString(moneyLocale().locale)} against ${currencySymbol()}${(r.bookPaise / 100).toLocaleString(moneyLocale().locale)} in the books`,
         ...auditMeta(req),
       });
       return r;
@@ -56,7 +57,7 @@ export const PUT = route(
       await logAudit({
         trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'update', targetType: 'cash_count', targetId: r.id,
         targetLabel: `Cash count ${input.date}`,
-        detail: `Cash count edited: ₹${(r.countedPaise / 100).toLocaleString('en-IN')} counted against ₹${(r.bookPaise / 100).toLocaleString('en-IN')} (the count as it was, undone)`,
+        detail: `Cash count edited: ${currencySymbol()}${(r.countedPaise / 100).toLocaleString(moneyLocale().locale)} counted against ${currencySymbol()}${(r.bookPaise / 100).toLocaleString(moneyLocale().locale)} (the count as it was, undone)`,
         ...auditMeta(req),
       });
       return r;

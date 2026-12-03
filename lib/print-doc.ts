@@ -97,6 +97,8 @@ export interface PrintDoc {
   partyId: string;
   shipTo: PrintParty | null;
   placeOfSupply: string | null;
+  /** Which country's taxes it carries (migration 140): a Canadian one prints GST, PST/QST and HST. */
+  country?: 'IN' | 'CA';
   /** intra (CGST + SGST), inter (IGST), or no tax columns at all. */
   taxColumns: 'split' | 'integrated' | 'none';
   /** The rows beside the parties: number, dates, reference, mode … */

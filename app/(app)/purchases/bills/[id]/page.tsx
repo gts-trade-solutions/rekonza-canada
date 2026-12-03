@@ -43,6 +43,7 @@ import { formatINR } from '@/lib/money';
 import { stateTaxLabel } from '@/lib/tax/gst';
 import { VoidedNote } from '@/components/shared/voided-note';
 import { refreshSplitList } from '@/components/shared/record-split';
+import { caTaxLabels, isProvince } from '@/lib/tax/canada';
 
 const d = (s: string) =>
   new Date(s).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -315,9 +316,10 @@ export default function BillDetailPage() {
                     <dl className="space-y-2 text-sm">
                       {[
                         ['Taxable value', bill.subtotalPaise],
-                        ...(bill.tax.cgstPaise ? [['CGST', bill.tax.cgstPaise] as const] : []),
-                        ...(bill.tax.sgstPaise ? [[stateTaxLabel(bill.placeOfSupply), bill.tax.sgstPaise] as const] : []),
-                        ...(bill.tax.igstPaise ? [['IGST', bill.tax.igstPaise] as const] : []),
+                        // A Canadian bill (migration 140): GST, the province's PST/QST, HST.
+                        ...(bill.tax.cgstPaise ? [[isProvince(bill.placeOfSupply) ? 'GST' : 'CGST', bill.tax.cgstPaise] as const] : []),
+                        ...(bill.tax.sgstPaise ? [[isProvince(bill.placeOfSupply) ? caTaxLabels(bill.placeOfSupply).sgst : stateTaxLabel(bill.placeOfSupply), bill.tax.sgstPaise] as const] : []),
+                        ...(bill.tax.igstPaise ? [[isProvince(bill.placeOfSupply) ? 'HST' : 'IGST', bill.tax.igstPaise] as const] : []),
                       ].map(([label, value]) => (
                         <div key={String(label)} className="flex justify-between gap-4">
                           <dt className="text-muted-foreground">{label}</dt>

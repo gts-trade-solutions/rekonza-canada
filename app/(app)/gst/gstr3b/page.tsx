@@ -31,7 +31,7 @@ import { api, ApiError, gst, type Gstr3bDocRow, type Gstr3bFormResponse } from '
 import { useApi } from '@/lib/api/use-api';
 import { usePermission } from '@/lib/store/hooks';
 import { downloadWorkbook, type Sheet } from '@/lib/xlsx';
-import { toRupees } from '@/lib/money';
+import { toRupees, currencySymbol, moneyLocale } from '@/lib/money';
 import { GSTR3B_ROWS, GSTR3B_TABLES, stateLabel, type Gstr3bHeads, type Gstr3bRowKey } from '@/lib/gst/gstr3b-layout';
 import { ReturnFilingBar } from '@/components/gst/return-filing';
 import { Gstr3bChecksPanel, Gstr3bPaymentCard } from '@/components/gst/gstr3b-extras';
@@ -221,7 +221,7 @@ export default function Gstr3bPage() {
                   <p className="micro-label">Credit carried forward</p>
                   <Money value={HEADS.reduce((t, h) => t + d.creditCarriedForward[h], 0)} className="mt-1 block text-2xl font-semibold" />
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    {HEADS.filter((h) => d.creditCarriedForward[h] > 0).map((h) => `${h} ₹${toRupees(d.creditCarriedForward[h]).toLocaleString('en-IN')}`).join(' · ') || 'Nothing left over'}
+                    {HEADS.filter((h) => d.creditCarriedForward[h] > 0).map((h) => `${h} ${currencySymbol()}${toRupees(d.creditCarriedForward[h]).toLocaleString(moneyLocale().locale)}`).join(' · ') || 'Nothing left over'}
                   </p>
                 </Card>
               </div>

@@ -1,4 +1,5 @@
 import 'server-only';
+import { businessNumberProblem, isProvince, normaliseBusinessNumber, provincialRegistrationProblem } from '../../tax/canada';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Several companies, one person.
@@ -95,19 +96,38 @@ export async function switchCompany(
 }
 
 /** A new company, with this person as its admin, signing in with the password they already use. */
-export async function createCompany(trx: Trx, me: SessionUser, input: { name: string; stateCode: string; gstin?: string | null; pan?: string | null }) {
+export async function createCompany(trx: Trx, me: SessionUser, input: {
+  name: string; stateCode: string; gstin?: string | null; pan?: string | null;
+  /** Canada (migration 140): the province is stateCode, the GST/HST number is gstin. */
+  country?: 'IN' | 'CA'; provincialRegistrations?: Record<string, string> | null; filingFrequency?: 'monthly' | 'quarterly' | 'annual';
+}) {
   const name = input.name.trim();
   if (name.length < 2) throw badRequest('Give the company its name.');
-  if (!/^\d{2}$/.test(input.stateCode)) throw badRequest('Choose the state it is registered in.');
+  const canadian = input.country === 'CA';
+  if (canadian ? !isProvince(input.stateCode) : !/^\d{2}$/.test(input.stateCode)) {
+    throw badRequest(canadian ? 'Choose the province or territory it is in.' : 'Choose the state it is registered in.');
+  }
   if (await isDemo(trx, me.orgId)) throw forbidden(DEMO_STAYS);
-  const gstin = input.gstin?.trim().toUpperCase() || null;
-  if (gstin && gstin.slice(0, 2) !== input.stateCode) throw badRequest('That GSTIN belongs to another state.');
-  const pan = (input.pan?.trim().toUpperCase() || (gstin ? gstin.slice(2, 12) : '')) || null;
+  const gstin = canadian ? normaliseBusinessNumber(input.gstin) : input.gstin?.trim().toUpperCase() || null;
+  if (canadian) {
+    const problem = businessNumberProblem(gstin);
+    if (problem) throw badRequest(problem);
+    for (const [prov, num] of Object.entries(input.provincialRegistrations ?? {})) {
+      const p = provincialRegistrationProblem(prov, num);
+      if (p) throw badRequest(p);
+    }
+  } else if (gstin && gstin.slice(0, 2) !== input.stateCode) throw badRequest('That GSTIN belongs to another state.');
+  const pan = canadian ? null : (input.pan?.trim().toUpperCase() || (gstin ? gstin.slice(2, 12) : '')) || null;
   const mine = await trx.selectFrom('users').select(['password_hash']).where('id', '=', me.userId).executeTakeFirst();
   if (!mine?.password_hash) throw notFound('Your account was not found.');
   const created = await bootstrap(trx, {
     minimal: true,
-    org: { name, pan, email: me.email, gstRegistrationType: gstin ? 'regular' : 'unregistered' },
+    org: {
+      name, pan, email: me.email, gstRegistrationType: gstin ? 'regular' : 'unregistered',
+      country: canadian ? 'CA' : 'IN',
+      provincialRegistrations: canadian ? input.provincialRegistrations ?? null : null,
+      filingFrequency: canadian ? input.filingFrequency ?? 'annual' : undefined,
+    },
     branch: { name: name.slice(0, 150), stateCode: input.stateCode, gstin, address: null },
     // Replaced at once by the password they already use.
     admin: { name: me.name, email: me.email, password: randomBytes(24).toString('base64url') },

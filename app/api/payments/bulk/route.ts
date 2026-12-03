@@ -4,6 +4,7 @@ import { route, body, forbidden } from '@/lib/server/http';
 import { hasPermission } from '@/lib/rbac';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import { recordBulkPayments } from '@/lib/server/services/bulk-payments';
+import { currencySymbol } from '@/lib/money';
 
 // Record bulk payments (services/bulk-payments.ts): many bills, or many
 // invoices, paid at once, one payment per vendor or customer.
@@ -31,7 +32,7 @@ export const POST = route(async ({ orgId, user, role, branchId, req }) => {
     const made = await recordBulkPayments(trx, orgId, user.userId, { ...input, branchId: Number(input.branchId ?? branchId) || branchId });
     await logAudit({
       trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'create', targetType: 'payment',
-      detail: `Bulk ${input.side === 'received' ? 'receipts' : 'payments'}: ${made.map((m) => `${m.number} ${m.partyName} ₹${(m.amountPaise / 100).toFixed(2)} for ${m.documents} document(s)`).join('; ')}`,
+      detail: `Bulk ${input.side === 'received' ? 'receipts' : 'payments'}: ${made.map((m) => `${m.number} ${m.partyName} ${currencySymbol()}${(m.amountPaise / 100).toFixed(2)} for ${m.documents} document(s)`).join('; ')}`,
       ...auditMeta(req),
     });
     return { payments: made.map((m) => ({ ...m, paymentId: String(m.paymentId), partyId: String(m.partyId) })) };

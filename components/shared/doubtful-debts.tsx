@@ -14,6 +14,7 @@ import { Money } from '@/components/shared/money';
 import { api } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
 import { usePermission } from '@/lib/store/hooks';
+import { currencySymbol, moneyLocale } from '@/lib/money';
 
 interface Plan {
   asOf: string; rates: Record<string, number>;
@@ -33,7 +34,7 @@ export function DoubtfulDebtsCard({ asOf }: { asOf: string }) {
     setBusy(true);
     try {
       await api.post('/api/doubtful-debts', { asOf, rates: rates ?? p.rates });
-      toast.success(`Provision set to ₹${(p.targetPaise / 100).toLocaleString('en-IN')} at ${asOf}`);
+      toast.success(`Provision set to ${currencySymbol()}${(p.targetPaise / 100).toLocaleString(moneyLocale().locale)} at ${asOf}`);
       void state.refetch();
     } catch (e) {
       toast.error('Not posted', { description: e instanceof Error ? e.message : String(e) });

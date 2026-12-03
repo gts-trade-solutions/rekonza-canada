@@ -23,7 +23,7 @@ import { useApi } from '@/lib/api/use-api';
 import { useAppStore } from '@/lib/store';
 import { usePermission } from '@/lib/store/hooks';
 import { today } from '@/lib/selectors';
-import { toRupees } from '@/lib/money';
+import { toRupees, currencySymbol, moneyLocale } from '@/lib/money';
 
 interface Line {
   entryId: string; entryNo: number; memo: string | null; sourceType: string; party: string | null; against: string; receiptPaise: number; paymentPaise: number;
@@ -212,7 +212,7 @@ function CountDialog({ open, accountId, accountName, onClose, onDone, editing }:
       const r = editing
         ? await api.put<{ differencePaise: number }>(`/api/cash-book?id=${editing.id}`, { date, note: note || null, pieces: counted })
         : await api.post<{ differencePaise: number }>('/api/cash-book', { bankAccountId: accountId, date, note: note || null, pieces: counted });
-      toast.success(r.differencePaise === 0 ? 'The cash agrees with the books' : `${r.differencePaise > 0 ? 'Excess' : 'Shortage'} of ₹${(Math.abs(r.differencePaise) / 100).toLocaleString('en-IN')} posted to Cash Short & Excess`);
+      toast.success(r.differencePaise === 0 ? 'The cash agrees with the books' : `${r.differencePaise > 0 ? 'Excess' : 'Shortage'} of ${currencySymbol()}${(Math.abs(r.differencePaise) / 100).toLocaleString(moneyLocale().locale)} posted to Cash Short & Excess`);
       setPieces({});
       setNote('');
       onDone();
@@ -231,7 +231,7 @@ function CountDialog({ open, accountId, accountName, onClose, onDone, editing }:
         </DialogHeader>
         <div className="grid grid-cols-3 gap-2">
           {DENOMINATIONS.map((d) => (
-            <Field key={d} label={`₹${d} × `}>
+            <Field key={d} label={`${currencySymbol()}${d} × `}>
               <Input type="number" min={0} value={pieces[d] ?? ''} onChange={(e) => setPieces({ ...pieces, [d]: e.target.value })} />
             </Field>
           ))}
@@ -240,7 +240,7 @@ function CountDialog({ open, accountId, accountName, onClose, onDone, editing }:
           <Field label="Counted on"><Input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></Field>
           <Field label="Note"><Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Counted with the cashier" /></Field>
         </div>
-        <p className="text-sm">Counted: <span className="font-semibold">₹{total.toLocaleString('en-IN')}</span></p>
+        <p className="text-sm">Counted: <span className="font-semibold">{currencySymbol()}{total.toLocaleString(moneyLocale().locale)}</span></p>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Cancel</Button>
           <Button disabled={busy || !date} className="gap-1.5" onClick={() => void save()}>{busy && <Loader2 className="size-3.5 animate-spin" />} Save the count</Button>

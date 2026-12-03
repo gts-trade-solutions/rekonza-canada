@@ -37,6 +37,7 @@ import { toastWarnings } from '@/lib/api/warnings';
 import { useApi, useApiAction } from '@/lib/api/use-api';
 import { usePermission } from '@/lib/store/hooks';
 import { useAppStore } from '@/lib/store';
+import { currencySymbol, moneyLocale } from '@/lib/money';
 
 const REASONS = [
   { value: 'stocktake', label: 'Stocktake correction' },
@@ -184,7 +185,7 @@ export default function StockAdjustmentsPage() {
       toast.error(adjust.error ?? 'The adjustment was not recorded');
       return;
     }
-    const value = `₹${(done.valuePaise / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`;
+    const value = `${currencySymbol()}${(done.valuePaise / 100).toLocaleString(moneyLocale().locale, { minimumFractionDigits: 2 })}`;
     const verb = payload.qtyDelta < 0 ? 'written off' : 'added back';
     toast.success('Stock adjusted', {
       description: done.journalEntryId

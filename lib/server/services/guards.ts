@@ -22,9 +22,10 @@ import { stockPosition } from '../reports/stock';
 import { enforce, getPolicies } from './org-settings';
 import { explodeKits } from './kits';
 import { dayLabel } from '../../date-range';
+import { currencySymbol, moneyLocale } from '../../money';
 
-const rupees = (p: Paise) => `₹${(p / 100).toLocaleString('en-IN')}`;
-const rupees2 = (p: Paise) => `₹${(p / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const rupees = (p: Paise) => `${currencySymbol()}${(p / 100).toLocaleString(moneyLocale().locale)}`;
+const rupees2 = (p: Paise) => `${currencySymbol()}${(p / 100).toLocaleString(moneyLocale().locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const q4 = (n: number) => Math.round(n * 10_000) / 10_000;
 /** Today in India (held-journals.ts has the same; not imported, to keep this module free of the journal services). */
 const indiaToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
@@ -164,7 +165,7 @@ export async function checkMrp(
     for (const l of lines) {
       if (l.itemId !== i.id || !(l.qty > 0)) continue;
       const each = Math.round(l.total / l.qty);
-      if (each > mrp) warnings.push(`${i.name} goes for ₹${(each / 100).toFixed(2)} a unit with tax, above its MRP of ₹${(mrp / 100).toFixed(2)}. Selling above MRP is an offence under the Legal Metrology rules.`);
+      if (each > mrp) warnings.push(`${i.name} goes for ${currencySymbol()}${(each / 100).toFixed(2)} a unit with tax, above its MRP of ${currencySymbol()}${(mrp / 100).toFixed(2)}. Selling above MRP is an offence under the Legal Metrology rules.`);
     }
   }
 }

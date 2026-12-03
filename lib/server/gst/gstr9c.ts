@@ -28,6 +28,7 @@ import type { Paise } from '../../types';
 import { toPaiseFromSql } from '../money-sql';
 import { CODE } from '../ledger/chart-of-accounts';
 import { gstr9, type Gstr9, type TaxHeads } from './gstr9';
+import { currencySymbol, moneyLocale } from '../../money';
 
 /** Postings these sources make are backed by a GST document the return already counts. */
 const DOCUMENT_SOURCES = new Set([
@@ -287,7 +288,7 @@ export async function gstr9c(ex: Executor, orgId: number, startYear: number, bra
   if (table6.length) notes.push('Revenue was posted without GST documents (see table 6). Each one either needs a document, or is a reason in table 6.');
   const itcOutside = outside(inputRows, -1);
   if (itcOutside.length) {
-    notes.push(`Credit was posted to the ITC ledgers without a bill: ${itcOutside.map((o) => `${o.label} ₹${(o.paise / 100).toLocaleString('en-IN')}`).join(', ')}.`);
+    notes.push(`Credit was posted to the ITC ledgers without a bill: ${itcOutside.map((o) => `${o.label} ${currencySymbol()}${(o.paise / 100).toLocaleString(moneyLocale().locale)}`).join(', ')}.`);
   }
   if (ledger(CODE.RCM_PAYABLE, 1) !== 0) {
     notes.push('Tax payable under reverse charge is held in its own ledger; table 9 compares the output ledgers by head, so reverse-charge tax appears as a difference there.');

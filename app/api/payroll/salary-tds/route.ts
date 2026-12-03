@@ -7,6 +7,7 @@ import { logAudit, auditMeta } from '@/lib/server/audit';
 import {
   deleteSalaryChallan, form24Q, linkChallan, listSalaryChallans, recordSalaryChallan, setReturnReceipt, updateSalaryChallan, type Quarter,
 } from '@/lib/server/payroll/salary-tds';
+import { currencySymbol, moneyLocale } from '@/lib/money';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // TDS on salary (section 192): challans ITNS 281 deposited, each employee's
@@ -46,7 +47,7 @@ const Action = z.discriminatedUnion('action', [
   z.object({ action: z.literal('receipt'), fy: z.number().int().min(2017).max(2100), quarter: z.number().int().min(1).max(4), receiptNo: z.string().trim().min(8).max(20), filedOn: DATE.nullish() }),
 ]);
 
-const rupees = (p: number) => `₹${(p / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`;
+const rupees = (p: number) => `${currencySymbol()}${(p / 100).toLocaleString(moneyLocale().locale, { minimumFractionDigits: 2 })}`;
 
 export const POST = route(
   async ({ orgId, user, role, req }) => {

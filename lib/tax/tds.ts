@@ -10,6 +10,7 @@
 
 import type { Paise, TdsSection } from '../types';
 import { DEFAULT_TDS_RATES, ratesOn, type TdsRate } from './statutory-rates';
+import { currencySymbol } from '../money';
 
 /**
  * The sections a vendor or bill can be mapped to, for pickers. Rates shown are
@@ -78,8 +79,8 @@ export function computeTds(opts: {
   const crossesAnnual = annual !== null && yearTotal > annual;
   if (!crossesSingle && !crossesAnnual) {
     const limits = [
-      single !== null ? `single ₹${single / 100}` : null,
-      annual !== null ? `annual ₹${annual / 100}` : null,
+      single !== null ? `single ${currencySymbol()}${single / 100}` : null,
+      annual !== null ? `annual ${currencySymbol()}${annual / 100}` : null,
     ].filter(Boolean).join(', ');
     return { applies: false, ratePct: 0, basePaise: 0, tdsPaise: 0, reason: `Below ${sec.code} thresholds (${limits})` };
   }

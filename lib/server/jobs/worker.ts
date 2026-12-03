@@ -26,6 +26,7 @@ import { runAutoIrn } from '../gst/auto-irn';
 import { runAutoDepreciation } from '../services/fixed-assets';
 import { runStockTrueUp } from '../services/stock-ledger';
 import { runFxFeeds } from '../services/fx-feed';
+import { withOrgMoney } from '../money-context';
 
 const TICK_MS = Number(process.env.JOBS_TICK_MS) || 15_000;
 /** How often the scheduler looks for post-dated entries and recurring profiles due. */
@@ -41,7 +42,8 @@ export async function runDueJobs(limit = 10): Promise<number> {
   while (ran < limit) {
     const job = await transaction((trx) => claimDueJob(trx, WORKER_ID, new Date()));
     if (!job) break;
-    const outcome = await runJobHandler(job);
+    // A job runs for one company, outside any request: in that company's currency (money-context.ts).
+    const outcome = await withOrgMoney(job.org_id, () => runJobHandler(job));
     const status = await settleJob(db, job, outcome);
     if (status !== 'completed') {
       console.warn(`[jobs] ${job.kind} #${job.id} ${status} after attempt ${job.attempts}:`, 'error' in outcome ? outcome.error : '');

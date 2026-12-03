@@ -4,10 +4,7 @@ import { db, transaction } from '@/lib/server/db';
 import { route, body, asId, badRequest, forbidden } from '@/lib/server/http';
 import { hasPermission } from '@/lib/rbac';
 import { logAudit, auditMeta } from '@/lib/server/audit';
-import {
-  approvalHistory, approve, assertDecidable, deleteRule, listRules, mayApprove, pendingApprovals, recentDecisions, reject, saveRule, submitForApproval,
-  type RuleDoc,
-} from '@/lib/server/services/approvals';
+import { approvalHistory, approve, assertDecidable, deleteRule, listRules, mayApprove, pendingApprovals, recentDecisions, reject, saveRule, submitForApproval, type RuleDoc, canTakeStep, userCustomRole } from '@/lib/server/services/approvals';
 import { approveHeldJournal, rejectHeldJournal } from '@/lib/server/services/held-journals';
 import { approveBatch, rejectBatch } from '@/lib/server/services/payment-batches';
 import { postInvoice } from '@/lib/server/services/sales';
@@ -31,6 +28,9 @@ export const GET = route(async ({ orgId, role, user, req }) => {
     return { history: await approvalHistory(db, orgId, doc, id) };
   }
   const [rules, pending, recent] = await Promise.all([listRules(db, orgId), pendingApprovals(db, orgId), recentDecisions(db, orgId)]);
+  // Whether the person looking may take each step: their role, custom role, or their name on it (migration 159).
+  const me = { userId: user.userId, role, customRoleId: await userCustomRole(db, user.userId) };
+  const mayTake = (p: (typeof pending)[number]) => !!p.approver && canTakeStep(me, { approver: p.approver, adminMayApprove: p.adminMayApprove });
   return {
     rules,
     // The approval history: what was submitted, approved or sent back, by whom and when.
@@ -39,13 +39,20 @@ export const GET = route(async ({ orgId, role, user, req }) => {
       .filter((p) => hasPermission(role, MODULE[p.documentType], 'view'))
       // Someone who sees only their own records (own-records.ts): what they sent in,
       // and what waits for their decision (the approver's exception). Nothing else.
-      .filter((p) => ownerScope() === null || p.submittedById === String(user.userId) || (!!p.approverRole && mayApprove(role, p.approverRole)))
+      .filter((p) => ownerScope() === null || p.submittedById === String(user.userId) || mayTake(p))
       .map((p) => ({
         ...p,
         // Whether the person looking can approve it: their role, and not their own.
-        canApprove: !!p.approverRole && mayApprove(role, p.approverRole) && p.submittedById !== String(user.userId),
+        canApprove: mayTake(p) && p.submittedById !== String(user.userId),
       })),
     canEditRules: hasPermission(role, 'settings', 'edit'),
+    // Who a step can name (migration 159): the book's custom roles and its people.
+    choices: hasPermission(role, 'settings', 'edit') ? {
+      customRoles: (await db.selectFrom('custom_roles').select(['id', 'name', 'base_role']).where('org_id', '=', orgId).orderBy('name').execute())
+        .filter((r) => r.base_role !== 'viewer').map((r) => ({ id: String(r.id), name: r.name })),
+      people: (await db.selectFrom('users').select(['id', 'name', 'role']).where('org_id', '=', orgId).where('is_active', '=', 1).orderBy('name').execute())
+        .filter((u) => u.role !== 'viewer').map((u) => ({ id: String(u.id), name: u.name })),
+    } : null,
   };
 });
 
@@ -57,6 +64,16 @@ const Input = z.discriminatedUnion('action', [
     documentType: DOC,
     thresholdPaise: z.number().int().nonnegative(),
     approverRole: z.enum(['admin', 'accountant', 'sales', 'staff']),
+    /** The approval matrix: the roles of the steps after the first (migration 146). */
+    steps: z.array(z.enum(['admin', 'accountant', 'sales', 'staff'])).max(4).optional(),
+    /** The whole chain by role, custom role, person or department head (migration 159). */
+    approvers: z.array(z.object({
+      kind: z.enum(['role', 'custom_role', 'user', 'cost_centre_head']),
+      role: z.enum(['admin', 'accountant', 'sales', 'staff']).nullish(),
+      customRoleId: z.coerce.number().int().positive().nullish(),
+      userId: z.coerce.number().int().positive().nullish(),
+    })).min(1).max(5).optional(),
+    adminMayApprove: z.boolean().optional(),
     isActive: z.boolean().default(true),
   }),
   z.object({ action: z.literal('delete-rule'), id: z.union([z.string(), z.number()]) }),
@@ -79,11 +96,13 @@ export const POST = route(async ({ orgId, user, role, req }) => {
       }
       const saved = await saveRule(trx, orgId, {
         id: input.id ? Number(input.id) : null, documentType: input.documentType,
-        thresholdPaise: input.thresholdPaise, approverRole: input.approverRole, isActive: input.isActive,
+        thresholdPaise: input.thresholdPaise, approverRole: input.approverRole, steps: input.steps ?? [], isActive: input.isActive,
+        approvers: input.approvers ?? null, adminMayApprove: input.adminMayApprove,
       });
+      const chain = (await listRules(trx, orgId)).find((r) => r.id === String(saved))?.approvers.map((a) => a.label) ?? [input.approverRole];
       await logAudit({
         trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'update', targetType: 'approval_rule', targetId: saved,
-        detail: `${LABEL[input.documentType]} of ${(input.thresholdPaise / 100).toFixed(2)} and above need ${input.approverRole} approval${input.isActive ? '' : ' (off)'}`,
+        detail: `${LABEL[input.documentType]} of ${(input.thresholdPaise / 100).toFixed(2)} and above need approval by ${chain.join(', then ')}${input.adminMayApprove === false ? ' (admins only at the steps naming them)' : ''}${input.isActive ? '' : ' (off)'}`,
         ...meta,
       });
       return saved;
@@ -97,6 +116,9 @@ export const POST = route(async ({ orgId, user, role, req }) => {
   // Their own, or one waiting for their decision; another person's is "not found".
   await assertDecidable(db, orgId, role, input.doc, id);
 
+  // The approval matrix: a step before the last leaves the document waiting for the next role.
+  type StepTaken = { pending: boolean; step: number; of: number; nextRole: string | null };
+  let stepTaken = null as StepTaken | null;
   await transaction(async (trx) => {
     const doc = input.doc;
     // A journal reversal waiting for its checker says so in the trail (services/voucher-reversals.ts).
@@ -109,10 +131,12 @@ export const POST = route(async ({ orgId, user, role, req }) => {
       if (doc === 'journal' || doc === 'payment_batch') throw badRequest('That goes for approval from its own screen.');
       await submitForApproval(trx, orgId, user.userId, doc, id);
     } else if (input.action === 'approve') {
-      if (doc === 'journal') await approveHeldJournal(trx, orgId, { userId: user.userId, role }, id, input.note);
-      else if (doc === 'payment_batch') await approveBatch(trx, orgId, { userId: user.userId, role }, id, input.note);
+      if (doc === 'journal') {
+        const r = await approveHeldJournal(trx, orgId, { userId: user.userId, role }, id, input.note);
+        stepTaken = { pending: r.pending, step: r.step, of: r.of, nextRole: r.nextRole };
+      } else if (doc === 'payment_batch') stepTaken = await approveBatch(trx, orgId, { userId: user.userId, role }, id, input.note);
       // A credit note posts as a draft converted to open does (services/sales-extras.ts).
-      else await approve(trx, orgId, { userId: user.userId, role }, doc, id, doc === 'invoice' ? postInvoice : doc === 'credit_note' ? openCreditNote : postBill, input.note);
+      else stepTaken = await approve(trx, orgId, { userId: user.userId, role }, doc, id, doc === 'invoice' ? postInvoice : doc === 'credit_note' ? openCreditNote : postBill, input.note);
     } else if (doc === 'journal') {
       await rejectHeldJournal(trx, orgId, { userId: user.userId, role }, id, input.reason);
     } else if (doc === 'payment_batch') {
@@ -125,10 +149,13 @@ export const POST = route(async ({ orgId, user, role, req }) => {
       action: input.action === 'approve' ? 'approve' : 'update',
       targetType: input.doc === 'journal' ? 'held_journal' : input.doc, targetId: id,
       detail: input.action === 'submit' ? 'Submitted for approval'
-        : input.action === 'approve' ? `${input.doc === 'payment_batch' ? 'Released to the bank' : reversal ? `Approved and posted: ${reversal.memo}` : 'Approved and posted'}${input.note ? ` — ${input.note}` : ''}`
+        : input.action === 'approve' ? (stepTaken?.pending
+          ? `Approved step ${stepTaken.step} of ${stepTaken.of}; waits for ${stepTaken.nextRole} approval${input.note ? ` — ${input.note}` : ''}`
+          : `${input.doc === 'payment_batch' ? 'Released to the bank' : reversal ? `Approved and posted: ${reversal.memo}` : 'Approved and posted'}${input.note ? ` — ${input.note}` : ''}`)
         : `Sent back: ${input.reason}`,
       ...meta,
     });
   });
-  return { ok: true };
+  const taken = stepTaken as StepTaken | null;
+  return { ok: true, ...(taken ? { pending: taken.pending, step: taken.step, of: taken.of, nextRole: taken.nextRole } : {}) };
 });

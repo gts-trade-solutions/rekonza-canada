@@ -25,12 +25,16 @@ type Kind = 'access' | 'correction' | 'erasure' | 'grievance' | 'consent_withdra
 interface Request {
   id: string; subjectType: 'contact' | 'employee' | 'user' | 'other'; subjectId: string | null; subjectName: string; kind: Kind;
   details: string | null; receivedOn: string; dueOn: string; status: 'open' | 'done' | 'refused'; response: string | null; handledBy: string | null; overdue: boolean;
+  /** PIPEDA's one extension (migration 147). */
+  firstDueOn?: string; extendedTo?: string | null; extensionReason?: string | null;
 }
 interface Breach {
   id: string; discoveredAt: string; description: string; dataAffected: string | null; peopleAffected: number | null; measures?: string | null;
   boardInformedAt: string | null; boardReportAt: string | null; peopleInformedAt: string | null; reportDueBy: string;
+  realRisk?: boolean | null; riskAssessment?: string | null; commissionerReportedAt?: string | null; orgsNotifiedAt?: string | null; orgsNotified?: string | null; keepUntil?: string | null;
 }
 interface Privacy {
+  law?: 'dpdp' | 'pipeda'; extensionDays?: number;
   settings: { grievanceOfficer: { name: string; email: string; phone: string }; retentionYears: number; responseDays: number };
   requests: Request[]; breaches: Breach[]; encryptionAtRest: boolean;
 }
@@ -39,12 +43,25 @@ const KIND: Record<Kind, string> = {
   access: 'See their data', correction: 'Correct it', erasure: 'Erase it', grievance: 'Grievance', consent_withdrawal: 'Withdraw consent',
 };
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
-const dmy = (d: string) => new Date(d).toLocaleDateString('en-IN');
+// The company's own date style: India's for a DPDP book, Canada's for a PIPEDA one.
+let LOCALE = 'en-IN';
+const dmy = (d: string) => new Date(d.length === 10 ? `${d}T00:00:00` : d).toLocaleDateString(LOCALE);
 const today = () => new Date().toISOString().slice(0, 10);
+const downloadText = (name: string, text: string) => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(a.href);
+};
 
-/** Employees on the books with no standing consent to salary processing. Shown only to those who see payroll. */
-function EmployeeConsentGap() {
-  const canSee = usePermission('payroll', 'view');
+/**
+ * Employees on the books with no standing consent to salary processing. Shown
+ * only to those who see payroll, and only under the DPDP Act: a Canadian
+ * company's payroll keeps no consent records of this kind.
+ */
+function EmployeeConsentGap({ show }: { show: boolean }) {
+  const canSee = usePermission('payroll', 'view') && show;
   const gap = useApi(
     () => (canSee ? api.get<{ missing: { id: string; code: string; name: string }[] }>('/api/payroll/consents') : Promise.resolve({ missing: [] })),
     [canSee],
@@ -74,6 +91,11 @@ export function PrivacyPanel({ canEdit }: { canEdit: boolean }) {
   const [editBreach, setEditBreach] = useState<{ id: string; discoveredAt: string; description: string; dataAffected: string; peopleAffected: string; measures: string } | null>(null);
   const del = useConfirmDelete();
   const local = (iso: string) => { const d = new Date(iso); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
+  // PIPEDA (a Canadian company): one extension of a request, and a breach's assessment.
+  const [extending, setExtending] = useState<{ id: string; days: string; reason: string } | null>(null);
+  const [assessing, setAssessing] = useState<{ id: string; realRisk: boolean; assessment: string } | null>(null);
+  const pipeda = state.data?.law === 'pipeda';
+  LOCALE = pipeda ? 'en-CA' : 'en-IN';
 
   const post = async <T,>(key: string, payload: Record<string, unknown>, done?: string): Promise<T | null> => {
     setBusy(key);
@@ -105,16 +127,20 @@ export function PrivacyPanel({ canEdit }: { canEdit: boolean }) {
             </div>
           </Card>
 
-          <EmployeeConsentGap />
+          <EmployeeConsentGap show={!pipeda} />
 
           <Card className="space-y-3 p-5">
             <div>
               <h3 className="text-sm font-semibold">Who answers for personal data</h3>
-              <p className="mt-1 text-xs text-muted-foreground">The contact the DPDP Act asks a business to publish for questions and grievances about personal data, and how long its records are kept.</p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                {pipeda
+                  ? 'PIPEDA makes a named person accountable for the personal data the business holds, and to answer questions and complaints about it. Records are kept six years from the end of the last tax year they relate to, as the CRA asks.'
+                  : 'The contact the DPDP Act asks a business to publish for questions and grievances about personal data, and how long its records are kept.'}
+              </p>
             </div>
-            <div className="grid gap-3 sm:grid-cols-5">
+            <div className="grid gap-3 sm:grid-cols-5" data-slot="privacy-officer" data-law={d.law ?? 'dpdp'}>
               {(['name', 'email', 'phone'] as const).map((k) => (
-                <Field key={k} label={k === 'name' ? 'Grievance officer' : k === 'email' ? 'Email' : 'Phone'}>
+                <Field key={k} label={k === 'name' ? (pipeda ? 'Privacy officer' : 'Grievance officer') : k === 'email' ? 'Email' : 'Phone'}>
                   <Input defaultValue={d.settings.grievanceOfficer[k]} disabled={!canEdit}
                     onBlur={(e) => e.target.value !== d.settings.grievanceOfficer[k] &&
                       void post('gro', { action: 'settings', grievanceOfficer: { ...d.settings.grievanceOfficer, [k]: e.target.value } }, 'Saved')} />
@@ -124,8 +150,8 @@ export function PrivacyPanel({ canEdit }: { canEdit: boolean }) {
                 <Input type="number" min={6} max={20} defaultValue={d.settings.retentionYears} disabled={!canEdit}
                   onBlur={(e) => Number(e.target.value) !== d.settings.retentionYears && void post('ret', { action: 'settings', retentionYears: Number(e.target.value) }, 'Saved')} />
               </Field>
-              <Field label="Answer within (days)" hint="At most 90 for a grievance">
-                <Input type="number" min={1} max={90} defaultValue={d.settings.responseDays} disabled={!canEdit}
+              <Field label="Answer within (days)" hint={pipeda ? 'At most 30 (PIPEDA s.8(3))' : 'At most 90 for a grievance'}>
+                <Input type="number" min={1} max={pipeda ? 30 : 90} defaultValue={d.settings.responseDays} disabled={!canEdit}
                   onBlur={(e) => Number(e.target.value) !== d.settings.responseDays && void post('days', { action: 'settings', responseDays: Number(e.target.value) }, 'Saved')} />
               </Field>
             </div>
@@ -137,6 +163,7 @@ export function PrivacyPanel({ canEdit }: { canEdit: boolean }) {
               <p className="mt-1 text-xs text-muted-foreground">
                 To see their data, correct it, erase it, withdraw consent, or complain. Erasing keeps what the tax laws require:
                 a party with documents inside the retention period has only email, phone, bank details and notes cleared.
+                {pipeda && ` Under PIPEDA a request is answered within 30 days; it can be extended once, by up to ${d.extensionDays ?? 30} more, if the person is told why, and of their right to complain to the Privacy Commissioner, before the first 30 are up.`}
               </p>
             </div>
             {canEdit && (
@@ -206,8 +233,12 @@ export function PrivacyPanel({ canEdit }: { canEdit: boolean }) {
                           )}
                         </span>
                       )}
+                      {r.extendedTo && <Badge variant="outline" className="text-[10px]" data-slot="privacy-extended">Extended from {dmy(r.firstDueOn ?? r.dueOn)}</Badge>}
+                      {canEdit && pipeda && r.status === 'open' && !r.extendedTo && !r.overdue && (
+                        <Button size="xs" variant="ghost" className={r.subjectType === 'contact' ? '' : 'ml-auto'} data-slot="privacy-extend" onClick={() => setExtending({ id: r.id, days: '30', reason: '' })}>Extend</Button>
+                      )}
                       {canEdit && r.status === 'open' && (
-                        <Button size="xs" variant="ghost" className={r.subjectType === 'contact' ? '' : 'ml-auto'} onClick={() => setClosing({ id: r.id, status: 'done', response: '' })}>Close</Button>
+                        <Button size="xs" variant="ghost" className={r.subjectType === 'contact' || (pipeda && !r.extendedTo && !r.overdue) ? '' : 'ml-auto'} onClick={() => setClosing({ id: r.id, status: 'done', response: '' })}>Close</Button>
                       )}
                       {/* A closed request is the record of the answer the person was owed: it stays as it is. */}
                       {canEdit && r.status === 'open' && (
@@ -234,6 +265,16 @@ export function PrivacyPanel({ canEdit }: { canEdit: boolean }) {
                         <Button size="xs" variant="ghost" onClick={() => setEditReq(null)}>Cancel</Button>
                       </div>
                     )}
+                    {r.extensionReason && <p className="text-xs text-muted-foreground">Extended: {r.extensionReason}</p>}
+                    {extending?.id === r.id && (
+                      <div className="flex flex-wrap items-end gap-2 rounded-md border bg-muted/20 p-2" data-slot="privacy-extend-form">
+                        <Input type="number" min={1} max={d.extensionDays ?? 30} value={extending.days} onChange={(e) => setExtending({ ...extending, days: e.target.value })} className="h-8 w-20 text-xs" aria-label="Days" />
+                        <Input value={extending.reason} onChange={(e) => setExtending({ ...extending, reason: e.target.value })} placeholder="Why: consultations needed, another format, or answering in time would disrupt the business" className="h-8 min-w-64 flex-1 text-xs" aria-label="Reason" />
+                        <Button size="xs" disabled={!extending.reason.trim() || busy === r.id}
+                          onClick={() => void post(r.id, { action: 'extend-request', id: r.id, days: Number(extending.days), reason: extending.reason }, 'Extended: tell the person the new date, the reason and their right to complain to the Commissioner').then((x) => x && setExtending(null))}>Extend</Button>
+                        <Button size="xs" variant="ghost" onClick={() => setExtending(null)}>Cancel</Button>
+                      </div>
+                    )}
                     {r.response && <p className="text-xs text-muted-foreground">{r.response}</p>}
                     {closing?.id === r.id && (
                       <div className="flex flex-wrap items-end gap-2">
@@ -256,9 +297,11 @@ export function PrivacyPanel({ canEdit }: { canEdit: boolean }) {
             <div className="flex items-start gap-2">
               <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600" />
               <div>
-                <h3 className="text-sm font-semibold">Personal data breaches</h3>
+                <h3 className="text-sm font-semibold">{pipeda ? 'Breaches of security safeguards' : 'Personal data breaches'}</h3>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  A breach is to be told to the Data Protection Board and to each person affected, with a detailed report to the Board within 72 hours of it becoming known (DPDP Rules, 2025).
+                  {pipeda
+                    ? 'Assess each breach for a real risk of significant harm, weighing how sensitive the data is and how likely it is to be misused. With a real risk, report it to the Privacy Commissioner and tell the people affected as soon as feasible, and tell any organization that can reduce the harm. Every breach stays on record for 24 months, whatever the assessment (PIPEDA s.10.1; Breach of Security Safeguards Regulations).'
+                    : 'A breach is to be told to the Data Protection Board and to each person affected, with a detailed report to the Board within 72 hours of it becoming known (DPDP Rules, 2025).'}
                 </p>
               </div>
             </div>
@@ -283,21 +326,44 @@ export function PrivacyPanel({ canEdit }: { canEdit: boolean }) {
               <ul className="divide-y rounded-md border text-sm">
                 {d.breaches.map((b) => (
                   <li key={b.id} className="flex flex-wrap items-center gap-2 px-3 py-2" data-slot="privacy-breach">
-                    <span className="text-xs text-muted-foreground">{new Date(b.discoveredAt).toLocaleString('en-IN')}</span>
+                    <span className="text-xs text-muted-foreground">{new Date(b.discoveredAt).toLocaleString(LOCALE)}</span>
                     <span className="font-medium">{b.description}</span>
                     {b.peopleAffected !== null && <span className="text-xs text-muted-foreground">{b.peopleAffected} people</span>}
+                    {pipeda && (b.realRisk === null || b.realRisk === undefined
+                      ? <Badge variant="outline" className="border-amber-500/50 text-[10px]" data-slot="breach-risk">Not assessed</Badge>
+                      : <Badge variant="outline" className={cn('text-[10px]', b.realRisk ? 'border-destructive/40 text-destructive' : 'border-emerald-500/40')} data-slot="breach-risk">{b.realRisk ? 'Real risk of significant harm' : 'No real risk of significant harm'}</Badge>)}
                     <span className="ml-auto flex flex-wrap gap-1">
-                      {([['board_informed', 'Board told', b.boardInformedAt], ['board_report', 'Report sent', b.boardReportAt], ['people_informed', 'People told', b.peopleInformedAt]] as const).map(([step, label, at]) => (
-                        at ? <Badge key={step} variant="outline" className="border-emerald-500/40 text-[10px]">{label} {new Date(at).toLocaleDateString('en-IN')}</Badge>
-                          : canEdit && <Button key={step} size="xs" variant="outline" disabled={busy === b.id} onClick={() => void post(b.id, { action: 'mark-breach', id: b.id, step }, `${label}`)}>{label}?</Button>
+                      {pipeda && canEdit && !b.commissionerReportedAt && (
+                        <Button size="xs" variant="outline" data-slot="breach-assess" onClick={() => setAssessing({ id: b.id, realRisk: b.realRisk ?? true, assessment: b.riskAssessment ?? '' })}>{b.realRisk === null || b.realRisk === undefined ? 'Assess' : 'Reassess'}</Button>
+                      )}
+                      {(pipeda
+                        ? ([['commissioner_reported', 'Commissioner told', b.commissionerReportedAt ?? null], ['people_informed', 'People told', b.peopleInformedAt], ['orgs_notified', 'Organizations told', b.orgsNotifiedAt ?? null]] as const)
+                        : ([['board_informed', 'Board told', b.boardInformedAt], ['board_report', 'Report sent', b.boardReportAt], ['people_informed', 'People told', b.peopleInformedAt]] as const)
+                      ).map(([step, label, at]) => (
+                        at ? <Badge key={step} variant="outline" className="border-emerald-500/40 text-[10px]">{label} {new Date(at).toLocaleDateString(LOCALE)}{step === 'orgs_notified' && b.orgsNotified ? ` (${b.orgsNotified})` : ''}</Badge>
+                          : canEdit && <Button key={step} size="xs" variant="outline" disabled={busy === b.id} data-slot={`breach-${step}`} onClick={() => {
+                            if (step === 'orgs_notified') {
+                              const orgs = window.prompt('Which organizations were told? (the police, a bank, a credit bureau…)');
+                              if (orgs?.trim()) void post(b.id, { action: 'mark-breach', id: b.id, step, orgs: orgs.trim() }, label);
+                            } else void post(b.id, { action: 'mark-breach', id: b.id, step }, label);
+                          }}>{label}?</Button>
                       ))}
-                      {!b.boardReportAt && <Badge variant="outline" className={cn('text-[10px]', new Date(b.reportDueBy) < new Date() && 'border-destructive/40 text-destructive')}>Report due {new Date(b.reportDueBy).toLocaleString('en-IN')}</Badge>}
+                      {pipeda && (
+                        <Button size="xs" variant="ghost" className="gap-1" disabled={busy === b.id} data-slot="breach-report-text"
+                          onClick={() => void post<{ text: string; fileName: string }>(b.id, { action: 'commissioner-report', id: b.id }).then((r) => r && downloadText(r.fileName, r.text))}>
+                          <Download className="size-3" /> Report text
+                        </Button>
+                      )}
+                      {pipeda && b.keepUntil && <Badge variant="outline" className="text-[10px]" data-slot="breach-keep">Kept until {dmy(b.keepUntil)}</Badge>}
+                      {!pipeda && !b.boardReportAt && <Badge variant="outline" className={cn('text-[10px]', new Date(b.reportDueBy) < new Date() && 'border-destructive/40 text-destructive')}>Report due {new Date(b.reportDueBy).toLocaleString(LOCALE)}</Badge>}
                       {canEdit && (
                         <RowActions
                           onEdit={() => setEditBreach({ id: b.id, discoveredAt: local(b.discoveredAt), description: b.description, dataAffected: b.dataAffected ?? '', peopleAffected: b.peopleAffected === null ? '' : String(b.peopleAffected), measures: b.measures ?? '' })}
-                          onDelete={!b.boardInformedAt && !b.boardReportAt && !b.peopleInformedAt && (() => del.ask({
+                          onDelete={!b.boardInformedAt && !b.boardReportAt && !b.peopleInformedAt && !b.commissionerReportedAt && !b.orgsNotifiedAt && (() => del.ask({
                             title: 'Delete this breach record?',
-                            description: 'Only one logged in error, before the Board or anyone affected was told, can be deleted. Once they have been, the record stays.',
+                            description: pipeda
+                              ? 'Only one logged in error, taken off the same day before it was assessed, can be deleted: PIPEDA keeps a record of every breach for 24 months.'
+                              : 'Only one logged in error, before the Board or anyone affected was told, can be deleted. Once they have been, the record stays.',
                             reason: false, run: () => api.post('/api/privacy', { action: 'delete-breach', id: b.id }),
                             done: 'Breach record deleted', onDone: () => void state.refetch(),
                           }))} />
@@ -317,6 +383,23 @@ export function PrivacyPanel({ canEdit }: { canEdit: boolean }) {
                             }, 'Breach record saved').then((x) => x && setEditBreach(null))}>Save</Button>
                           <Button size="sm" variant="ghost" onClick={() => setEditBreach(null)}>Cancel</Button>
                         </div>
+                        {pipeda && (
+                          <Field label="Steps taken to reduce the risk of harm" className="sm:col-span-5">
+                            <Input value={editBreach.measures} onChange={(e) => setEditBreach({ ...editBreach, measures: e.target.value })} placeholder="e.g. passwords reset, the laptop wiped remotely" />
+                          </Field>
+                        )}
+                      </div>
+                    )}
+                    {pipeda && b.riskAssessment && assessing?.id !== b.id && <p className="w-full basis-full text-xs text-muted-foreground">Assessment: {b.riskAssessment}</p>}
+                    {assessing?.id === b.id && (
+                      <div className="flex w-full basis-full flex-wrap items-end gap-2 rounded-md border bg-muted/20 p-2" data-slot="breach-assess-form">
+                        <select value={assessing.realRisk ? 'yes' : 'no'} onChange={(e) => setAssessing({ ...assessing, realRisk: e.target.value === 'yes' })} className="h-8 rounded-md border border-input bg-background px-2 text-xs" aria-label="Real risk of significant harm">
+                          <option value="yes">A real risk of significant harm</option><option value="no">No real risk of significant harm</option>
+                        </select>
+                        <Input value={assessing.assessment} onChange={(e) => setAssessing({ ...assessing, assessment: e.target.value })} placeholder="How sensitive the data is, and how likely it is to be misused" className="h-8 min-w-64 flex-1 text-xs" aria-label="Assessment" />
+                        <Button size="xs" disabled={!assessing.assessment.trim() || busy === b.id}
+                          onClick={() => void post(b.id, { action: 'assess-breach', id: b.id, realRisk: assessing.realRisk, assessment: assessing.assessment }, assessing.realRisk ? 'Assessed: report it to the Commissioner and tell the people affected' : 'Assessed: kept on record for 24 months').then((x) => x && setAssessing(null))}>Save</Button>
+                        <Button size="xs" variant="ghost" onClick={() => setAssessing(null)}>Cancel</Button>
                       </div>
                     )}
                   </li>

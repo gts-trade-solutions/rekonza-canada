@@ -4,6 +4,7 @@ import { route, body, query, asId, forbidden } from '@/lib/server/http';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import { hasPermission } from '@/lib/rbac';
 import { actualsForPlan, budgetYears, clonePlan, listPlans, savePlan } from '@/lib/server/reports/budget-plans';
+import { currencySymbol, moneyLocale } from '@/lib/money';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Budgets by period, as Zoho Books keeps them (lib/server/reports/budget-plans.ts):
@@ -62,7 +63,7 @@ export const POST = route(
       await logAudit({
         trx, orgId, actorUserId: user.userId, actorName: user.name, action: input.id ? 'update' : 'create', targetType: 'budget_plan', targetId: id,
         targetLabel: `${input.name} (FY ${input.fyLabel})`,
-        detail: `${input.id ? 'Changed' : 'Created'} the ${input.period.replace('_', '-')} budget "${input.name}" for FY ${input.fyLabel}: ${input.lines.length} account(s), ₹${(total / 100).toLocaleString('en-IN')} in all`,
+        detail: `${input.id ? 'Changed' : 'Created'} the ${input.period.replace('_', '-')} budget "${input.name}" for FY ${input.fyLabel}: ${input.lines.length} account(s), ${currencySymbol()}${(total / 100).toLocaleString(moneyLocale().locale)} in all`,
         payload: { lines: input.lines.length, totalPaise: total }, ...auditMeta(req),
       });
       return { id: asId(id) };

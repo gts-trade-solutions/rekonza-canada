@@ -24,6 +24,7 @@ import { useApi } from '@/lib/api/use-api';
 import { usePermission } from '@/lib/store/hooks';
 import { today } from '@/lib/selectors';
 import { dayLabel } from '@/lib/date-range';
+import { baseCurrency, currencySymbol } from '@/lib/money';
 
 interface Rate { id: string; currency: string; date: string; rate: number; source: string | null }
 
@@ -107,7 +108,7 @@ export default function ForeignCurrencyPage() {
                   {canEdit && d.feed.currencies.length > 0 && (
                     <Button size="sm" variant="outline" className="gap-1.5" disabled={!!busy} data-slot="fx-fetch"
                       onClick={() => void post('fetch', { action: 'fetch' }, (r: { saved: { currency: string; rate: number }[]; kept: string[]; date: string | null }) =>
-                        r.saved.length ? `${r.saved.map((s) => `${s.currency} ₹${s.rate}`).join(', ')} (rates of ${r.date})` : r.kept.length ? 'Your own rates for the day were kept' : 'No new rates')}>
+                        r.saved.length ? `${r.saved.map((s) => `${s.currency} ${currencySymbol()}${s.rate}`).join(', ')} (rates of ${r.date})` : r.kept.length ? 'Your own rates for the day were kept' : 'No new rates')}>
                       {busy === 'fetch' ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />} Fetch now
                     </Button>
                   )}
@@ -116,7 +117,7 @@ export default function ForeignCurrencyPage() {
                   <div className="grid gap-2 sm:grid-cols-[100px_170px_160px_auto] sm:items-end">
                     <Field label="Currency"><Input value={rate.currency} onChange={(e) => setRate({ ...rate, currency: e.target.value.toUpperCase().slice(0, 3) })} className="font-mono" /></Field>
                     <Field label="Date"><Input type="date" value={rate.date} onChange={(e) => setRate({ ...rate, date: e.target.value })} /></Field>
-                    <Field label={`₹ for 1 ${rate.currency || '…'}`}><Input type="number" step="0.0001" min={0} value={rate.rate} onChange={(e) => setRate({ ...rate, rate: e.target.value })} /></Field>
+                    <Field label={`${baseCurrency()} for 1 ${rate.currency || '…'}`}><Input type="number" step="0.0001" min={0} value={rate.rate} onChange={(e) => setRate({ ...rate, rate: e.target.value })} /></Field>
                     <Button size="sm" className="gap-1.5 justify-self-start" disabled={!!busy || !(Number(rate.rate) > 0) || rate.currency.length !== 3}
                       onClick={() => void post('rate', { action: 'rate', currency: rate.currency, date: rate.date, rate: Number(rate.rate) }, 'Rate saved')}>
                       {busy === 'rate' ? <Loader2 className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />} Save rate
@@ -127,7 +128,7 @@ export default function ForeignCurrencyPage() {
                   <ul className="divide-y rounded-md border text-sm" data-slot="fx-rates">
                     {d.rates.slice(0, 30).map((r) => (
                       <li key={r.id} className="flex flex-wrap items-center gap-4 px-3 py-1.5">
-                        <span className="w-12 font-mono">{r.currency}</span><span className="w-28 text-muted-foreground">{dayLabel(r.date)}</span><span className="tabular-nums">₹{r.rate.toFixed(4)}</span>
+                        <span className="w-12 font-mono">{r.currency}</span><span className="w-28 text-muted-foreground">{dayLabel(r.date)}</span><span className="tabular-nums">{currencySymbol()}{r.rate.toFixed(4)}</span>
                         {r.source && <span className="text-xs text-muted-foreground">{r.source.replace(/^Feed: /, '')}</span>}
                         <RowActions
                           className="ml-auto"
@@ -198,9 +199,9 @@ export default function ForeignCurrencyPage() {
                         <tr key={`${r.kind}-${r.id}`}>
                           <td className="px-3 py-2"><p className="font-medium">{r.party}</p><p className="text-xs text-muted-foreground">{r.kind === 'invoice' ? 'Invoice' : 'Bill'} {r.number}</p></td>
                           <td className="px-3 py-2 text-right">{fx(r.foreignOpenPaise, r.currency)}</td>
-                          <td className="px-3 py-2 text-right tabular-nums">₹{r.bookedRate.toFixed(4)}</td>
+                          <td className="px-3 py-2 text-right tabular-nums">{currencySymbol()}{r.bookedRate.toFixed(4)}</td>
                           <td className="px-3 py-2 text-right"><Money value={r.carriedPaise} /></td>
-                          <td className="px-3 py-2 text-right tabular-nums">{r.closingRate === null ? '—' : `₹${r.closingRate.toFixed(4)}`}</td>
+                          <td className="px-3 py-2 text-right tabular-nums">{r.closingRate === null ? '—' : `${currencySymbol()}${r.closingRate.toFixed(4)}`}</td>
                           <td className="px-3 py-2 text-right">{r.restatedPaise === null ? '—' : <Money value={r.restatedPaise} />}</td>
                           <td className="px-3 py-2 text-right">{r.differencePaise === null ? '—' : <Money value={r.differencePaise} />}</td>
                         </tr>
@@ -226,7 +227,7 @@ export default function ForeignCurrencyPage() {
           </DialogHeader>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Date"><Input type="date" value={edit.date} onChange={(e) => setEdit({ ...edit, date: e.target.value })} /></Field>
-            <Field label={`₹ for 1 ${editing?.currency ?? ''}`}><Input type="number" step="0.0001" min={0} value={edit.rate} onChange={(e) => setEdit({ ...edit, rate: e.target.value })} /></Field>
+            <Field label={`${baseCurrency()} for 1 ${editing?.currency ?? ''}`}><Input type="number" step="0.0001" min={0} value={edit.rate} onChange={(e) => setEdit({ ...edit, rate: e.target.value })} /></Field>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setEditing(null)}>Cancel</Button>

@@ -44,6 +44,8 @@ import { listRate, type PriceListShape } from '@/lib/price-list-rate';
 import { RECURRING_FROM_FORM } from '@/lib/recurring-handoff';
 import { REPEAT_CHOICES, repeatChoice, type RepeatUnit } from '@/lib/recurring-repeat';
 import { computeLineTax, placeOfSupplyFor, resolveSupplyType } from '@/lib/tax/gst';
+import { OUTSIDE_CANADA } from '@/lib/tax/canada';
+import type { SupplyType } from '@/lib/types';
 import { refreshSplitList } from '@/components/shared/record-split';
 
 type SourceLine = { itemId: string | number | null; description: string | null; qty: number; ratePaise: number; gstRatePct: number; hsnSac: string | null; discountPct?: number };
@@ -184,13 +186,18 @@ export function RecurringForm({ editing }: { editing?: RecurringProfileDetail })
 
   const customer = s.contacts.find((c) => c.id === customerId);
   const branch = s.branches.find((b) => b.id === (editing?.branchId ?? s.activeBranchId)) ?? s.branches[0];
-  const supplyType = useMemo(() => (customer && branch
-    ? resolveSupplyType({ branchStateCode: branch.stateCode, placeOfSupply: placeOfSupplyFor({ billToState: customer.stateCode ?? branch.stateCode, servicesOnly: false }), customerTreatment: customer.gstTreatment })
-    : 'intra'), [customer, branch]);
+  // A Canadian company (migration 140): the customer's province, and its GST/HST and PST/QST, as the invoice form has it.
+  const canadian = s.org?.country === 'CA';
+  const caPos = canadian ? (customer?.gstTreatment === 'overseas' ? OUTSIDE_CANADA : customer?.stateCode ?? null) : null;
+  const supplyType = useMemo((): SupplyType => (canadian
+    ? (s.org?.gstRegistrationType ?? 'regular') === 'unregistered' ? 'nil_or_exempt' : caPos === OUTSIDE_CANADA ? 'ca_export' : 'ca_domestic'
+    : customer && branch
+    ? resolveSupplyType({ branchStateCode: branch.stateCode, placeOfSupply: placeOfSupplyFor({ billToState: customer.stateCode ?? branch.stateCode, servicesOnly: false }), customerTreatment: customer.gstTreatment }) as SupplyType
+    : 'intra'), [customer, branch, canadian, caPos, s.org?.gstRegistrationType]);
   const shippingPaise = paiseOf(shippingText);
   const adjustmentPaise = paiseOf(adjustmentText);
   const totals = useMemo(() => {
-    const parts = lines.map((l) => computeLineTax({ ratePaise: l.ratePaise, qty: l.qty, discountPct: effectiveDiscountPct(l), gstRatePct: l.gstRatePct, cessRatePct: l.cessRatePct, supplyType }));
+    const parts = lines.map((l) => computeLineTax({ ratePaise: l.ratePaise, qty: l.qty, discountPct: effectiveDiscountPct(l), gstRatePct: l.gstRatePct, cessRatePct: l.cessRatePct, supplyType, province: caPos, date: startDate }));
     const sub = parts.reduce((t, p) => t + p.taxable, 0);
     // A bill of supply carries no tax.
     const tax = entityType === 'bill_of_supply' ? 0 : parts.reduce((t, p) => t + p.total - p.taxable, 0);
@@ -308,7 +315,7 @@ export function RecurringForm({ editing }: { editing?: RecurringProfileDetail })
 
       <div className="space-y-2" data-slot="recurring-items">
         <p className="text-[15px] font-medium">Item Table</p>
-        <LineItemsEditor docDate={startDate} lines={lines} onChange={setLinesPriced} supplyType={supplyType} />
+        <LineItemsEditor docDate={startDate} lines={lines} onChange={setLinesPriced} supplyType={supplyType} province={canadian ? caPos : null} />
       </div>
 
       <div className="grid gap-6 lg:grid-cols-2">

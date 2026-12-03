@@ -30,6 +30,7 @@ import { formatINR } from '@/lib/money';
 import { today } from '@/lib/selectors';
 import { api, ApiError } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
+import { useBranchCaRates } from '@/lib/tax/use-ca-rates';
 
 export type AddKind = BankCategory['key'] | 'credit_note_refund' | 'retainer_payment';
 
@@ -93,6 +94,8 @@ export function AddTransactionSheet({ kind, account, onClose, onDone, preset }: 
   const [accountId, setAccountId] = useState('');
   const [otherId, setOtherId] = useState(preset?.otherBankAccountId ?? '');
   const [rate, setRate] = useState('0');
+  // A Canadian company (migration 140): the primary branch's province's rates, as the server posts them.
+  const caRates = useBranchCaRates(null, date);
   const [docId, setDocId] = useState('');
   const [reference, setReference] = useState('');
   const [notes, setNotes] = useState('');
@@ -222,8 +225,8 @@ export function AddTransactionSheet({ kind, account, onClose, onDone, preset }: 
             </Field>
           )}
           {cat?.tax && (
-            <Field label="GST" hint="The amount includes the tax">
-              <Combobox options={RATES} value={rate} onChange={(v) => setRate(v || '0')} showAvatar={false} />
+            <Field label={caRates ? 'Sales tax' : 'GST'} hint="The amount includes the tax">
+              <Combobox options={caRates ? caRates.options : RATES} value={rate} onChange={(v) => setRate(v || '0')} showAvatar={false} />
             </Field>
           )}
           <Field label="Reference#"><Input value={reference} onChange={(e) => setReference(e.target.value)} maxLength={100} /></Field>

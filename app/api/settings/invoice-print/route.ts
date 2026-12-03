@@ -71,7 +71,11 @@ const PrintInput = z.object({
   bank: z.object({
     accountNumber: z.string().trim().regex(/^[0-9A-Z]{6,34}$/i, 'An account number is 6 to 34 letters and digits, with no spaces.'),
     accountHolder: text(150),
-    ifsc: z.string().trim().toUpperCase().regex(/^[A-Z]{4}0[A-Z0-9]{6}$/, 'An IFSC is four letters, a zero, then six letters or digits.'),
+    // An IFSC; or, for a Canadian account, the institution and transit numbers (003-01234), kept as the
+    // 9-digit routing number 0IIITTTTT as a supplier's are (migration 147).
+    ifsc: z.string().trim().toUpperCase()
+      .transform((v) => (/^\d{3}[-\s]?\d{5}$/.test(v) ? `0${v.replace(/\D/g, '')}` : v))
+      .pipe(z.string().regex(/^([A-Z]{4}0[A-Z0-9]{6}|0\d{8})$/, 'An IFSC is four letters, a zero, then six letters or digits; a Canadian account gives its institution and transit numbers, such as 003-01234.')),
     branchName: text(150),
   }).nullish(),
   upiId: z.string().trim().refine(isValidVpa, 'A UPI ID looks like name@bank.').nullish().or(blank),

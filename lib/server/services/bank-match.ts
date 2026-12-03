@@ -31,6 +31,9 @@ import { receivePayment, makePayment, voidPayment, type AllocationInput } from '
 import { createExpense } from './purchases';
 import { createTransfer } from './banking';
 import { categoryOf, type BankCategoryKey } from '../../bank-categories';
+import { homeCurrency, taxProfile } from './tax-profile';
+import { provinceProblem } from './canada-supply';
+import { caRateOptions, caSplit, caTaxLabels } from '../../tax/canada';
 import {
   groupMatches, modeFromNarration, rankCandidates, scoreCandidate,
   type BankLineFacts, type Candidate, type CandidateType, type GroupMatch, type ScoredCandidate,
@@ -87,13 +90,14 @@ const NOT_JOURNALS = ['payment_received', 'payment_made', 'expense', 'transfer',
  */
 export async function candidatePool(ex: Executor, orgId: number, bank: { id: number; ledgerAccountId: number }, direction: 'in' | 'out', taken?: Taken): Promise<Candidate[]> {
   const t = taken ?? await takenTargets(ex, orgId);
+  const home = await homeCurrency(ex, orgId);
   const out: Candidate[] = [];
   const contactCols = ['c.display_name', 'c.legal_name', 'c.business_legal_name', 'c.business_trade_name', 'c.bank_account_name', 'c.first_name', 'c.last_name'] as const;
 
   if (direction === 'in') {
     const inv = await ex.selectFrom('invoices as i').innerJoin('contacts as c', 'c.id', 'i.customer_id')
       .select(['i.id', 'i.number', 'i.invoice_date', 'i.total', 'i.amount_paid', 'i.customer_id', ...contactCols])
-      .where('i.org_id', '=', orgId).where('i.currency', '=', 'INR')
+      .where('i.org_id', '=', orgId).where('i.currency', '=', home)
       .where('i.status', 'in', ['approved', 'sent', 'overdue', 'partially_paid']).execute();
     for (const r of inv) {
       const left = toPaiseFromSql(r.total) - toPaiseFromSql(r.amount_paid);
@@ -104,7 +108,7 @@ export async function candidatePool(ex: Executor, orgId: number, bank: { id: num
   } else {
     const bills = await ex.selectFrom('bills as b').innerJoin('contacts as c', 'c.id', 'b.vendor_id')
       .select(['b.id', 'b.internal_no', 'b.vendor_invoice_no', 'b.bill_date', 'b.total', 'b.amount_paid', 'b.vendor_id', ...contactCols])
-      .where('b.org_id', '=', orgId).where('b.currency', '=', 'INR')
+      .where('b.org_id', '=', orgId).where('b.currency', '=', home)
       .where('b.status', 'in', ['open', 'overdue', 'partially_paid']).execute();
     for (const r of bills) {
       const left = toPaiseFromSql(r.total) - toPaiseFromSql(r.amount_paid);
@@ -501,7 +505,24 @@ async function postCategory(trx: Trx, orgId: number, userId: number | null, line
         : null;
       const acc = await accountIds(trx, orgId);
       lines.push(side(acct.id, taxable, { contactId: input.contactId ?? null }));
-      if (!party || party.state_code === branch.state_code) {
+      if ((await taxProfile(trx, orgId)).country === 'CA') {
+        // A Canadian sale over the counter is made where the branch is: its
+        // province's GST, PST/QST or HST (lib/tax/canada.ts), each to its own payable.
+        const province = branch.state_code;
+        const problem = provinceProblem(province, 'The primary branch');
+        if (problem) throw badRequest(problem);
+        const allowed = caRateOptions(province, line.date).map((o) => o.ratePct);
+        if (!allowed.includes(rate)) throw badRequest(`${rate}% is not a rate charged in ${province}. Choose one of ${allowed.join('%, ')}%.`);
+        const sp = caSplit(province, line.date, rate);
+        // The GST at its rate; the rest of the tax in the amount is the HST, or the PST/QST.
+        const gst = sp.hstPct ? 0 : sp.pstPct ? Math.round((taxable * sp.gstPct) / 100) : tax;
+        if (gst) lines.push(side(requireAccount(acc, CODE.GST_CGST), gst, { description: `GST ${sp.gstPct}%` }));
+        if (tax - gst) {
+          lines.push(sp.hstPct
+            ? side(requireAccount(acc, CODE.GST_IGST), tax - gst, { description: `HST ${sp.hstPct}%` })
+            : side(requireAccount(acc, CODE.GST_SGST), tax - gst, { description: `${caTaxLabels(province).sgst} ${sp.pstPct}%` }));
+        }
+      } else if (!party || party.state_code === branch.state_code) {
         const sgst = Math.floor(tax / 2);
         lines.push(side(requireAccount(acc, CODE.GST_CGST), tax - sgst, { description: `CGST ${rate / 2}%` }));
         if (sgst) lines.push(side(requireAccount(acc, CODE.GST_SGST), sgst, { description: `SGST ${rate / 2}%` }));

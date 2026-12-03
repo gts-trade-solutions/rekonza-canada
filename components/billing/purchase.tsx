@@ -21,7 +21,7 @@ import {
 import { billing, type Checkout } from '@/lib/api/billing';
 import type { BillingPeriod, PackCode, PlanCode } from '@/lib/billing/catalog';
 import { CheckoutDismissed, openRazorpayCheckout } from '@/lib/billing/checkout';
-import { formatINR } from '@/lib/money';
+import { formatRupees } from '@/lib/money';
 
 type Kind = 'topup' | 'subscription';
 
@@ -128,7 +128,7 @@ export function TestCheckoutDialog({
         {pending && (
           <div className="rounded-md border p-3 text-sm">
             <p className="font-medium">{pending.checkout.description}</p>
-            <p className="mt-1 text-2xl font-semibold tabular-nums">{formatINR(pending.checkout.amountPaise)}</p>
+            <p className="mt-1 text-2xl font-semibold tabular-nums">{formatRupees(pending.checkout.amountPaise)}</p>
             <p className="mt-1 text-xs text-muted-foreground">
               Billed to {pending.checkout.prefill.name} · {pending.checkout.prefill.email}
             </p>
@@ -140,7 +140,7 @@ export function TestCheckoutDialog({
           </Button>
           <Button onClick={() => void act('pay')} disabled={!!busy} data-slot="test-pay">
             {busy === 'pay' && <Loader2 className="size-4 animate-spin" />}
-            Pay {pending ? formatINR(pending.checkout.amountPaise) : ''} (test)
+            Pay {pending ? formatRupees(pending.checkout.amountPaise) : ''} (test)
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -254,6 +254,10 @@ export function toIrpSupplyType(t: SupplyType): IrpSupplyType {
     case 'intra':
     case 'inter':
     case 'nil_or_exempt':   return 'B2B';
+    // A Canadian company has no Indian e-invoice; the menu does not offer one.
+    case 'ca_domestic':
+    case 'ca_export':
+      throw new Error('A Canadian company does not register e-invoices with the Indian IRP.');
   }
 }
 

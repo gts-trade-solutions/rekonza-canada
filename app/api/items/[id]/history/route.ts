@@ -1,6 +1,7 @@
 import { db } from '@/lib/server/db';
 import { route, idParam, asId, notFound } from '@/lib/server/http';
 import { canSeeCosts } from '@/lib/rbac';
+import { currencySymbol, moneyLocale } from '@/lib/money';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // An item's History tab: its own edit log (lib/server/audit.ts), newest first,
@@ -32,7 +33,7 @@ const truthy = (v: unknown) => v === true || v === 1 || v === '1';
 
 function show(col: string, v: unknown, groups: Map<string, string>, names: Map<string, string>): string {
   if (v === null || v === undefined || v === '') return col === 'valuation_method' ? 'the book’s method' : '—';
-  if (MONEY.has(col)) return `₹${Number(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  if (MONEY.has(col)) return `${currencySymbol()}${Number(v).toLocaleString(moneyLocale().locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   if (YES_NO.has(col)) return truthy(v) ? 'Yes' : 'No';
   if (col === 'is_archived') return truthy(v) ? 'Inactive' : 'Active';
   if (col === 'gst_rate_pct') return `${Number(v)}%`;

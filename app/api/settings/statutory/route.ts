@@ -10,6 +10,7 @@ import { BASE_THRESHOLD_PAISE, thresholdPaise } from '@/lib/tax/eway';
 import { COMPOSITION_RATES } from '@/lib/server/gst/composition';
 import { stateName } from '@/lib/tax/gst';
 import { roleGstinProblem } from '@/lib/gst/withholding';
+import { currencySymbol, moneyLocale } from '@/lib/money';
 
 // The statutory settings that change with the business: GST registration type
 // (dated), e-invoicing, the TDS deductor and the person responsible, and each
@@ -171,7 +172,7 @@ export const POST = route(
             .where('id', '=', input.branchId).execute();
           await audit(trx, input.thresholdPaise === null
             ? `${b.name}: e-way bill threshold back to the built-in figure`
-            : `${b.name}: intra-state e-way bill threshold set to ₹${(input.thresholdPaise / 100).toLocaleString('en-IN')}`);
+            : `${b.name}: intra-state e-way bill threshold set to ${currencySymbol()}${(input.thresholdPaise / 100).toLocaleString(moneyLocale().locale)}`);
           return { ok: true };
         }
       }

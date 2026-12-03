@@ -3,7 +3,7 @@ import { sql } from 'kysely';
 import { db, transaction } from '@/lib/server/db';
 import { hasPermission } from '@/lib/rbac';
 import { acceptBillMismatch } from '@/lib/server/services/order-flow';
-import { mayApprove, ruleFor } from '@/lib/server/services/approvals';
+import { approvalProgress, mayApprove, ruleFor } from '@/lib/server/services/approvals';
 import { assertOwned } from '@/lib/server/own-records';
 import { assertOwnedRow } from '@/lib/server/own-guard';
 import { route, body, idParam, asId, notFound, forbidden } from '@/lib/server/http';
@@ -29,7 +29,7 @@ export const GET = route(
         'bills.cess', 'bills.tds_amount', 'bills.tds_section', 'bills.round_off',
         'bills.total', 'bills.amount_paid', 'bills.notes', 'bills.journal_entry_id',
         'bills.vendor_id', 'bills.branch_id', 'bills.created_at',
-        'bills.cost_centre_id', 'bills.warehouse_id', 'bills.currency', 'bills.exchange_rate',
+        'bills.cost_centre_id', 'bills.warehouse_id', 'bills.currency', 'bills.exchange_rate', 'bills.fc_total',
         'bills.match_status', 'bills.match_note', 'bills.match_accepted_at', 'bills.source_po_id', 'bills.source_grn_id',
         'bills.approval_status', 'bills.rejection_reason', 'bills.submitted_by_user_id',
         'bills.voided_at', 'bills.void_reason', 'bills.created_by_user_id',
@@ -48,7 +48,9 @@ export const GET = route(
     // the bill held for approval, or the one held because it does not match
     // its order, to decide it.
     const rule = await ruleFor(db, orgId, 'bill', toPaiseFromSql(bill.total));
-    const waitsForMe = (bill.approval_status === 'pending' && !!rule && mayApprove(role, rule.approverRole))
+    // The approval matrix: the step a waiting bill is at (services/approvals.ts).
+    const progress = bill.approval_status === 'pending' ? await approvalProgress(db, orgId, 'bill', bill.id, toPaiseFromSql(bill.total)) : null;
+    const waitsForMe = (bill.approval_status === 'pending' && !!progress && mayApprove(role, progress.role))
       || (bill.match_status === 'exception' && hasPermission(role, 'purchases', 'approve'));
     assertOwned(bill.created_by_user_id, { what: 'bill', unless: waitsForMe });
 
@@ -112,7 +114,8 @@ export const GET = route(
       approval: {
         status: bill.approval_status,
         needed: !!rule && bill.approval_status !== 'approved',
-        approverRole: rule?.approverRole ?? null,
+        approverRole: progress?.role ?? rule?.approverRole ?? null,
+        step: progress?.step ?? 1, of: progress?.of ?? rule?.chain.length ?? 1,
         rejectionReason: bill.rejection_reason,
         submittedById: bill.submitted_by_user_id ? asId(bill.submitted_by_user_id) : null,
       },
@@ -177,7 +180,7 @@ export const GET = route(
         sourceLineType: l.source_line_type,
         sourceLineId: l.source_line_id ? asId(l.source_line_id) : null,
         // A bill in another currency is edited in that currency.
-        ratePaiseFc: bill.currency !== 'INR' && Number(bill.exchange_rate) > 0 ? Math.round(p(l.rate) / Number(bill.exchange_rate)) : null,
+        ratePaiseFc: bill.fc_total !== null && bill.fc_total !== undefined && Number(bill.exchange_rate) > 0 ? Math.round(p(l.rate) / Number(bill.exchange_rate)) : null,
         batch: (() => {
           const b = batches.find((x) => x.id === l.batch_id);
           return b ? { batchNo: b.batch_no, mfgDate: day(b.mfg_date), expiryDate: day(b.expiry_date) } : null;

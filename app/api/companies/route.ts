@@ -13,8 +13,13 @@ export const GET = route(async ({ user }) => ({ current: String(user.orgId), com
 const Input = z.discriminatedUnion('action', [
   z.object({ action: z.literal('switch'), orgId: z.coerce.number().int().positive(), code: z.string().trim().max(20).nullish() }),
   z.object({
-    action: z.literal('create'), name: z.string().trim().min(2).max(150), stateCode: z.string().regex(/^\d{2}$/),
-    gstin: z.string().trim().max(15).nullish(), pan: z.string().trim().max(10).nullish(),
+    action: z.literal('create'), name: z.string().trim().min(2).max(150),
+    // An Indian state's two-digit code, or a Canadian province's two letters (country CA).
+    stateCode: z.string().regex(/^(\d{2}|[A-Z]{2})$/),
+    gstin: z.string().trim().max(20).nullish(), pan: z.string().trim().max(10).nullish(),
+    country: z.enum(['IN', 'CA']).optional(),
+    provincialRegistrations: z.record(z.string(), z.string()).nullish(),
+    filingFrequency: z.enum(['monthly', 'quarterly', 'annual']).optional(),
   }),
 ]);
 

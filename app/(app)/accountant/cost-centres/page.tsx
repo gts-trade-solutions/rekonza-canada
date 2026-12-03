@@ -26,7 +26,7 @@ import { usePermission } from '@/lib/store/hooks';
 import { toRupees } from '@/lib/money';
 import { cn } from '@/lib/utils';
 
-interface Centre { id: string; code: string; name: string; category: string | null; isActive: boolean }
+interface Centre { id: string; code: string; name: string; category: string | null; isActive: boolean; headUserId: string | null; headName: string | null }
 interface Column {
   id: string | null; code: string; name: string; category: string | null; incomePaise: number; expensePaise: number; netPaise: number;
   accounts: { code: string; name: string; type: 'income' | 'expense'; amountPaise: number }[];
@@ -36,11 +36,11 @@ export default function CostCentresPage() {
   const canEdit = usePermission('accountant', 'edit');
   const canDelete = usePermission('accountant', 'void');
   const [editing, setEditing] = useState<Centre | null>(null);
-  const [ef, setEf] = useState({ code: '', name: '', category: '' });
+  const [ef, setEf] = useState({ code: '', name: '', category: '', headUserId: '' });
   const canSeeReport = usePermission('reports.financial', 'view');
   const [range, setRange] = useReportRange();
   const state = useApi(
-    () => api.get<{ centres: Centre[]; columns?: Column[] }>('/api/cost-centres', canSeeReport ? { from: range.from, to: range.to } : {}),
+    () => api.get<{ centres: Centre[]; columns?: Column[]; people?: { id: string; name: string }[] }>('/api/cost-centres', canSeeReport ? { from: range.from, to: range.to } : {}),
     [range.from, range.to, canSeeReport],
   );
   const [f, setF] = useState({ code: '', name: '', category: '' });
@@ -80,6 +80,7 @@ export default function CostCentresPage() {
                       <span className="font-medium">{c.name}</span>
                       {c.category && <Badge variant="outline" className="text-[10px]">{c.category}</Badge>}
                       {!c.isActive && <Badge variant="outline" className="text-[10px]">Retired</Badge>}
+                      {c.headName && <span className="text-xs text-muted-foreground" data-slot="cost-centre-head">Head: {c.headName}</span>}
                       <span className="ml-auto flex items-center gap-3">
                         {canEdit && (
                           <label className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -90,7 +91,7 @@ export default function CostCentresPage() {
                           label={`cost centre ${c.code} ${c.name}`}
                           canEdit={canEdit}
                           canDelete={canDelete}
-                          onEdit={() => { setEditing(c); setEf({ code: c.code, name: c.name, category: c.category ?? '' }); }}
+                          onEdit={() => { setEditing(c); setEf({ code: c.code, name: c.name, category: c.category ?? '', headUserId: c.headUserId ?? '' }); }}
                           onDelete={async (reason) => { await api.delete(withReason(`/api/cost-centres?id=${c.id}`, reason)); await state.refetch(); }}
                           done={`${c.code} ${c.name} deleted`}
                           deleteDescription="Only a centre named on nothing can be deleted. One already on an invoice, bill, expense or journal line is kept for the profit and loss by centre; retire it instead."
@@ -128,12 +129,18 @@ export default function CostCentresPage() {
                 <div className="grid gap-3 sm:grid-cols-[120px_1fr]">
                   <Field label="Code"><Input value={ef.code} onChange={(e) => setEf({ ...ef, code: e.target.value.toUpperCase() })} className="font-mono" /></Field>
                   <Field label="Name"><Input value={ef.name} onChange={(e) => setEf({ ...ef, name: e.target.value })} /></Field>
-                  <Field label="Category" className="sm:col-span-2"><Input value={ef.category} onChange={(e) => setEf({ ...ef, category: e.target.value })} placeholder="Department, Project…" /></Field>
+                  <Field label="Category"><Input value={ef.category} onChange={(e) => setEf({ ...ef, category: e.target.value })} placeholder="Department, Project…" /></Field>
+                  <Field label="Head (approves its documents' department step)">
+                    <select className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={ef.headUserId} onChange={(e) => setEf({ ...ef, headUserId: e.target.value })} data-slot="cost-centre-head-select">
+                      <option value="">No head</option>
+                      {(state.data?.people ?? []).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+                    </select>
+                  </Field>
                 </div>
                 <DialogFooter>
                   <Button variant="outline" onClick={() => setEditing(null)}>Cancel</Button>
                   <Button disabled={busy || !ef.code || !ef.name} data-slot="cost-centre-save"
-                    onClick={() => void save({ id: editing!.id, code: ef.code, name: ef.name, category: ef.category || null, isActive: editing!.isActive }, `${ef.name} saved`).then((ok) => ok && setEditing(null))}>
+                    onClick={() => void save({ id: editing!.id, code: ef.code, name: ef.name, category: ef.category || null, isActive: editing!.isActive, headUserId: ef.headUserId || null }, `${ef.name} saved`).then((ok) => ok && setEditing(null))}>
                     {busy ? 'Saving…' : 'Save'}
                   </Button>
                 </DialogFooter>

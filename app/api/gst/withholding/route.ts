@@ -13,6 +13,7 @@ import {
   amendEcoSupply, deleteEcoSupply, gstr8, gstr8PortalJson, previewEcoSupply,
   recordEcoSupply, recordGstr8Payment, undoEcoAmendment, updateEcoSupply, updateGstr8Payment,
 } from '@/lib/server/gst/gstr8';
+import { currencySymbol, moneyLocale } from '@/lib/money';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // GST withheld by this book: GSTR-7 (TDS deducted as a deductor under s.51)
@@ -161,7 +162,7 @@ const PostInput = z.discriminatedUnion('action', [
   z.object({ action: z.literal('certificate'), period: MONTH, gstin: z.string().trim().toUpperCase().length(15), certificateNo: z.string().trim().max(30).nullish() }),
 ]);
 
-const rupees = (paise: number) => `₹${(paise / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const rupees = (paise: number) => `${currencySymbol()}${(paise / 100).toLocaleString(moneyLocale().locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 export const POST = route(
   async ({ orgId, user, role, req }) => {

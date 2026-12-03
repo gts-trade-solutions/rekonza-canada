@@ -13,8 +13,8 @@ import { assertLineFitsPayment, matchLineToNewPayment } from '@/lib/server/servi
 
 const ListQuery = z.object({
   kind: z.enum(['received', 'made']).optional(),
-  from: z.string().optional(),
-  to: z.string().optional(),
+  from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Give dates as yyyy-mm-dd.').optional(),
+  to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Give dates as yyyy-mm-dd.').optional(),
   contactId: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(500).default(200),
   offset: z.coerce.number().int().min(0).default(0),

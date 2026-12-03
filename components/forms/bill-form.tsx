@@ -32,9 +32,11 @@ import { useApi } from '@/lib/api/use-api';
 import { computeLineTax, stateName, sumTax, totalTaxPaise } from '@/lib/tax/gst';
 import { computeTds, TDS_SECTIONS } from '@/lib/tax/tds';
 import { rateOn } from '@/lib/tax/statutory-rates';
-import { formatINR } from '@/lib/money';
+import { formatINR, baseCurrency, currencySymbol, moneyLocale } from '@/lib/money';
 import { CostCentrePicker } from '@/components/forms/cost-centre-picker';
 import { GodownPicker } from '@/components/forms/godown-picker';
+import { caTaxLabels, OUTSIDE_CANADA } from '@/lib/tax/canada';
+import type { SupplyType } from '@/lib/types';
 
 // The bill form: New Bill, and Zoho Books' Edit on a bill (`editing`), which
 // opens filled with the bill as saved and saves back over it
@@ -88,7 +90,7 @@ export function BillForm({ editing }: { editing?: BillDetail } = {}) {
   useEffect(() => {
     if (!editing || filledFor.current === editing.id) return;
     filledFor.current = editing.id;
-    const foreignBill = !!editing.edit && editing.edit.currency !== 'INR';
+    const foreignBill = !!editing.edit && editing.edit.currency !== baseCurrency();
     setBranchId(editing.branch.id);
     setVendorId(editing.vendor.id);
     setVendorInvoiceNo(editing.vendorInvoiceNo);
@@ -179,14 +181,14 @@ export function BillForm({ editing }: { editing?: BillDetail } = {}) {
 
   const vendor = s.contacts.find((c) => c.id === vendorId);
   // An overseas supplier billing in their currency: rates are typed in it, booked in rupees at the rate.
-  const [currency, setCurrency] = useState('INR');
+  const [currency, setCurrency] = useState(baseCurrency());
   const [fxRate, setFxRate] = useState('');
   useEffect(() => {
     // The bill being edited keeps its own currency while it stays with its vendor.
     if (editing && (!vendor || vendor.id === editing.vendor.id)) return;
-    setCurrency(vendor?.currency ?? 'INR');
+    setCurrency(vendor?.currency ?? baseCurrency());
   }, [vendor?.id, vendor?.currency, editing]);
-  const foreign = currency !== 'INR';
+  const foreign = currency !== baseCurrency();
   const rate = Number(fxRate) || 0;
   const branch = s.branches.find((b) => b.id === branchId);
   const isComposition = vendor?.gstTreatment === 'registered_composition';
@@ -207,11 +209,20 @@ export function BillForm({ editing }: { editing?: BillDetail } = {}) {
     setDueDate(dueDateFor(t, date));
   };
 
-  const supplyType = useMemo(() => {
+  // A Canadian company (migration 140) buys at its branch's province, from a
+  // vendor registered for the GST/HST; a vendor abroad charges none on the bill.
+  const canadian = s.org?.country === 'CA';
+  const caAbroad = canadian && (vendor?.gstTreatment === 'overseas' || vendor?.stateCode === OUTSIDE_CANADA);
+  const supplyType = useMemo((): SupplyType => {
+    if (canadian) {
+      if (caAbroad) return 'ca_export';
+      return vendor?.gstTreatment === 'unregistered' ? 'nil_or_exempt' : 'ca_domestic';
+    }
     if (isComposition) return 'nil_or_exempt' as const;
     if (!vendor || !branch) return 'intra' as const;
     return vendor.stateCode === branch.stateCode ? ('intra' as const) : ('inter' as const);
-  }, [vendor, branch, isComposition]);
+  }, [vendor, branch, isComposition, canadian, caAbroad]);
+  const province = canadian ? branch?.stateCode ?? null : null;
 
   const totals = useMemo(() => {
     const tax = sumTax(
@@ -224,6 +235,8 @@ export function BillForm({ editing }: { editing?: BillDetail } = {}) {
             gstRatePct: isComposition ? 0 : l.gstRatePct,
             cessRatePct: isComposition ? 0 : l.cessRatePct,
             supplyType,
+            province,
+            date,
           }).tax,
       ),
     );
@@ -237,7 +250,7 @@ export function BillForm({ editing }: { editing?: BillDetail } = {}) {
     const gross = tax.taxablePaise + (isRcm ? 0 : totalTaxPaise(tax));
     const qty = lines.reduce((t, l) => t + (l.qty || 0), 0);
     return { tax, tds, gross, payable: gross - tds.tdsPaise, qty };
-  }, [lines, supplyType, isComposition, vendor, tdsOverride, isRcm, fyTaxable, rates.data, date]);
+  }, [lines, supplyType, isComposition, vendor, tdsOverride, isRcm, fyTaxable, rates.data, date, province]);
 
   // Is this supplier's bill already in the books? Asked as the number, the total or the date change.
   const [twins, setTwins] = useState<BillTwinsResult | null>(null);
@@ -266,16 +279,23 @@ export function BillForm({ editing }: { editing?: BillDetail } = {}) {
         bill: { vendorName: string | null; vendorGstin: string | null; invoiceNumber: string | null; invoiceDate: string | null; dueDate: string | null;
           lines: { description: string; hsnSac: string | null; qty: number; ratePaise: number; gstRatePct: number }[] };
         vendor: { id: string; name: string; by: 'gstin' | 'name' } | null; notes: string[]; chargedMc: number;
+        suggestions?: ({ accountId: string; code: string; name: string; source: string; why: string } | null)[];
       }>('/api/bills/capture', form);
       const b = r.bill;
       if (r.vendor) { onVendorChange(r.vendor.id); setUnmatched(null); } else if (b.vendorName) setUnmatched({ name: b.vendorName, gstin: b.vendorGstin });
       if (b.invoiceNumber) setVendorInvoiceNo(b.invoiceNumber);
       if (b.invoiceDate) { setDate(b.invoiceDate); setDueDate(b.dueDate ?? dueDateFor(paymentTerms, b.invoiceDate)); }
       if (b.lines.length) {
-        setLines(b.lines.map((l, i) => ({ ...newEditorLine(`read${i}`), description: l.description, hsnSac: l.hsnSac ?? '', qty: l.qty, ratePaise: l.ratePaise, gstRatePct: l.gstRatePct })));
+        setLines(b.lines.map((l, i) => {
+          // The expense account suggested for the line (account-suggest.ts), sent with it when saved.
+          const s = r.suggestions?.[i];
+          kept.current[`read${i}`] = { itemId: null, accountId: s?.accountId ?? null, sourceLineType: null, sourceLineId: null, mfgDate: null };
+          return { ...newEditorLine(`read${i}`), description: l.description, hsnSac: l.hsnSac ?? '', qty: l.qty, ratePaise: l.ratePaise, gstRatePct: l.gstRatePct };
+        }));
       }
       setPendingFiles((f) => (f.some((x) => x.name === file.name && x.size === file.size) ? f : [...f, file]));
-      setReadNotes(r.notes);
+      const coded = (r.suggestions ?? []).map((s, i) => (s ? `Line ${i + 1} coded to ${s.code} ${s.name}: ${s.why}` : null)).filter((x): x is string => !!x);
+      setReadNotes([...r.notes, ...coded]);
       toast.success('Bill read — check it before saving', {
         description: `${b.lines.length} line(s)${r.vendor ? `, supplier ${r.vendor.name}` : ''}. The file will be attached to the bill. ${(r.chargedMc / 1000).toFixed(1)} credits.`,
       });
@@ -328,8 +348,9 @@ export function BillForm({ editing }: { editing?: BillDetail } = {}) {
               itcEligibility: itc[l.key] ?? 'eligible',
               batch: l.batchNo ? { batchNo: l.batchNo, expiryDate: l.expiryDate || null, mfgDate: kept.current[l.key]?.mfgDate ?? null } : undefined,
               serials: serialsOf(l),
-              // Edit: the expense account and the order or receipt line it was billed from, as it was.
-              ...(editing && kept.current[l.key] && kept.current[l.key].itemId === l.itemId ? {
+              // Edit: the expense account and the order or receipt line it was billed from, as it was;
+              // a line read from a file: the account suggested for it.
+              ...((editing || l.key.startsWith('read')) && kept.current[l.key] && kept.current[l.key].itemId === l.itemId ? {
                 accountId: kept.current[l.key].accountId ?? undefined,
                 sourceLineType: kept.current[l.key].sourceLineType ?? undefined,
                 sourceLineId: kept.current[l.key].sourceLineId ?? undefined,
@@ -365,8 +386,9 @@ export function BillForm({ editing }: { editing?: BillDetail } = {}) {
         .catch(() => toast.error('The file from Documents was not attached', { description: 'Attach it from the saved bill.' }));
     }
 
-    toast.success(editId ? `Bill ${created.internalNo} saved` : `Bill ${created.internalNo} recorded`, {
-      description: editId
+    const held = !editId && !!(created as { heldForApproval?: boolean }).heldForApproval;
+    toast.success(held ? `Bill ${created.internalNo} sent for approval` : editId ? `Bill ${created.internalNo} saved` : `Bill ${created.internalNo} recorded`, {
+      description: held ? 'An approval rule covers it: it posts once the last approver signs off. They have been told.' : editId
         ? (editing?.status === 'draft' ? 'Still a draft.' : 'The entry as it was is reversed and the bill posted again — open the Journal tab to see it.')
         : 'Posted to the ledger — open the Journal tab to see the entry.',
     });
@@ -405,7 +427,7 @@ export function BillForm({ editing }: { editing?: BillDetail } = {}) {
       <div className="space-y-4">
         {editing && (editing.amountPaidPaise > 0 || editing.lines.some((l) => l.sourceLineId)) && (
           <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-[12px] text-amber-900" data-slot="bill-edit-note">
-            {editing.amountPaidPaise > 0 && <>₹{(editing.amountPaidPaise / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })} is already paid or credited on this bill: the total cannot go below it. </>}
+            {editing.amountPaidPaise > 0 && <>{currencySymbol()}{(editing.amountPaidPaise / 100).toLocaleString(moneyLocale().locale, { minimumFractionDigits: 2 })} is already paid or credited on this bill: the total cannot go below it. </>}
             {editing.lines.some((l) => l.sourceLineId) && <>Lines billed from a purchase order or receipt note keep their quantity, vendor and branch.</>}
           </p>
         )}
@@ -544,8 +566,8 @@ export function BillForm({ editing }: { editing?: BillDetail } = {}) {
         {(foreign || vendor?.gstTreatment === 'overseas') && (
           <FormRow label="Currency" hint="The supplier's currency; the bill is booked in rupees at the rate">
             <div className="flex gap-2">
-              <Input value={currency} onChange={(e) => setCurrency(e.target.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3) || 'INR')} className="w-24 font-mono" maxLength={3} />
-              {foreign && <Input type="number" step="0.0001" min={0} placeholder={`₹ for 1 ${currency}`} value={fxRate} onChange={(e) => setFxRate(e.target.value)} className="w-40" />}
+              <Input value={currency} onChange={(e) => setCurrency(e.target.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3) || baseCurrency())} className="w-24 font-mono" maxLength={3} />
+              {foreign && <Input type="number" step="0.0001" min={0} placeholder={`${currencySymbol()} for 1 ${currency}`} value={fxRate} onChange={(e) => setFxRate(e.target.value)} className="w-40" />}
             </div>
           </FormRow>
         )}
@@ -566,7 +588,7 @@ export function BillForm({ editing }: { editing?: BillDetail } = {}) {
         </FormRow>
       </div>
 
-      {isUnregistered && (
+      {isUnregistered && !canadian && (
         <div className="flex items-start gap-3 rounded-md border border-amber-500/40 bg-amber-500/5 p-4">
           <ShieldAlert className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
           <div className="min-w-0 flex-1">
@@ -591,6 +613,7 @@ export function BillForm({ editing }: { editing?: BillDetail } = {}) {
         lines={lines}
         onChange={setLines}
         supplyType={supplyType}
+        province={province}
         priceMode="purchase"
         batchMode="enter"
         showItcColumn={!isComposition}
@@ -625,6 +648,32 @@ export function BillForm({ editing }: { editing?: BillDetail } = {}) {
               <dt className="text-muted-foreground">Taxable Value</dt>
               <dd className="tabular">{formatINR(totals.tax.taxablePaise)}</dd>
             </div>
+            {canadian ? (
+              <>
+                {totals.tax.cgstPaise > 0 && (
+                  <div className="flex items-center justify-between" data-slot="bill-tax-gst">
+                    <dt className="text-muted-foreground">GST (input tax credit)</dt>
+                    <dd className="tabular">{formatINR(totals.tax.cgstPaise)}</dd>
+                  </div>
+                )}
+                {totals.tax.igstPaise > 0 && (
+                  <div className="flex items-center justify-between" data-slot="bill-tax-hst">
+                    <dt className="text-muted-foreground">HST (input tax credit)</dt>
+                    <dd className="tabular">{formatINR(totals.tax.igstPaise)}</dd>
+                  </div>
+                )}
+                {totals.tax.sgstPaise > 0 && (
+                  <div className="flex items-center justify-between" data-slot="bill-tax-pst">
+                    <dt className="text-muted-foreground">
+                      {province === 'QC'
+                        ? `QST${s.org?.provincialRegistrations?.QC ? ' (input tax refund)' : ' (part of the cost)'}`
+                        : `${caTaxLabels(province).sgst} (part of the cost)`}
+                    </dt>
+                    <dd className="tabular">{formatINR(totals.tax.sgstPaise)}</dd>
+                  </div>
+                )}
+              </>
+            ) : (<>
             {totals.tax.cgstPaise > 0 && (
               <>
                 <div className="flex items-center justify-between">
@@ -643,12 +692,13 @@ export function BillForm({ editing }: { editing?: BillDetail } = {}) {
                 <dd className="tabular">{formatINR(totals.tax.igstPaise)}</dd>
               </div>
             )}
+            </>)}
             <div className="flex items-center justify-between border-t pt-2">
               <dt className="text-muted-foreground">Bill Value</dt>
               <dd className="tabular">{formatINR(totals.gross)}</dd>
             </div>
 
-            <div className="space-y-1.5 border-t pt-2">
+            {!canadian && <div className="space-y-1.5 border-t pt-2">
               <label className="block text-xs text-muted-foreground">
                 TDS Section
                 {vendor?.tdsSection && (
@@ -678,7 +728,7 @@ export function BillForm({ editing }: { editing?: BillDetail } = {}) {
               ) : (vendor?.tdsSection || tdsOverride) ? (
                 <p className="text-[11px] leading-relaxed text-muted-foreground">{totals.tds.reason}</p>
               ) : null}
-            </div>
+            </div>}
 
             <div className="flex items-center justify-between border-t pt-2.5 text-base font-semibold">
               <dt>Payable to Vendor</dt>
@@ -718,7 +768,7 @@ function BillTwins({ twins }: { twins: BillTwinsResult | null }) {
   const line = (t: BillTwin) => (
     <li key={`${t.kind}${t.id}`}>
       <Link href={t.href ?? `/purchases/bills/${t.id}`} target="_blank" className="font-medium underline">{t.internalNo}</Link>{' '}
-      ({t.vendorInvoiceNo}, {t.date}, ₹{(t.totalPaise / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })}): {t.why}
+      ({t.vendorInvoiceNo}, {t.date}, {currencySymbol()}{(t.totalPaise / 100).toLocaleString(moneyLocale().locale, { minimumFractionDigits: 2 })}): {t.why}
     </li>
   );
   return twins.exact ? (

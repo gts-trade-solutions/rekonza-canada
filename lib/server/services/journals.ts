@@ -31,6 +31,7 @@ import { ageing } from '../reports/statements';
 import { bankLineMatched, plain, recordDeletion, unlinkDocument } from './doc-delete';
 import { dayLabel } from '../../date-range';
 import { assertOwned } from '../own-records';
+import { currencySymbol, moneyLocale } from '../../money';
 
 export interface JournalLineInput {
   accountId: number;
@@ -65,7 +66,7 @@ export async function postManualJournal(trx: Trx, orgId: number, userId: number 
   if ((input.sourceType ?? 'manual') === 'manual' && !input.approved) {
     const rule = await ruleFor(trx, orgId, 'journal', input.lines.reduce((t, l) => t + (l.debitPaise ?? 0), 0));
     if (rule) {
-      throw new ApiError(403, `Journals of ₹${(rule.thresholdPaise / 100).toLocaleString('en-IN')} and above need approval by ${rule.approverRole === 'admin' ? 'an admin' : `an ${rule.approverRole}`} before they post.`, 'needs_approval');
+      throw new ApiError(403, `Journals of ${currencySymbol()}${(rule.thresholdPaise / 100).toLocaleString(moneyLocale().locale)} and above need approval by ${rule.approverRole === 'admin' ? 'an admin' : `an ${rule.approverRole}`} before they post.`, 'needs_approval');
     }
   }
   const acc = await accountIds(trx, orgId);
@@ -339,7 +340,7 @@ export async function adjustProvision(
     : [{ accountId: prov, debit: amt }, { accountId: exp, credit: amt }];
   const entry = await postEntry(trx, {
     orgId, branchId, date: asOf, module: 'accountant', userId, sourceType: 'doubtful_debts',
-    memo: `Provision for doubtful debts ${plan.changePaise > 0 ? 'raised' : 'released'} to ₹${(plan.targetPaise / 100).toLocaleString('en-IN')} at ${dayLabel(asOf)}`,
+    memo: `Provision for doubtful debts ${plan.changePaise > 0 ? 'raised' : 'released'} to ${currencySymbol()}${(plan.targetPaise / 100).toLocaleString(moneyLocale().locale)} at ${dayLabel(asOf)}`,
     lines,
   });
   return { entryId: entry.id, plan };

@@ -4,6 +4,7 @@ import { route, body, idParam, asId } from '@/lib/server/http';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import { assertOwnedRow } from '@/lib/server/own-guard';
 import { deletePurchaseOrder, purchaseOrderForEdit, updatePurchaseOrder } from '@/lib/server/services/purchase-changes';
+import { currencySymbol } from '@/lib/money';
 
 // Zoho Books' Edit and Delete on a purchase order (services/purchase-changes.ts):
 // while nothing on it has been received or billed. An order posts nothing, so
@@ -56,7 +57,7 @@ export const PUT = route(
       await logAudit({
         trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'update',
         targetType: 'purchase-order', targetId: id, targetLabel: made.number,
-        detail: `Edited purchase order ${made.number}: ₹${(made.totalPaise / 100).toFixed(2)}`,
+        detail: `Edited purchase order ${made.number}: ${currencySymbol()}${(made.totalPaise / 100).toFixed(2)}`,
         payload: { before: made.before, after: made.after }, ...auditMeta(req),
       });
       return made;

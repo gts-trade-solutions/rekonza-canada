@@ -13,15 +13,21 @@ import type { Paise } from '../../types';
 import { toPaiseFromSql } from '../money-sql';
 import { badRequest, conflict, notFound } from '../http';
 
-export interface CostCentre { id: string; code: string; name: string; category: string | null; isActive: boolean }
+/** A centre's head takes its documents' department-head approval step (migration 159). */
+export interface CostCentre { id: string; code: string; name: string; category: string | null; isActive: boolean; headUserId: string | null; headName: string | null }
 
 export async function listCostCentres(ex: Executor, orgId: number): Promise<CostCentre[]> {
-  const rows = await ex.selectFrom('cost_centres').selectAll().where('org_id', '=', orgId).orderBy('category').orderBy('code').execute();
-  return rows.map((r) => ({ id: String(r.id), code: r.code, name: r.name, category: r.category, isActive: !!r.is_active }));
+  const rows = await ex.selectFrom('cost_centres as c').leftJoin('users as u', 'u.id', 'c.head_user_id')
+    .select(['c.id', 'c.code', 'c.name', 'c.category', 'c.is_active', 'c.head_user_id', 'u.name as head_name'])
+    .where('c.org_id', '=', orgId).orderBy('c.category').orderBy('c.code').execute();
+  return rows.map((r) => ({
+    id: String(r.id), code: r.code, name: r.name, category: r.category, isActive: !!r.is_active,
+    headUserId: r.head_user_id ? String(r.head_user_id) : null, headName: r.head_name ?? null,
+  }));
 }
 
 export async function saveCostCentre(
-  trx: Trx, orgId: number, input: { id?: number | null; code: string; name: string; category?: string | null; isActive?: boolean },
+  trx: Trx, orgId: number, input: { id?: number | null; code: string; name: string; category?: string | null; isActive?: boolean; headUserId?: number | null },
 ) {
   const code = input.code.trim().toUpperCase();
   if (!/^[A-Z0-9-]{1,20}$/.test(code)) throw badRequest('A code is up to twenty letters, digits or "-".');
@@ -29,7 +35,14 @@ export async function saveCostCentre(
   const clash = await trx.selectFrom('cost_centres').select('id').where('org_id', '=', orgId).where('code', '=', code)
     .$if(!!input.id, (q) => q.where('id', '!=', input.id!)).executeTakeFirst();
   if (clash) throw conflict(`Another cost centre already has the code ${code}.`);
-  const values = { code, name: input.name.trim(), category: input.category?.trim() || null, is_active: input.isActive === false ? 0 : 1 };
+  if (input.headUserId) {
+    const head = await trx.selectFrom('users').select(['is_active']).where('id', '=', input.headUserId).where('org_id', '=', orgId).executeTakeFirst();
+    if (!head?.is_active) throw badRequest('The head must be an active user of this book.');
+  }
+  const values = {
+    code, name: input.name.trim(), category: input.category?.trim() || null, is_active: input.isActive === false ? 0 : 1,
+    ...(input.headUserId !== undefined ? { head_user_id: input.headUserId || null } : {}),
+  };
   if (input.id) {
     const r = await trx.updateTable('cost_centres').set(values).where('id', '=', input.id).where('org_id', '=', orgId).executeTakeFirst();
     if (!Number(r.numUpdatedRows)) throw notFound('That cost centre was not found.');

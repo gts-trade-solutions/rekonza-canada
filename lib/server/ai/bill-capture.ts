@@ -19,10 +19,13 @@ import 'server-only';
 import { db, transaction, type Executor, type Trx } from '../db';
 import { badRequest, ApiError } from '../http';
 import { isValidGstin } from '../../tax/gst';
+import { businessNumberProblem, normaliseBusinessNumber } from '../../tax/canada';
+import { taxProfile } from '../services/tax-profile';
 import { aiMode, creditCostUsd, openAiSettings } from './config';
 import { costMicroUsd, millicreditsFor, MIN_CHARGE_MC, priceFor } from './pricing';
 import { aiSettingsFor } from './settings';
 import { prepareWallet, spendCredits, walletView } from '../billing/wallet';
+import { currencySymbol } from '../../money';
 
 export interface CapturedLine { description: string; hsnSac: string | null; qty: number; ratePaise: number; gstRatePct: number }
 export interface CapturedBill {
@@ -70,29 +73,77 @@ const PROMPT =
   'amounts in rupees as plain numbers. Use null for anything not on the bill rather than guessing. ' +
   'The supplier is the party issuing the bill; ignore the buyer\'s details.';
 
+/**
+ * A Canadian company's bills (2026-12-02): the same fields, asked in Canadian
+ * terms. The supplier's GST/HST number sits where a GSTIN would; a line's rate
+ * is the combined GST or HST, plus PST or QST where charged; amounts in dollars.
+ */
+const CA_LINE = {
+  type: 'object', additionalProperties: false, required: ['description', 'hsn_sac', 'quantity', 'unit_rate', 'gst_rate_pct'],
+  properties: {
+    description: { type: 'string' },
+    hsn_sac: { type: ['string', 'null'], description: 'Always null: Canadian invoices carry no HSN code' },
+    quantity: { type: 'number' },
+    unit_rate: { type: 'number', description: 'Dollars per unit before sales tax and after any line discount' },
+    gst_rate_pct: { type: 'number', description: 'The combined sales tax rate on the line: the GST or HST, plus PST or QST where charged (5 GST alone, 13 Ontario HST, 15 Atlantic HST, 12 BC GST + PST, 11 Saskatchewan, 14.975 Quebec GST + QST). 0 if none.' },
+  },
+} as const;
+export const CA_SCHEMA = {
+  type: 'object', additionalProperties: false,
+  required: ['vendor_name', 'vendor_gstin', 'invoice_number', 'invoice_date', 'due_date', 'lines', 'taxable_total', 'tax_total', 'grand_total'],
+  properties: {
+    vendor_name: { type: ['string', 'null'], description: 'The supplier who issued the invoice' },
+    vendor_gstin: { type: ['string', 'null'], description: "The supplier's GST/HST registration number: the 9-digit Business Number, RT and 4 digits (123456789RT0001). Not the buyer's, and not a QST or PST number." },
+    invoice_number: { type: ['string', 'null'] },
+    invoice_date: { type: ['string', 'null'], description: 'yyyy-mm-dd' },
+    due_date: { type: ['string', 'null'], description: 'yyyy-mm-dd, only if printed' },
+    lines: { type: 'array', items: CA_LINE },
+    taxable_total: { type: ['number', 'null'], description: 'Dollars before sales tax' },
+    tax_total: { type: ['number', 'null'], description: 'All GST/HST, PST and QST, in dollars' },
+    grand_total: { type: ['number', 'null'], description: 'Dollars, as printed' },
+  },
+} as const;
+const CA_PROMPT =
+  'Read this Canadian purchase invoice and return its fields. Its sales taxes are the GST or HST, and a PST, RST or QST ' +
+  'where charged. Copy numbers exactly as printed; amounts in dollars as plain numbers. Use null for anything not on the ' +
+  'invoice rather than guessing. The supplier is the party issuing the invoice; ignore the buyer\'s details.';
+
 /** A capture costs at least this, in millicredits, however small the image. */
 export const CAPTURE_MIN_MC = 5 * MIN_CHARGE_MC;
 
 /** What a reading asks the model for: its JSON shape and the instruction. Bills here; invoices either way in invoice-capture.ts. */
 export interface CaptureSpec { name: string; schema: object; prompt: string; what: string }
 const BILL_SPEC: CaptureSpec = { name: 'purchase_bill', schema: SCHEMA, prompt: PROMPT, what: 'bill' };
+const CA_BILL_SPEC: CaptureSpec = { name: 'purchase_bill', schema: CA_SCHEMA, prompt: CA_PROMPT, what: 'bill' };
 
 export const paise = (rupees: number | null | undefined) => (typeof rupees === 'number' && Number.isFinite(rupees) ? Math.round(rupees * 100) : null);
 export const isoDate = (s: unknown) => (typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null);
 const date = (s: string | null) => isoDate(s);
 
 const GST_RATES = [0, 0.1, 0.25, 1, 1.5, 3, 5, 6, 7.5, 12, 18, 28, 40];
+/** Every combined rate a Canadian line can carry: GST alone, the HSTs, GST with each PST or the QST. */
+export const CA_RATES = [0, 5, 11, 12, 13, 14, 14.975, 15];
 
-/** The model's lines, tidied: a bad HSN dropped, an unknown rate taken as 18%, a quantity of at least one. */
-export function capturedLines(raw: unknown): CapturedLine[] {
+/**
+ * The model's lines, tidied: a bad HSN dropped, a quantity of at least one, and
+ * an unknown rate taken as 18% in India, or the nearest Canadian rate (with no
+ * HSN at all) in Canada.
+ */
+export function capturedLines(raw: unknown, country: 'IN' | 'CA' = 'IN'): CapturedLine[] {
   const lines = Array.isArray(raw) ? raw as Record<string, unknown>[] : [];
-  return lines.map((l) => ({
-    description: String(l.description ?? '').trim().slice(0, 500),
-    hsnSac: typeof l.hsn_sac === 'string' && /^\d{4,8}$/.test(l.hsn_sac.trim()) ? l.hsn_sac.trim() : null,
-    qty: Number(l.quantity) > 0 ? Number(l.quantity) : 1,
-    ratePaise: paise(Number(l.unit_rate)) ?? 0,
-    gstRatePct: GST_RATES.includes(Number(l.gst_rate_pct)) ? Number(l.gst_rate_pct) : 18,
-  })).filter((l) => l.description || l.ratePaise);
+  const nearest = (r: number) => CA_RATES.reduce((best, x) => (Math.abs(x - r) < Math.abs(best - r) ? x : best), 5);
+  return lines.map((l) => {
+    const rate = Number(l.gst_rate_pct);
+    return {
+      description: String(l.description ?? '').trim().slice(0, 500),
+      hsnSac: country === 'IN' && typeof l.hsn_sac === 'string' && /^\d{4,8}$/.test(l.hsn_sac.trim()) ? l.hsn_sac.trim() : null,
+      qty: Number(l.quantity) > 0 ? Number(l.quantity) : 1,
+      ratePaise: paise(Number(l.unit_rate)) ?? 0,
+      gstRatePct: country === 'CA'
+        ? (Number.isFinite(rate) && rate >= 0 ? nearest(rate) : 5)
+        : GST_RATES.includes(rate) ? rate : 18,
+    };
+  }).filter((l) => l.description || l.ratePaise);
 }
 
 /** The lines' sums against the document's own, said rather than fixed. */
@@ -100,25 +151,27 @@ export function sumNotes(lines: CapturedLine[], taxablePaise: number | null, tot
   const notes: string[] = [];
   const taxable = lines.reduce((t, l) => t + Math.round(l.ratePaise * l.qty), 0);
   if (taxablePaise !== null && Math.abs(taxable - taxablePaise) > 100) {
-    notes.push(`The lines add up to ₹${(taxable / 100).toFixed(2)} before tax, but the ${what} says ₹${(taxablePaise / 100).toFixed(2)}.`);
+    notes.push(`The lines add up to ${currencySymbol()}${(taxable / 100).toFixed(2)} before tax, but the ${what} says ${currencySymbol()}${(taxablePaise / 100).toFixed(2)}.`);
   }
   const tax = lines.reduce((t, l) => t + Math.round((Math.round(l.ratePaise * l.qty) * l.gstRatePct) / 100), 0);
   if (totalPaise !== null && Math.abs(taxable + tax - totalPaise) > 200) {
-    notes.push(`Lines and tax come to ₹${((taxable + tax) / 100).toFixed(2)}; the ${what}'s total is ₹${(totalPaise / 100).toFixed(2)}. Check rates, discounts, cess or round-off.`);
+    notes.push(`Lines and tax come to ${currencySymbol()}${((taxable + tax) / 100).toFixed(2)}; the ${what}'s total is ${currencySymbol()}${(totalPaise / 100).toFixed(2)}. Check rates, discounts, cess or round-off.`);
   }
   return notes;
 }
 
 /** The model's JSON as a draft bill. Exported for the tests. */
-export function toCaptured(raw: Record<string, unknown>): CapturedBill {
-  const gstin = typeof raw.vendor_gstin === 'string' ? raw.vendor_gstin.replace(/\s/g, '').toUpperCase() : null;
+export function toCaptured(raw: Record<string, unknown>, country: 'IN' | 'CA' = 'IN'): CapturedBill {
+  const read = typeof raw.vendor_gstin === 'string' ? raw.vendor_gstin.replace(/\s/g, '').toUpperCase() : null;
+  // A GST/HST number is kept in its own written form (123456789RT0001), as the contacts hold it.
+  const gstin = country === 'CA' && read ? normaliseBusinessNumber(read) ?? read : read;
   return {
     vendorName: typeof raw.vendor_name === 'string' ? raw.vendor_name.trim() || null : null,
     vendorGstin: gstin || null,
     invoiceNumber: typeof raw.invoice_number === 'string' ? raw.invoice_number.trim().slice(0, 50) || null : null,
     invoiceDate: date(raw.invoice_date as string | null),
     dueDate: date(raw.due_date as string | null),
-    lines: capturedLines(raw.lines),
+    lines: capturedLines(raw.lines, country),
     taxablePaise: paise(raw.taxable_total as number | null),
     taxPaise: paise(raw.tax_total as number | null),
     totalPaise: paise(raw.grand_total as number | null),
@@ -126,9 +179,13 @@ export function toCaptured(raw: Record<string, unknown>): CapturedBill {
 }
 
 /** What a person should look at before saving. */
-export function reviewNotes(bill: CapturedBill): string[] {
+export function reviewNotes(bill: CapturedBill, country: 'IN' | 'CA' = 'IN'): string[] {
   const notes: string[] = [];
-  if (bill.vendorGstin && !isValidGstin(bill.vendorGstin)) notes.push(`The GSTIN read, ${bill.vendorGstin}, fails its check digit: compare it with the bill.`);
+  if (country === 'CA') {
+    const problem = bill.vendorGstin ? businessNumberProblem(bill.vendorGstin) : null;
+    if (problem) notes.push(`The GST/HST number read, ${bill.vendorGstin}: ${problem} Compare it with the invoice.`);
+    if (!bill.vendorGstin) notes.push('No GST/HST number was found: without one on the invoice, its GST/HST cannot be claimed back.');
+  } else if (bill.vendorGstin && !isValidGstin(bill.vendorGstin)) notes.push(`The GSTIN read, ${bill.vendorGstin}, fails its check digit: compare it with the bill.`);
   if (!bill.invoiceNumber) notes.push('No bill number was found.');
   if (!bill.invoiceDate) notes.push('No bill date was found.');
   if (!bill.lines.length) notes.push('No lines were found; add them by hand.');
@@ -222,7 +279,8 @@ export async function chargedRead(orgId: number, userId: number, file: CaptureFi
  * and hand back a draft with the supplier matched and notes for review.
  */
 export async function captureBill(orgId: number, userId: number, file: CaptureFile, deps: CaptureDeps = {}) {
-  const read = await chargedRead(orgId, userId, file, BILL_SPEC, 'bill-capture', deps);
-  const bill = toCaptured(read.raw);
-  return { bill, vendor: await matchVendor(deps.ex ?? db, orgId, bill), notes: reviewNotes(bill), chargedMc: read.chargedMc };
+  const country = (await taxProfile(deps.ex ?? db, orgId)).country;
+  const read = await chargedRead(orgId, userId, file, country === 'CA' ? CA_BILL_SPEC : BILL_SPEC, 'bill-capture', deps);
+  const bill = toCaptured(read.raw, country);
+  return { bill, vendor: await matchVendor(deps.ex ?? db, orgId, bill), notes: reviewNotes(bill, country), chargedMc: read.chargedMc };
 }

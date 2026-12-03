@@ -1,11 +1,13 @@
 import { z } from 'zod';
 import { db, transaction } from '@/lib/server/db';
-import { route, body, query, asId, forbidden } from '@/lib/server/http';
+import { route, body, query, asId, forbidden, badRequest } from '@/lib/server/http';
 import { hasPermission } from '@/lib/rbac';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import {
-  applyBankReply, bankFile, batchUploadFile, cancelBatch, createBatch, deleteBatch, listBatches, markBatchPaid, payableBills, submitBatch, updateBatch,
+  applyBankReply, cpa005ReplyGrid, bankFile, batchUploadFile, cancelBatch, createBatch, deleteBatch, listBatches, markBatchPaid, payableBills, submitBatch, updateBatch,
+  eftSettings, setEftSettings,
 } from '@/lib/server/services/payment-batches';
+import { PROCESSING_CENTRES, TRANSACTION_CODES } from '@/lib/eft/cpa005';
 
 // Payment batches: choose bills, release them (with a second person where an
 // approval rule asks), download the bank's bulk file, then mark the batch paid.
@@ -13,8 +15,10 @@ import {
 
 export const GET = route(
   async ({ orgId, req }) => {
-    const q = query(req, z.object({ view: z.enum(['batches', 'bills']).default('batches'), dueBy: z.string().optional() }));
+    const q = query(req, z.object({ view: z.enum(['batches', 'bills', 'eft']).default('batches'), dueBy: z.string().optional(), bankAccountId: z.coerce.number().int().positive().optional() }));
     if (q.view === 'bills') return { bills: await payableBills(db, orgId, { dueBy: q.dueBy || null }) };
+    // A Canadian paying account's CPA-005 originator settings (migration 147).
+    if (q.view === 'eft') return { settings: await eftSettings(db, orgId, q.bankAccountId ?? 0), processingCentres: PROCESSING_CENTRES, transactionCodes: TRANSACTION_CODES };
     const [batches, banks] = await Promise.all([
       listBatches(db, orgId),
       db.selectFrom('bank_accounts').select(['id', 'name', 'account_number', 'is_primary'])
@@ -49,9 +53,15 @@ const Input = z.discriminatedUnion('action', [
   z.object({ action: z.literal('cancel'), id: Id }),
   z.object({ action: z.literal('file'), id: Id }),
   // The bulk upload file in one bank's layout (services/bank-upload.ts).
-  z.object({ action: z.literal('bank-file'), id: Id, format: z.enum(['generic', 'hdfc', 'icici', 'sbi', 'axis']) }),
+  z.object({ action: z.literal('bank-file'), id: Id, format: z.enum(['generic', 'hdfc', 'icici', 'sbi', 'axis', 'cpa005']), test: z.boolean().optional(), routingLine: z.boolean().optional() }),
+  // A Canadian paying account's CPA-005 originator settings, as the bank gave them.
+  z.object({
+    action: z.literal('eft-settings'), bankAccountId: Id, clientNumber: z.string().max(10), processingCentre: z.string().regex(/^\d{5}$/, 'A processing centre is 5 digits.'),
+    shortName: z.string().max(15), longName: z.string().max(30), transactionCode: z.string().regex(/^\d{3}$/, 'A transaction code is 3 digits.'),
+    lastFileNumber: z.number().int().min(0).max(9999).optional(),
+  }),
   // The bank's status file, read in the browser into a grid of cells.
-  z.object({ action: z.literal('bank-reply'), id: Id, grid: z.array(z.array(z.union([z.string(), z.number(), z.null()])).max(200)).max(5000) }),
+  z.object({ action: z.literal('bank-reply'), id: Id, grid: z.array(z.array(z.union([z.string(), z.number(), z.null()])).max(200)).max(5000).optional(), cpa005Text: z.string().max(8_000_000).optional() }),
   z.object({
     action: z.literal('paid'),
     id: Id,
@@ -77,6 +87,12 @@ export const POST = route(
         });
         await audit(made.id, `Batch ${made.number} of ${input.lines.length} bill(s) for ${(made.totalPaise / 100).toFixed(2)}, paying ${input.payDate}`, 'create');
         return { id: asId(made.id), number: made.number };
+      }
+      if (input.action === 'eft-settings') {
+        if (!hasPermission(user.role, 'purchases', 'edit', user.permissions ?? null)) throw forbidden(`Your role (${user.role}) cannot change bank settings.`);
+        const s = await setEftSettings(trx, orgId, Number(input.bankAccountId), input);
+        await logAudit({ trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'update', targetType: 'bank_account', targetId: Number(input.bankAccountId), detail: `CPA-005 settings: client ${s.clientNumber}, centre ${s.processingCentre}, code ${s.transactionCode}`, ...meta });
+        return s;
       }
       const id = Number(input.id);
       if (input.action === 'update') {
@@ -104,12 +120,15 @@ export const POST = route(
         return { id: asId(id), status: 'cancelled' as const };
       }
       if (input.action === 'bank-file') {
-        const file = await batchUploadFile(trx, orgId, id, input.format);
-        await audit(id, `Bank upload file made (${file.format.label}): ${file.transfers} transfer(s)`);
+        const file = await batchUploadFile(trx, orgId, id, input.format, { test: input.test, routingLine: input.routingLine });
+        await audit(id, `Bank upload file made (${file.format.label}${input.test ? ', TEST' : ''}): ${file.transfers} transfer(s)`);
         return file;
       }
       if (input.action === 'bank-reply') {
-        const r = await applyBankReply(trx, orgId, user.userId, id, input.grid);
+        // A CPA-005 returns file (Canada), or a status sheet in any bank's layout.
+        const grid = input.cpa005Text ? await cpa005ReplyGrid(trx, orgId, id, input.cpa005Text) : input.grid;
+        if (!grid) throw badRequest('Send the bank\'s file.');
+        const r = await applyBankReply(trx, orgId, user.userId, id, grid);
         await audit(id, `Bank's reply read: ${r.paid.length} paid${r.paid.length ? ` (${r.paid.map((p) => `${p.number}${p.utr ? ` UTR ${p.utr}` : ''}`).join(', ')})` : ''}, ${r.failed.length} failed${r.failed.length ? ` (${r.failed.map((f) => `${f.beneficiary}: ${f.reason}`).join('; ')})` : ''}`, 'create');
         return { ...r, paid: r.paid.map((p) => ({ ...p, paymentId: asId(p.paymentId), vendorId: asId(p.vendorId) })), failed: r.failed.map((f) => ({ ...f, vendorId: asId(f.vendorId) })) };
       }

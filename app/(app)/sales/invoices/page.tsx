@@ -54,6 +54,9 @@ const SUPPLY_SHORT: Record<string, string> = {
   export_with_tax: 'Export · IGST paid',
   sez: 'SEZ',
   nil_or_exempt: 'Nil / exempt',
+  // A Canadian company's (migration 140).
+  ca_domestic: 'GST/HST',
+  ca_export: 'Export · zero-rated',
 };
 
 export default function InvoicesPage() {

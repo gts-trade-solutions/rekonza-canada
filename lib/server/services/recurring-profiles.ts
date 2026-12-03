@@ -20,6 +20,9 @@ import { toPaiseFromSql, toSqlFromPaise } from '../money-sql';
 import { roundToRupee } from '../../money';
 import { advancePeriod, type Frequency, type TemplateLine } from './recurring';
 import { registrationOn } from './statutory';
+import { taxProfile } from './tax-profile';
+import { provinceProblem } from './canada-supply';
+import { OUTSIDE_CANADA, caRateOptions } from '../../tax/canada';
 
 export { REPEAT_CHOICES, repeatLabel } from '../../recurring-repeat';
 import { repeatLabel } from '../../recurring-repeat';
@@ -85,8 +88,17 @@ export async function checkProfile(ex: Executor, orgId: number, input: ProfileIn
   if (input.endDate && input.endDate < input.startDate) throw badRequest('The end date cannot be before the start date.');
   if (!input.lines.length || input.lines.every((l) => !l.itemId && !l.description?.trim())) throw badRequest('Enter the valid item name or description.');
   if (input.lines.some((l) => !(l.qty > 0))) throw badRequest('Enter a quantity above zero on every line.');
-  const c = await ex.selectFrom('contacts').select('id').where('id', '=', input.customerId).where('org_id', '=', orgId).executeTakeFirst();
+  const c = await ex.selectFrom('contacts').select(['id', 'state_code', 'gst_treatment']).where('id', '=', input.customerId).where('org_id', '=', orgId).executeTakeFirst();
   if (!c) throw badRequest('That customer does not exist.');
+  // A Canadian company's profile charges its customer's province's rates, as each invoice it raises will (canada-supply.ts).
+  const profile = await taxProfile(ex, orgId);
+  if (profile.country === 'CA' && profile.gstRegistered && c.gst_treatment !== 'overseas' && c.state_code !== OUTSIDE_CANADA) {
+    const problem = provinceProblem(c.state_code, 'The customer');
+    if (problem) throw badRequest(problem);
+    const allowed = caRateOptions(c.state_code!, input.startDate).map((o) => o.ratePct);
+    const bad = input.lines.find((l) => l.gstRatePct != null && !allowed.includes(l.gstRatePct));
+    if (bad) throw badRequest(`${bad.gstRatePct}% is not a rate charged in ${c.state_code}. Choose one of ${allowed.join('%, ')}%.`);
+  }
   if (input.lines.some((l) => (l.discountPct ?? 0) < 0 || (l.discountPct ?? 0) > 100)) throw badRequest('A discount is 0% to 100%.');
   if ((input.shippingChargePaise ?? 0) < 0) throw badRequest('Shipping charges cannot be below zero.');
   if (Math.abs(input.adjustmentPaise ?? 0) > 1_000_000_000_00) throw badRequest('That adjustment is too large.');

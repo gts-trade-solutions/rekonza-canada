@@ -27,6 +27,7 @@ import { postEntry, reverseEntry, type DraftLine } from '../ledger/posting';
 import { CODE, accountIds, requireAccount } from '../ledger/chart-of-accounts';
 import { bankLineMatched } from '../services/doc-delete';
 import { monthLabel } from '../../date-range';
+import { currencySymbol } from '../../money';
 
 const p = toPaiseFromSql;
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -59,10 +60,10 @@ export function checkRows(rows: ImportRow[]) {
     const amounts = [r.basicPaise, r.hraPaise, r.otherPaise, r.grossPaise, r.pfEmployeePaise, r.pfEmployerPaise, r.esiEmployeePaise, r.esiEmployerPaise, r.ptPaise, r.lwfEmployeePaise, r.lwfEmployerPaise, r.tdsPaise, r.advancePaise, r.netPaise];
     if (amounts.some((a) => a !== undefined && a !== null && (!Number.isInteger(a) || a < 0))) problems.push({ row: n, code: r.code, message: 'An amount is negative or not a number.' });
     const parts = z(r.basicPaise) + z(r.hraPaise) + z(r.otherPaise);
-    if (parts > 0 && parts !== r.grossPaise) problems.push({ row: n, code: r.code, message: `Basic, HRA and other earnings add to ₹${(parts / 100).toFixed(2)}, not the gross ₹${(r.grossPaise / 100).toFixed(2)}.` });
+    if (parts > 0 && parts !== r.grossPaise) problems.push({ row: n, code: r.code, message: `Basic, HRA and other earnings add to ${currencySymbol()}${(parts / 100).toFixed(2)}, not the gross ${currencySymbol()}${(r.grossPaise / 100).toFixed(2)}.` });
     const deductions = z(r.pfEmployeePaise) + z(r.esiEmployeePaise) + z(r.ptPaise) + z(r.lwfEmployeePaise) + z(r.tdsPaise) + z(r.advancePaise);
     if (r.grossPaise - deductions !== r.netPaise) {
-      problems.push({ row: n, code: r.code, message: `Gross ₹${(r.grossPaise / 100).toFixed(2)} less deductions ₹${(deductions / 100).toFixed(2)} is ₹${((r.grossPaise - deductions) / 100).toFixed(2)}, not the net pay ₹${(r.netPaise / 100).toFixed(2)}.` });
+      problems.push({ row: n, code: r.code, message: `Gross ${currencySymbol()}${(r.grossPaise / 100).toFixed(2)} less deductions ${currencySymbol()}${(deductions / 100).toFixed(2)} is ${currencySymbol()}${((r.grossPaise - deductions) / 100).toFixed(2)}, not the net pay ${currencySymbol()}${(r.netPaise / 100).toFixed(2)}.` });
     }
   });
   return problems;

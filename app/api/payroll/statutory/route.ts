@@ -8,6 +8,7 @@ import { COMPONENT_LABEL, payStatutory, statutoryRegister } from '@/lib/server/p
 import { deleteStatutoryPayment, updateStatutoryPayment } from '@/lib/server/payroll/changes';
 import { esiReport, lwfReport, pfReport, ptReport, tdsRegister } from '@/lib/server/payroll/statutory-reports';
 import { salaryTdsMonths } from '@/lib/server/payroll/salary-tds';
+import { currencySymbol, moneyLocale } from '@/lib/money';
 
 const nextMonth = (m: string) => {
   const [y, mo] = m.split('-').map(Number);
@@ -63,7 +64,7 @@ export const POST = route(
       await logAudit({
         trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'create', targetType: 'statutory_payment', targetId: r.id,
         targetLabel: `${COMPONENT_LABEL[input.component]} ${input.period}`,
-        detail: `Paid ₹${(input.amountPaise / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })} of ${COMPONENT_LABEL[input.component]} for ${input.period}${input.reference ? ` (${input.reference})` : ''}`,
+        detail: `Paid ${currencySymbol()}${(input.amountPaise / 100).toLocaleString(moneyLocale().locale, { minimumFractionDigits: 2 })} of ${COMPONENT_LABEL[input.component]} for ${input.period}${input.reference ? ` (${input.reference})` : ''}`,
         ...auditMeta(req),
       });
       return r;
@@ -87,7 +88,7 @@ export const PUT = route(
       await logAudit({
         trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'update', targetType: 'statutory_payment', targetId: input.id,
         targetLabel: `${COMPONENT_LABEL[input.component]} ${input.period}`,
-        detail: `Changed to ₹${(input.amountPaise / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })} paid on ${input.date}; its entry reversed and posted again`,
+        detail: `Changed to ${currencySymbol()}${(input.amountPaise / 100).toLocaleString(moneyLocale().locale, { minimumFractionDigits: 2 })} paid on ${input.date}; its entry reversed and posted again`,
         ...auditMeta(req),
       });
       return { id: String(input.id) };
@@ -106,7 +107,7 @@ export const DELETE = route(
       const r = await deleteStatutoryPayment(trx, orgId, user.userId, id, reason);
       await logAudit({
         trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'void', targetType: 'statutory_payment', targetId: id,
-        targetLabel: r.label, detail: `${r.label} payment of ₹${(r.amountPaise / 100).toFixed(2)} deleted; its entry reversed${reason ? `: ${reason}` : ''}`,
+        targetLabel: r.label, detail: `${r.label} payment of ${currencySymbol()}${(r.amountPaise / 100).toFixed(2)} deleted; its entry reversed${reason ? `: ${reason}` : ''}`,
         ...auditMeta(req),
       });
       return { id: String(id), deleted: true };

@@ -5,6 +5,7 @@ import { toSqlFromPaise } from '@/lib/server/money-sql';
 import { budgetVsActual } from '@/lib/server/reports/budgets';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import { deleteBudgetLine, setBudgetLine } from '@/lib/server/services/accountant-changes';
+import { currencySymbol, moneyLocale } from '@/lib/money';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Budget vs actual: the figures are worked out in lib/server/reports/budgets.ts,
@@ -118,7 +119,7 @@ export const PATCH = route(
       await logAudit({
         trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'update',
         targetType: 'budget', targetId: input.fy, targetLabel: `FY ${input.fy} · ${a.code} ${a.name}`,
-        detail: `Budget for ${a.code} ${a.name} in FY ${input.fy} set to ₹${(input.amountPaise / 100).toLocaleString('en-IN')}`, ...auditMeta(req),
+        detail: `Budget for ${a.code} ${a.name} in FY ${input.fy} set to ${currencySymbol()}${(input.amountPaise / 100).toLocaleString(moneyLocale().locale)}`, ...auditMeta(req),
       });
       return { ok: true };
     });
@@ -135,7 +136,7 @@ export const DELETE = route(
       await logAudit({
         trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'delete',
         targetType: 'budget', targetId: q.fy, targetLabel: `FY ${q.fy} · ${gone.code} ${gone.name}`,
-        detail: `Deleted the FY ${q.fy} budget of ₹${(gone.amountPaise / 100).toLocaleString('en-IN')} on ${gone.code} ${gone.name}${q.reason ? ` — ${q.reason}` : ''}`, ...auditMeta(req),
+        detail: `Deleted the FY ${q.fy} budget of ${currencySymbol()}${(gone.amountPaise / 100).toLocaleString(moneyLocale().locale)} on ${gone.code} ${gone.name}${q.reason ? ` — ${q.reason}` : ''}`, ...auditMeta(req),
       });
       return { ok: true };
     });

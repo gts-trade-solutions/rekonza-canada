@@ -39,9 +39,14 @@ import { indiaToday } from './held-journals';
 import { stockPosition } from '../reports/stock';
 import { isValidGstin } from '../../tax/gst';
 import { EXCEPTION_KINDS, SEVERITY_RANK, type ExceptionKind, type ExceptionSeverity, type ExceptionStatus } from '../../exceptions';
+import { withOrgMoney } from '../money-context';
+import { isCanadian } from './tax-profile';
+import { businessNumberProblem } from '../../tax/canada';
+import { formatINRWhole } from '../../money';
 
 const DAY = 86_400_000;
-const rupees = (p: Paise) => `₹${Math.round(p / 100).toLocaleString('en-IN')}`;
+// Whole units of the book's own currency: rupees, or dollars for a Canadian company (lib/money.ts).
+const rupees = (p: Paise) => formatINRWhole(p);
 const addDays = (d: Date, n: number) => new Date(d.getTime() + n * DAY);
 const dateAt = (ymd: string) => new Date(`${ymd}T18:30:00Z`); // the end of that day in India
 const daysBetween = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / DAY);
@@ -252,6 +257,20 @@ async function masterData(ex: Executor, c: Ctx): Promise<Finding[]> {
   const parties = await ex.selectFrom('contacts').select(['id', 'display_name', 'kind', 'gstin', 'gst_treatment'])
     .where('org_id', '=', c.orgId).where('is_archived', '=', 0).execute();
   const out: Finding[] = [];
+  // A Canadian company's parties carry a GST/HST number (123456789RT0001), not a GSTIN (migration 140).
+  if (await isCanadian(ex, c.orgId)) {
+    for (const p of parties) {
+      const problem = businessNumberProblem(p.gstin);
+      if (!problem) continue;
+      out.push({
+        kind: 'master_data', subjectType: 'contact', subjectId: p.id,
+        title: `${p.display_name}: invalid GST/HST number`,
+        detail: `${problem} A vendor's GST/HST number must be on its invoice for the tax to be claimed back as an input tax credit.`,
+        severity: 'medium', href: p.kind === 'vendor' ? '/purchases/vendors' : `/sales/customers/${p.id}`, dueAt: addDays(c.now, 7),
+      });
+    }
+    return out;
+  }
   for (const p of parties) {
     const registered = ['registered', 'registered_composition', 'sez', 'tax_deductor'].includes(p.gst_treatment);
     const problem = p.gstin && !isValidGstin(p.gstin)
@@ -345,7 +364,8 @@ export interface ScanResult { raised: number; updated: number; cleared: number; 
 
 /** Run every detector for one book and bring its exceptions up to date. */
 export async function scanExceptions(orgId: number, now = new Date()): Promise<ScanResult> {
-  return transaction((trx) => scanIn(trx, orgId, now));
+  // The sweep runs outside any request: its amounts are written in the book's own currency (money-context.ts).
+  return withOrgMoney(orgId, () => transaction((trx) => scanIn(trx, orgId, now)));
 }
 
 /** The same, inside a transaction the caller holds (and a test rolls back). */

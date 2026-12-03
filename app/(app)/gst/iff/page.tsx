@@ -21,7 +21,7 @@ import { AsyncPage, LoadingRows } from '@/components/shared/async-state';
 import { downloadCsv, downloadJson, ReportTable } from '@/components/shared/report-shell';
 import { gst, type Gstr1Row, type IffResponse } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
-import { toRupees } from '@/lib/money';
+import { toRupees, currencySymbol, moneyLocale } from '@/lib/money';
 import { useUrlPeriod } from '@/lib/gst/url-period';
 
 const thisMonth = () => new Date().toISOString().slice(0, 7);
@@ -138,7 +138,7 @@ export default function IffPage() {
               <Card className="p-4">
                 <p className="text-xs text-muted-foreground">Credit notes to registered buyers</p>
                 <Money value={d.totals.cdnr.taxablePaise} className="mt-1 block text-2xl font-semibold" />
-                <p className="mt-0.5 text-xs text-muted-foreground">{d.cdnr.filter((n) => n.noteType !== 'D').length} credit note(s), taxable value{d.totals.debitNotes.taxablePaise ? ` · debit notes add ₹${(d.totals.debitNotes.taxablePaise / 100).toLocaleString('en-IN')}` : ''}</p>
+                <p className="mt-0.5 text-xs text-muted-foreground">{d.cdnr.filter((n) => n.noteType !== 'D').length} credit note(s), taxable value{d.totals.debitNotes.taxablePaise ? ` · debit notes add ${currencySymbol()}${(d.totals.debitNotes.taxablePaise / 100).toLocaleString(moneyLocale().locale)}` : ''}</p>
               </Card>
             </div>
 

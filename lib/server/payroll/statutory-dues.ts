@@ -25,6 +25,7 @@ import { refuseFutureDate } from './paid-dates';
 import { postEntry } from '../ledger/posting';
 import { accountIds, CODE, requireAccount } from '../ledger/chart-of-accounts';
 import { unseal } from '../crypto/fields';
+import { currencySymbol, moneyLocale } from '../../money';
 
 export type StatutoryComponent = 'pf' | 'esi' | 'pt' | 'lwf';
 export const COMPONENTS: StatutoryComponent[] = ['pf', 'esi', 'pt', 'lwf'];
@@ -145,7 +146,7 @@ export async function checkStatutoryPayment(trx: Trx, orgId: number, input: Stat
   const replaced = opts.replaceId ? due.payments.find((x) => x.id === String(opts.replaceId))?.amountPaise ?? 0 : 0;
   const left = due.balancePaise + replaced;
   if (input.amountPaise > left) {
-    throw badRequest(`Only ₹${(left / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })} of ${COMPONENT_LABEL[input.component]} is left to pay for ${input.period}.`);
+    throw badRequest(`Only ${currencySymbol()}${(left / 100).toLocaleString(moneyLocale().locale, { minimumFractionDigits: 2 })} of ${COMPONENT_LABEL[input.component]} is left to pay for ${input.period}.`);
   }
   const bank = await trx.selectFrom('bank_accounts').select(['ledger_account_id', 'name']).where('id', '=', input.bankAccountId).where('org_id', '=', orgId).executeTakeFirst();
   if (!bank) throw notFound('That bank account does not exist.');

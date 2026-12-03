@@ -27,6 +27,7 @@ export interface Accounts {
   code: string;
   created_at: Generated<Date>;
   description: string | null;
+  gifi_code: string | null;
   id: Generated<number>;
   is_active: Generated<number>;
   is_system: Generated<number>;
@@ -259,13 +260,28 @@ export interface ApprovalActions {
 }
 
 export interface ApprovalRules {
+  admin_may_approve: Generated<number>;
+  approver_custom_role_id: number | null;
+  approver_kind: Generated<"cost_centre_head" | "custom_role" | "role" | "user">;
   approver_role: Generated<"accountant" | "admin" | "sales" | "staff" | "viewer">;
+  approver_user_id: number | null;
   created_at: Generated<Date>;
   document_type: "bill" | "credit_note" | "invoice" | "journal" | "payment_batch";
   id: Generated<number>;
   is_active: Generated<number>;
   org_id: number;
   threshold_amount: Generated<Decimal>;
+}
+
+export interface ApprovalRuleSteps {
+  approver_kind: Generated<"cost_centre_head" | "custom_role" | "role" | "user">;
+  approver_role: "accountant" | "admin" | "sales" | "staff" | "viewer";
+  custom_role_id: number | null;
+  id: Generated<number>;
+  org_id: number;
+  rule_id: number;
+  step: number;
+  user_id: number | null;
 }
 
 export interface AssetClasses {
@@ -335,6 +351,51 @@ export interface AssetDisposals {
   undo_reason: string | null;
   undone_at: Date | null;
   undone_by_user_id: number | null;
+}
+
+export interface AssetMaintenanceLogs {
+  asset_id: number;
+  bill_id: number | null;
+  cost: Generated<Decimal>;
+  created_at: Generated<Date>;
+  created_by_user_id: number | null;
+  description: string;
+  done_on: ColumnType<string, string, string>;
+  expense_id: number | null;
+  id: Generated<number>;
+  org_id: number;
+  plan_id: number | null;
+  reading: Decimal | null;
+  vendor_id: number | null;
+}
+
+export interface AssetMaintenancePlans {
+  asset_id: number;
+  created_at: Generated<Date>;
+  estimated_cost: Decimal | null;
+  id: Generated<number>;
+  interval_unit: "days" | "hours" | "km" | "months";
+  interval_value: number;
+  is_active: Generated<number>;
+  last_done_on: ColumnType<string | null, string | null, string | null>;
+  last_reading: Decimal | null;
+  next_due_on: ColumnType<string | null, string | null, string | null>;
+  next_due_reading: Decimal | null;
+  notes: string | null;
+  org_id: number;
+  task: string;
+  vendor_id: number | null;
+}
+
+export interface AssetMeterReadings {
+  asset_id: number;
+  created_at: Generated<Date>;
+  created_by_user_id: number | null;
+  id: Generated<number>;
+  org_id: number;
+  read_on: ColumnType<string, string, string>;
+  reading: Decimal;
+  unit: "hours" | "km";
 }
 
 export interface AssetVerifications {
@@ -432,6 +493,13 @@ export interface BankAccounts {
   created_at: Generated<Date>;
   currency: Generated<string>;
   description: string | null;
+  eft_client_number: string | null;
+  eft_debit_transaction_code: string | null;
+  eft_file_number: Generated<number>;
+  eft_long_name: string | null;
+  eft_processing_centre: string | null;
+  eft_short_name: string | null;
+  eft_transaction_code: string | null;
   feed_connected: Generated<number>;
   id: Generated<number>;
   ifsc: string | null;
@@ -723,7 +791,7 @@ export interface Bills {
   submitted_at: Date | null;
   submitted_by_user_id: number | null;
   subtotal: Generated<Decimal>;
-  supply_type: "export_lut" | "export_with_tax" | "inter" | "intra" | "nil_or_exempt" | "sez";
+  supply_type: "ca_domestic" | "ca_export" | "export_lut" | "export_with_tax" | "inter" | "intra" | "nil_or_exempt" | "sez";
   tds_amount: Generated<Decimal>;
   tds_lower_cert_id: number | null;
   tds_rate_pct: Decimal | null;
@@ -834,6 +902,109 @@ export interface Budgets {
   notes: string | null;
   org_id: number;
   updated_at: Generated<Date>;
+}
+
+export interface CaCcaOpening {
+  class_code: string;
+  created_at: Generated<Date>;
+  id: Generated<number>;
+  opening_ucc: Generated<Decimal>;
+  org_id: number;
+  tax_year: number;
+}
+
+export interface CaEmployerTaxAccruals {
+  amounts: Json;
+  created_at: Generated<Date>;
+  created_by_user_id: number | null;
+  id: Generated<number>;
+  journal_entry_id: number | null;
+  org_id: number;
+  period: string;
+  total: Decimal;
+}
+
+export interface CaEmployerTaxPayments {
+  amount: Decimal;
+  bank_account_id: number;
+  created_at: Generated<Date>;
+  created_by_user_id: number | null;
+  id: Generated<number>;
+  journal_entry_id: number | null;
+  liability: "eht" | "quebec" | "wcb";
+  note: string | null;
+  org_id: number;
+  paid_on: ColumnType<string, string, string>;
+  reference: string | null;
+}
+
+export interface CaPayLines {
+  bonus: Generated<Decimal>;
+  cpp: Generated<Decimal>;
+  cpp2: Generated<Decimal>;
+  ei: Generated<Decimal>;
+  employee_id: number;
+  employer_cpp: Generated<Decimal>;
+  employer_cpp2: Generated<Decimal>;
+  employer_ei: Generated<Decimal>;
+  employer_qpip: Generated<Decimal>;
+  federal_tax: Generated<Decimal>;
+  gross: Generated<Decimal>;
+  hours: Generated<Decimal>;
+  id: Generated<number>;
+  insurable: Generated<Decimal>;
+  net_pay: Generated<Decimal>;
+  notes: string | null;
+  org_id: number;
+  other_deductions: Generated<Decimal>;
+  other_taxable: Generated<Decimal>;
+  overtime: Generated<Decimal>;
+  pensionable: Generated<Decimal>;
+  pre_tax_deductions: Generated<Decimal>;
+  province: string;
+  provincial_tax: Generated<Decimal>;
+  qpip: Generated<Decimal>;
+  regular: Generated<Decimal>;
+  reimbursement: Generated<Decimal>;
+  run_id: number;
+  vacation_pay: Generated<Decimal>;
+}
+
+export interface CaPayRuns {
+  branch_id: number;
+  created_at: Generated<Date>;
+  created_by_user_id: number | null;
+  frequency: "biweekly" | "monthly" | "semimonthly" | "weekly";
+  id: Generated<number>;
+  journal_entry_id: number | null;
+  notes: string | null;
+  org_id: number;
+  paid_from_bank_id: number | null;
+  paid_on: ColumnType<string | null, string | null, string | null>;
+  pay_date: ColumnType<string, string, string>;
+  payment_entry_id: number | null;
+  period_end: ColumnType<string, string, string>;
+  period_start: ColumnType<string, string, string>;
+  periods_per_year: number;
+  status: Generated<"draft" | "paid" | "posted">;
+  updated_at: Generated<Date>;
+}
+
+export interface CaRemittances {
+  amount: Decimal;
+  authority: "CRA" | "NR4" | "RQ";
+  bank_account_id: number;
+  created_at: Generated<Date>;
+  created_by_user_id: number | null;
+  id: Generated<number>;
+  income_tax: Generated<Decimal>;
+  insurance: Generated<Decimal>;
+  journal_entry_id: number | null;
+  org_id: number;
+  paid_on: ColumnType<string, string, string>;
+  pension: Generated<Decimal>;
+  period: string;
+  reference: string | null;
 }
 
 export interface CashCounts {
@@ -1042,12 +1213,23 @@ export interface Contacts {
   billing_street2: string | null;
   business_legal_name: string | null;
   business_trade_name: string | null;
+  ca_foreign_tax_id: string | null;
+  ca_marketplace_collects: "all" | "by_law" | "provincial" | null;
+  ca_nr4_code: string | null;
+  ca_nr4_rate: Decimal | null;
+  ca_pad_agreed_on: ColumnType<string | null, string | null, string | null>;
+  ca_pad_kind: "business" | "personal" | null;
+  ca_recipient_type: number | null;
+  ca_sin: string | null;
+  ca_t5018: Generated<number>;
   cin: string | null;
   constitution: string | null;
   contact_type: Generated<"business" | "individual">;
   country: string | null;
   created_at: Generated<Date>;
   credit_limit: Decimal | null;
+  crm_ref: string | null;
+  crm_source: string | null;
   currency: Generated<string>;
   department: string | null;
   designation: string | null;
@@ -1108,10 +1290,58 @@ export interface Contacts {
   website: string | null;
 }
 
+export interface ContractDocuments {
+  contract_id: number;
+  created_at: Generated<Date>;
+  doc_id: number;
+  doc_type: "bill" | "credit_note" | "estimate" | "invoice" | "purchase_order" | "sales_order" | "vendor_credit";
+  id: Generated<number>;
+  linked_by_user_id: number | null;
+  org_id: number;
+}
+
+export interface ContractEvents {
+  contract_id: number;
+  created_at: Generated<Date>;
+  detail: string | null;
+  event: "activated" | "amended" | "created" | "expired" | "renewed" | "terminated";
+  from_date: ColumnType<string | null, string | null, string | null>;
+  id: Generated<number>;
+  org_id: number;
+  to_date: ColumnType<string | null, string | null, string | null>;
+  user_id: number | null;
+}
+
+export interface Contracts {
+  auto_renew: Generated<number>;
+  billing: Generated<"annual" | "milestones" | "monthly" | "none" | "quarterly">;
+  branch_id: number | null;
+  created_at: Generated<Date>;
+  created_by_user_id: number | null;
+  end_date: ColumnType<string | null, string | null, string | null>;
+  id: Generated<number>;
+  kind: "customer" | "vendor";
+  notice_days: Generated<number>;
+  number: string;
+  org_id: number;
+  owner_user_id: number | null;
+  party_id: number;
+  renewal_months: number | null;
+  start_date: ColumnType<string, string, string>;
+  status: Generated<"active" | "draft" | "expired" | "terminated">;
+  terminated_on: ColumnType<string | null, string | null, string | null>;
+  termination_reason: string | null;
+  terms: string | null;
+  title: string;
+  updated_at: Generated<Date>;
+  value: Decimal | null;
+}
+
 export interface CostCentres {
   category: string | null;
   code: string;
   created_at: Generated<Date>;
+  head_user_id: number | null;
   id: Generated<number>;
   is_active: Generated<number>;
   name: string;
@@ -1185,7 +1415,7 @@ export interface CreditNotes {
   submitted_at: Date | null;
   submitted_by_user_id: number | null;
   subtotal: Generated<Decimal>;
-  supply_type: "export_lut" | "export_with_tax" | "inter" | "intra" | "nil_or_exempt" | "sez";
+  supply_type: "ca_domestic" | "ca_export" | "export_lut" | "export_with_tax" | "inter" | "intra" | "nil_or_exempt" | "sez";
   terms: string | null;
   total: Generated<Decimal>;
   updated_at: Generated<Date>;
@@ -1193,6 +1423,27 @@ export interface CreditNotes {
   voided_at: Date | null;
   voided_by_user_id: number | null;
   warehouse_id: number | null;
+}
+
+export interface CrmDeals {
+  amount: Generated<Decimal>;
+  closed_on: ColumnType<string | null, string | null, string | null>;
+  contact_id: number | null;
+  created_at: Generated<Date>;
+  created_by_user_id: number | null;
+  estimate_id: number | null;
+  expected_close: ColumnType<string | null, string | null, string | null>;
+  external_ref: string | null;
+  id: Generated<number>;
+  lost_reason: string | null;
+  notes: string | null;
+  org_id: number;
+  owner_user_id: number | null;
+  probability_pct: Generated<number>;
+  source: string | null;
+  stage: Generated<"lead" | "lost" | "negotiation" | "proposal" | "qualified" | "won">;
+  title: string;
+  updated_at: Generated<Date>;
 }
 
 export interface CustomFields {
@@ -1415,8 +1666,18 @@ export interface Employees {
   bank_account_no: string | null;
   bank_ifsc: string | null;
   branch_id: number;
+  ca_annual_salary: Decimal | null;
+  ca_extra_tax: Generated<Decimal>;
+  ca_hourly_rate: Decimal | null;
+  ca_hours_per_period: Decimal | null;
+  ca_pay_frequency: "biweekly" | "monthly" | "semimonthly" | "weekly" | null;
+  ca_pay_type: "hourly" | "salary" | null;
+  ca_td1x_expenses: Decimal | null;
+  ca_td1x_income: Decimal | null;
+  ca_vacation_pct: Generated<Decimal>;
   code: string;
   cost_centre_id: number | null;
+  cpp_exempt: Generated<number>;
   created_at: Generated<Date>;
   date_of_birth: ColumnType<string | null, string | null, string | null>;
   date_of_joining: ColumnType<string, string, string>;
@@ -1425,11 +1686,18 @@ export interface Employees {
   department: string | null;
   designation: string | null;
   disabled: Generated<number>;
+  ei_exempt: Generated<number>;
   email: string | null;
   eps_before_sep2014: Generated<number>;
   eps_member: Generated<number>;
   esi_ip_number: string | null;
   gender: "female" | "male" | "other" | null;
+  home_address_line1: string | null;
+  home_address_line2: string | null;
+  home_city: string | null;
+  home_country: string | null;
+  home_postal_code: string | null;
+  home_province: string | null;
   id: Generated<number>;
   lwf_applicable: Generated<number>;
   metro_city: Generated<number>;
@@ -1440,7 +1708,11 @@ export interface Employees {
   pf_member: Generated<number>;
   pf_on_actual: Generated<number>;
   pt_applicable: Generated<number>;
+  roe_reason: string | null;
+  sin: string | null;
   tax_regime: Generated<"new" | "old">;
+  td1_federal: Decimal | null;
+  td1_provincial: Decimal | null;
   uan: string | null;
   updated_at: Generated<Date>;
   work_state_code: string | null;
@@ -1528,7 +1800,7 @@ export interface Estimates {
   shipping_charge: Generated<Decimal>;
   status: Generated<"accepted" | "converted" | "declined" | "draft" | "expired" | "sent">;
   subtotal: Generated<Decimal>;
-  supply_type: "export_lut" | "export_with_tax" | "inter" | "intra" | "nil_or_exempt" | "sez";
+  supply_type: "ca_domestic" | "ca_export" | "export_lut" | "export_with_tax" | "inter" | "intra" | "nil_or_exempt" | "sez";
   terms: string | null;
   total: Generated<Decimal>;
   updated_at: Generated<Date>;
@@ -1651,9 +1923,27 @@ export interface Expenses {
   reference: string | null;
   sgst: Generated<Decimal>;
   status: Generated<"recorded" | "void">;
+  tds_amount: Generated<Decimal>;
+  tds_rate_pct: Decimal | null;
+  tds_section: string | null;
   total: Generated<Decimal>;
   updated_at: Generated<Date>;
   vendor_id: number | null;
+}
+
+export interface FileDisposals {
+  attached_to: string | null;
+  checksum_sha256: string | null;
+  disposed_at: Generated<Date>;
+  disposed_by_user_id: number | null;
+  document_date: ColumnType<string | null, string | null, string | null>;
+  file_id: number;
+  filename: string;
+  id: Generated<number>;
+  kept_until: ColumnType<string, string, string>;
+  org_id: number;
+  retention_class: string;
+  size_bytes: Generated<number>;
 }
 
 export interface Files {
@@ -1667,6 +1957,10 @@ export interface Files {
   filename: string;
   folder: string | null;
   id: Generated<number>;
+  legal_hold: Generated<number>;
+  legal_hold_at: Date | null;
+  legal_hold_by_user_id: number | null;
+  legal_hold_reason: string | null;
   org_id: number;
   size_bytes: Generated<number>;
   storage_key: string;
@@ -1687,6 +1981,20 @@ export interface FinancialYears {
   reopened_by_user_id: number | null;
   snapshot: Json | null;
   status: Generated<"closed" | "open">;
+}
+
+export interface FintracReports {
+  amount: Decimal;
+  contact_id: number;
+  created_at: Generated<Date>;
+  created_by_user_id: number | null;
+  id: Generated<number>;
+  notes: string | null;
+  org_id: number;
+  payment_ids: Json;
+  reference: string;
+  reported_on: ColumnType<string, string, string>;
+  txn_date: ColumnType<string, string, string>;
 }
 
 export interface FixedAssets {
@@ -1740,6 +2048,45 @@ export interface FnfSettlements {
   paid_on: ColumnType<string | null, string | null, string | null>;
   payment_entry_id: number | null;
   status: Generated<"paid" | "posted" | "reversed">;
+}
+
+export interface FranchiseAgreements {
+  branch_id: number;
+  created_at: Generated<Date>;
+  created_by_user_id: number | null;
+  end_date: ColumnType<string, string, string>;
+  franchisee_id: number;
+  frequency: Generated<"monthly" | "quarterly">;
+  id: Generated<number>;
+  initial_fee: Decimal | null;
+  initial_fee_invoice_id: number | null;
+  marketing_pct: Generated<Decimal>;
+  minimum_royalty: Decimal | null;
+  notes: string | null;
+  org_id: number;
+  revenue_schedule_id: number | null;
+  royalty_pct: Decimal;
+  start_date: ColumnType<string, string, string>;
+  status: Generated<"active" | "ended" | "terminated">;
+  tax_rate_pct: Decimal | null;
+  territory: string | null;
+  unit_name: string;
+}
+
+export interface FranchiseSalesReports {
+  agreement_id: number;
+  created_at: Generated<Date>;
+  created_by_user_id: number | null;
+  gross_sales: Decimal;
+  id: Generated<number>;
+  invoice_id: number | null;
+  marketing: Generated<Decimal>;
+  notes: string | null;
+  org_id: number;
+  period_end: ColumnType<string, string, string>;
+  period_start: ColumnType<string, string, string>;
+  reported_on: ColumnType<string, string, string>;
+  royalty: Decimal;
 }
 
 export interface GoodsReceiptLines {
@@ -2195,6 +2542,8 @@ export interface Invoices {
   igst: Generated<Decimal>;
   invoice_date: ColumnType<string, string, string>;
   journal_entry_id: number | null;
+  marketplace_collects: "all" | "provincial" | null;
+  marketplace_tax: Generated<Decimal>;
   note_reason: string | null;
   notes: string | null;
   number: string;
@@ -2226,7 +2575,7 @@ export interface Invoices {
   submitted_by_user_id: number | null;
   subtotal: Generated<Decimal>;
   supply_kind: Generated<"both" | "goods" | "service">;
-  supply_type: "export_lut" | "export_with_tax" | "inter" | "intra" | "nil_or_exempt" | "sez";
+  supply_type: "ca_domestic" | "ca_export" | "export_lut" | "export_with_tax" | "inter" | "intra" | "nil_or_exempt" | "sez";
   tcs: Generated<Decimal>;
   tcs_code: string | null;
   terms: string | null;
@@ -2330,6 +2679,7 @@ export interface Items {
   org_id: number;
   origin: Generated<"imported" | "local">;
   preferred_vendor_id: number | null;
+  pst_exempt: Generated<number>;
   purchase_account_id: number | null;
   purchase_description: string | null;
   purchase_price: Generated<Decimal>;
@@ -2489,6 +2839,93 @@ export interface LandedCosts {
   org_id: number;
 }
 
+export interface LeaseModifications {
+  created_at: Generated<Date>;
+  created_by_user_id: number | null;
+  effective_date: ColumnType<string, string, string>;
+  entry_id: number | null;
+  from_period: number;
+  gain: Generated<Decimal>;
+  id: Generated<number>;
+  lease_id: number;
+  liability_after: Generated<Decimal>;
+  liability_before: Generated<Decimal>;
+  new_payment: Decimal;
+  new_rate_pct: Decimal;
+  new_term_months: number;
+  old_payment: Decimal;
+  old_rate_pct: Decimal;
+  old_term_months: number;
+  org_id: number;
+  reason: string;
+  rou_adjustment: Generated<Decimal>;
+}
+
+export interface LeasePeriods {
+  bill_id: number | null;
+  closing_liability: Generated<Decimal>;
+  closing_rou: Generated<Decimal>;
+  end_date: ColumnType<string, string, string>;
+  entry_id: number | null;
+  id: Generated<number>;
+  interest: Generated<Decimal>;
+  invoice_id: number | null;
+  lease_cost: Generated<Decimal>;
+  lease_id: number;
+  org_id: number;
+  payment: Generated<Decimal>;
+  payment_date: ColumnType<string, string, string>;
+  period: number;
+  rou_charge: Generated<Decimal>;
+  start_date: ColumnType<string, string, string>;
+}
+
+export interface Leases {
+  branch_id: number;
+  carrying_amount: Generated<Decimal>;
+  classification: "finance" | "low_value" | "operating" | "short_term";
+  commencement: ColumnType<string, string, string>;
+  commencement_entry_id: number | null;
+  created_at: Generated<Date>;
+  created_by_user_id: number | null;
+  derecognize_account_id: number | null;
+  end_entry_id: number | null;
+  frequency: Generated<"annual" | "monthly" | "quarterly">;
+  id: Generated<number>;
+  incentives: Generated<Decimal>;
+  initial_direct_costs: Generated<Decimal>;
+  initial_liability: Generated<Decimal>;
+  initial_rou: Generated<Decimal>;
+  lessor_id: number;
+  name: string;
+  notes: string | null;
+  org_id: number;
+  payment: Decimal;
+  prepaid: Generated<Decimal>;
+  rate_pct: Generated<Decimal>;
+  residual_value: Generated<Decimal>;
+  role: Generated<"lessee" | "lessor">;
+  standard: "asc842" | "aspe" | "ifrs16";
+  status: Generated<"active" | "draft" | "ended">;
+  tax_rate_pct: Decimal | null;
+  term_months: number;
+  timing: Generated<"advance" | "arrears">;
+  updated_at: Generated<Date>;
+}
+
+export interface LeaseVariablePayments {
+  amount: Decimal;
+  bill_id: number | null;
+  created_at: Generated<Date>;
+  created_by_user_id: number | null;
+  description: string;
+  id: Generated<number>;
+  invoice_id: number | null;
+  lease_id: number;
+  org_id: number;
+  payment_date: ColumnType<string, string, string>;
+}
+
 export interface LeaveEntries {
   created_at: Generated<Date>;
   created_by_user_id: number | null;
@@ -2583,9 +3020,13 @@ export interface Organizations {
   base_currency: Generated<string>;
   books_start_date: ColumnType<string | null, string | null, string | null>;
   business_nature: string | null;
+  ca_construction: Generated<number>;
+  ca_nr_account: string | null;
+  ca_t5018_period: Generated<"calendar" | "fiscal">;
   cin: string | null;
   composition_category: string | null;
   constitution: string | null;
+  country: Generated<string>;
   created_at: Generated<Date>;
   deductor_type: string | null;
   default_invoice_notes: string | null;
@@ -2597,7 +3038,7 @@ export interface Organizations {
   fiscal_year_start_month: Generated<number>;
   gst_eco_gstin: string | null;
   gst_eco_operator: Generated<number>;
-  gst_filing_frequency: Generated<"monthly" | "quarterly">;
+  gst_filing_frequency: Generated<"annual" | "monthly" | "quarterly">;
   gst_registered_on: ColumnType<string | null, string | null, string | null>;
   gst_registration_type: Generated<"composition" | "regular" | "unregistered">;
   gst_tds_deductor: Generated<number>;
@@ -2620,6 +3061,7 @@ export interface Organizations {
   print_language: string | null;
   print_template: Json | null;
   print_upi_qr: Generated<number>;
+  provincial_registrations: Json | null;
   signatory_name: string | null;
   supplies: Generated<"both" | "goods" | "services">;
   tan: string | null;
@@ -2632,6 +3074,33 @@ export interface Organizations {
   updated_at: Generated<Date>;
   upi_id: string | null;
   upi_payee_name: string | null;
+}
+
+export interface PadBatches {
+  bank_account_id: number;
+  collect_on: ColumnType<string, string, string>;
+  created_at: Generated<Date>;
+  created_by_user_id: number | null;
+  eft_file_number: number | null;
+  file_downloaded_at: Date | null;
+  id: Generated<number>;
+  notes: string | null;
+  number: string;
+  org_id: number;
+  settled_on: ColumnType<string | null, string | null, string | null>;
+  status: Generated<"cancelled" | "draft" | "sent" | "settled">;
+}
+
+export interface PadBatchLines {
+  amount: Decimal;
+  batch_id: number;
+  contact_id: number;
+  id: Generated<number>;
+  invoice_id: number;
+  org_id: number;
+  payment_id: number | null;
+  return_reason: string | null;
+  status: Generated<"collected" | "pending" | "returned">;
 }
 
 export interface PasswordHistory {
@@ -2662,6 +3131,7 @@ export interface PaymentBatches {
   branch_id: number;
   created_at: Generated<Date>;
   created_by_user_id: number | null;
+  eft_file_number: number | null;
   file_downloaded_at: Date | null;
   id: Generated<number>;
   notes: string | null;
@@ -2968,6 +3438,7 @@ export interface PriceLists {
 export interface PrivacyBreaches {
   board_informed_at: Date | null;
   board_report_at: Date | null;
+  commissioner_reported_at: Date | null;
   created_at: Generated<Date>;
   created_by_user_id: number | null;
   data_affected: string | null;
@@ -2976,8 +3447,12 @@ export interface PrivacyBreaches {
   id: Generated<number>;
   measures: string | null;
   org_id: number;
+  orgs_notified: string | null;
+  orgs_notified_at: Date | null;
   people_affected: number | null;
   people_informed_at: Date | null;
+  real_risk: number | null;
+  risk_assessment: string | null;
 }
 
 export interface PrivacyRequests {
@@ -2986,6 +3461,8 @@ export interface PrivacyRequests {
   created_by_user_id: number | null;
   details: string | null;
   due_on: ColumnType<string, string, string>;
+  extended_to: ColumnType<string | null, string | null, string | null>;
+  extension_reason: string | null;
   handled_by_user_id: number | null;
   id: Generated<number>;
   kind: "access" | "consent_withdrawal" | "correction" | "erasure" | "grievance";
@@ -3110,7 +3587,7 @@ export interface PurchaseOrders {
   source_sales_order_id: number | null;
   status: Generated<"billed" | "cancelled" | "closed" | "draft" | "open" | "partially_billed">;
   subtotal: Generated<Decimal>;
-  supply_type: "export_lut" | "export_with_tax" | "inter" | "intra" | "nil_or_exempt" | "sez";
+  supply_type: "ca_domestic" | "ca_export" | "export_lut" | "export_with_tax" | "inter" | "intra" | "nil_or_exempt" | "sez";
   total: Generated<Decimal>;
   updated_at: Generated<Date>;
   vendor_id: number;
@@ -3210,15 +3687,19 @@ export interface RecurringPurchases {
 
 export interface ReimbursementClaims {
   amount: Decimal;
+  ca_pay_run_id: number | null;
   category: string;
   claim_date: ColumnType<string, string, string>;
   created_at: Generated<Date>;
   created_by_user_id: number | null;
   description: string | null;
   employee_id: number;
+  gst_amount: Generated<Decimal>;
   id: Generated<number>;
   org_id: number;
   paid_in_run_id: number | null;
+  province: string | null;
+  qst_amount: Generated<Decimal>;
   review_note: string | null;
   reviewed_by_user_id: number | null;
   status: Generated<"approved" | "rejected" | "submitted">;
@@ -3301,6 +3782,36 @@ export interface RetainerInvoices {
   status: Generated<"applied" | "draft" | "paid" | "partially_applied" | "sent" | "void">;
   terms: string | null;
   updated_at: Generated<Date>;
+}
+
+export interface RevenueScheduleLines {
+  amount: Decimal;
+  days: number;
+  entry_id: number | null;
+  id: Generated<number>;
+  org_id: number;
+  period: string;
+  recognize_on: ColumnType<string, string, string>;
+  schedule_id: number;
+}
+
+export interface RevenueSchedules {
+  amount: Decimal;
+  branch_id: number;
+  cancel_reason: string | null;
+  created_at: Generated<Date>;
+  created_by_user_id: number | null;
+  customer_id: number;
+  deferral_entry_id: number | null;
+  description: string | null;
+  end_date: ColumnType<string, string, string>;
+  id: Generated<number>;
+  invoice_id: number;
+  invoice_line_id: number;
+  org_id: number;
+  revenue_account_id: number;
+  start_date: ColumnType<string, string, string>;
+  status: Generated<"active" | "cancelled">;
 }
 
 export interface SalaryTdsChallans {
@@ -3398,7 +3909,7 @@ export interface SalesOrders {
   stage_changed_at: Date | null;
   status: Generated<"cancelled" | "closed" | "draft" | "invoiced" | "open" | "partially_invoiced">;
   subtotal: Generated<Decimal>;
-  supply_type: "export_lut" | "export_with_tax" | "inter" | "intra" | "nil_or_exempt" | "sez";
+  supply_type: "ca_domestic" | "ca_export" | "export_lut" | "export_with_tax" | "inter" | "intra" | "nil_or_exempt" | "sez";
   terms: string | null;
   total: Generated<Decimal>;
   updated_at: Generated<Date>;
@@ -3420,6 +3931,18 @@ export interface SchemaMigrations {
   checksum: string;
   duration_ms: Generated<number>;
   filename: string;
+}
+
+export interface ScimTokens {
+  created_at: Generated<Date>;
+  created_by_user_id: number | null;
+  default_role: Generated<"accountant" | "sales" | "staff" | "viewer">;
+  id: Generated<number>;
+  last_used_at: Date | null;
+  org_id: number;
+  prefix: string;
+  revoked_at: Date | null;
+  token_hash: string;
 }
 
 export interface Sequences {
@@ -3477,6 +4000,28 @@ export interface ShareLinks {
   revoked_at: Date | null;
   sub_id: number | null;
   token_hash: string;
+}
+
+export interface SsoConfigs {
+  client_id: string;
+  client_secret: string | null;
+  domains: Json;
+  enabled: Generated<number>;
+  enforce: Generated<number>;
+  issuer: string;
+  org_id: number;
+  updated_at: Generated<Date>;
+  updated_by_user_id: number | null;
+}
+
+export interface SsoStates {
+  code_verifier: string;
+  created_at: Generated<Date>;
+  expires_at: Date;
+  nonce: string;
+  org_id: number;
+  redirect_uri: string;
+  state_hash: string;
 }
 
 export interface StatutoryPayments {
@@ -3857,6 +4402,8 @@ export interface Users {
   password_hash: string | null;
   phone: string | null;
   role: Generated<"accountant" | "admin" | "sales" | "staff" | "viewer">;
+  scim_external_id: string | null;
+  scim_managed: Generated<number>;
   sees_all_records: Generated<number>;
   updated_at: Generated<Date>;
 }
@@ -4004,11 +4551,15 @@ export interface DB {
   api_keys: ApiKeys;
   api_tokens: ApiTokens;
   approval_actions: ApprovalActions;
+  approval_rule_steps: ApprovalRuleSteps;
   approval_rules: ApprovalRules;
   asset_classes: AssetClasses;
   asset_costs: AssetCosts;
   asset_disposal_approval: AssetDisposalApproval;
   asset_disposals: AssetDisposals;
+  asset_maintenance_logs: AssetMaintenanceLogs;
+  asset_maintenance_plans: AssetMaintenancePlans;
+  asset_meter_readings: AssetMeterReadings;
   asset_verifications: AssetVerifications;
   audit_chain: AuditChain;
   audit_chain_heads: AuditChainHeads;
@@ -4039,6 +4590,12 @@ export interface DB {
   budget_plan_lines: BudgetPlanLines;
   budget_plans: BudgetPlans;
   budgets: Budgets;
+  ca_cca_opening: CaCcaOpening;
+  ca_employer_tax_accruals: CaEmployerTaxAccruals;
+  ca_employer_tax_payments: CaEmployerTaxPayments;
+  ca_pay_lines: CaPayLines;
+  ca_pay_runs: CaPayRuns;
+  ca_remittances: CaRemittances;
   cash_counts: CashCounts;
   challan_lines: ChallanLines;
   cheques: Cheques;
@@ -4053,10 +4610,14 @@ export interface DB {
   contact_addresses: ContactAddresses;
   contact_persons: ContactPersons;
   contacts: Contacts;
+  contract_documents: ContractDocuments;
+  contract_events: ContractEvents;
+  contracts: Contracts;
   cost_centres: CostCentres;
   credit_note_applications: CreditNoteApplications;
   credit_note_lines: CreditNoteLines;
   credit_notes: CreditNotes;
+  crm_deals: CrmDeals;
   custom_field_values: CustomFieldValues;
   custom_fields: CustomFields;
   custom_roles: CustomRoles;
@@ -4082,10 +4643,14 @@ export interface DB {
   exceptions: Exceptions;
   exchange_rates: ExchangeRates;
   expenses: Expenses;
+  file_disposals: FileDisposals;
   files: Files;
   financial_years: FinancialYears;
+  fintrac_reports: FintracReports;
   fixed_assets: FixedAssets;
   fnf_settlements: FnfSettlements;
+  franchise_agreements: FranchiseAgreements;
+  franchise_sales_reports: FranchiseSalesReports;
   goods_receipt_lines: GoodsReceiptLines;
   goods_receipts: GoodsReceipts;
   gst_eco_supplies: GstEcoSupplies;
@@ -4128,6 +4693,10 @@ export interface DB {
   journal_templates: JournalTemplates;
   landed_cost_lines: LandedCostLines;
   landed_costs: LandedCosts;
+  lease_modifications: LeaseModifications;
+  lease_periods: LeasePeriods;
+  lease_variable_payments: LeaseVariablePayments;
+  leases: Leases;
   leave_entries: LeaveEntries;
   leave_types: LeaveTypes;
   mfa_challenges: MfaChallenges;
@@ -4135,6 +4704,8 @@ export interface DB {
   number_series: NumberSeries;
   opening_documents: OpeningDocuments;
   organizations: Organizations;
+  pad_batch_lines: PadBatchLines;
+  pad_batches: PadBatches;
   password_history: PasswordHistory;
   payment_allocations: PaymentAllocations;
   payment_batch_lines: PaymentBatchLines;
@@ -4176,6 +4747,8 @@ export interface DB {
   reporting_tag_options: ReportingTagOptions;
   reporting_tags: ReportingTags;
   retainer_invoices: RetainerInvoices;
+  revenue_schedule_lines: RevenueScheduleLines;
+  revenue_schedules: RevenueSchedules;
   salary_tds_challans: SalaryTdsChallans;
   salary_tds_links: SalaryTdsLinks;
   salary_tds_returns: SalaryTdsReturns;
@@ -4183,11 +4756,14 @@ export interface DB {
   sales_orders: SalesOrders;
   saved_views: SavedViews;
   schema_migrations: SchemaMigrations;
+  scim_tokens: ScimTokens;
   sequences: Sequences;
   serial_moves: SerialMoves;
   sessions: Sessions;
   settings: Settings;
   share_links: ShareLinks;
+  sso_configs: SsoConfigs;
+  sso_states: SsoStates;
   statutory_payments: StatutoryPayments;
   stock_adjustments: StockAdjustments;
   stock_groups: StockGroups;

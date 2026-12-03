@@ -19,6 +19,7 @@ import { accentOf, type PrintTemplate, type TemplateKey } from '@/lib/print-temp
 import { rupeesInWords } from '@/lib/billing/words';
 import { stateName } from '@/lib/tax/gst';
 import { PAYMENT_TERMS } from '@/lib/options';
+import { caSplit, caTaxLabels, isProvince, provinceName } from '@/lib/tax/canada';
 
 export interface SheetParty {
   label: string;
@@ -98,6 +99,8 @@ export interface SheetModel {
   unitless?: boolean;
   /** The currency the amounts are in (an export priced in dollars); rupees when absent. */
   currency?: string | null;
+  /** What the parties' tax numbers are called: GSTIN in India, GST/HST No. in Canada (migration 140). */
+  taxIdLabel?: string;
 }
 
 /** A payment-terms code as Zoho prints it: "net_30" is "Net 30". */
@@ -105,7 +108,7 @@ export const termsLabel = (code: string) =>
   PAYMENT_TERMS.find((x) => x.value === code)?.label ?? (/^net_(\d+)$/.test(code) ? `Net ${code.slice(4)}` : code);
 
 /** "Tamil Nadu (33)". */
-export const placeName = (code: string) => `${stateName(code)} (${code})`;
+export const placeName = (code: string) => (isProvince(code) ? `${provinceName(code)} (${code})` : `${stateName(code)} (${code})`);
 
 /** "Rupees … Only" as Zoho words it: "Indian Rupee … Only". */
 export const zohoWords = (paise: number) => rupeesInWords(paise).replace(/^Rupees\s+/, 'Indian Rupee ');
@@ -121,10 +124,25 @@ export function addressLines(address: string | null, city: string | null, pincod
 type TaxedLine = { gstRatePct: number; cgstPaise: number; sgstPaise: number; igstPaise: number; cessPaise: number };
 
 /** The tax totals Zoho lists under the sub total: one row per tax and rate. */
-export function taxRows(lines: TaxedLine[], split: boolean, integrated: boolean, stateTax: string) {
+export function taxRows(lines: TaxedLine[], split: boolean, integrated: boolean, stateTax: string, ca?: { province: string; date: string } | null) {
   const rates = [...new Set(lines.map((l) => l.gstRatePct))].sort((a, b) => a - b);
   const rows: { label: string; paise: number }[] = [];
-  const rate = (v: number) => `${Number.isInteger(v) ? v : Number(v.toFixed(2))}%`;
+  const rate = (v: number) => `${Number.isInteger(v) ? v : Number(v.toFixed(3))}%`;
+  // A Canadian document (migration 140): GST, the province's PST/RST/QST, or the HST, each at its own rate.
+  if (ca) {
+    const prov = caTaxLabels(ca.province).sgst;
+    for (const r of rates) {
+      const of = lines.filter((l) => l.gstRatePct === r);
+      const sp = caSplit(ca.province, ca.date, r);
+      const g = of.reduce((t, l) => t + l.cgstPaise, 0);
+      const p = of.reduce((t, l) => t + l.sgstPaise, 0);
+      const h = of.reduce((t, l) => t + l.igstPaise, 0);
+      if (g) rows.push({ label: `GST (${rate(sp.gstPct)})`, paise: g });
+      if (p) rows.push({ label: `${prov} (${rate(sp.pstPct)})`, paise: p });
+      if (h) rows.push({ label: `HST (${rate(sp.hstPct)})`, paise: h });
+    }
+    return rows;
+  }
   for (const r of rates) {
     const of = lines.filter((l) => l.gstRatePct === r);
     if (split) {
@@ -169,9 +187,11 @@ export function L({ t, block = false }: { t: string; block?: boolean }) {
 }
 
 /** Amounts in a table: the ₹ belongs to the totals, not every cell. */
-const n2 = (paise: number) => (paise / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+/** Digits grouped as the currency's country does: lakhs and crores for rupees, thousands for any other. */
+const groupingOf = (code: string | null | undefined) => (!code || code === 'INR' ? 'en-IN' : 'en-US');
+const n2 = (paise: number, code?: string | null) => (paise / 100).toLocaleString(groupingOf(code), { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 /** A total: "₹1,856.00", or "(-) ₹200.00" for a payment taken off; "$1,200.00" on a dollar invoice. */
-const rupees = (paise: number, symbol = '₹') => `${paise < 0 ? '(-) ' : ''}${symbol}${n2(Math.abs(paise))}`;
+const rupees = (paise: number, symbol = '₹', code?: string | null) => `${paise < 0 ? '(-) ' : ''}${symbol}${n2(Math.abs(paise), code)}`;
 
 /** The sign a currency prints with: ₹, $, €, or the code itself where there is no sign. */
 export function currencySymbol(code: string | null | undefined): string {
@@ -186,7 +206,7 @@ export function currencySymbol(code: string | null | undefined): string {
 }
 
 /** A total in the document's own currency. */
-const money = (m: SheetModel, paise: number) => rupees(paise, currencySymbol(m.currency));
+const money = (m: SheetModel, paise: number) => rupees(paise, currencySymbol(m.currency), m.currency);
 const qtyText = (q: number | null) => (q === null ? '' : q.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 3 }));
 const pct = (v: number) => `${Number.isInteger(v) ? v : v.toFixed(2).replace(/0+$/, '')}%`;
 
@@ -265,11 +285,14 @@ function Seller({ align = 'left', nameClass, light = false }: { align?: 'left' |
     <div className={cn('min-w-0 space-y-[1px]', align === 'right' && 'text-right', align === 'center' && 'text-center')} data-slot="sheet-seller">
       <p className={cn('text-[12.5px] font-bold', nameClass)}>{m.seller.name}</p>
       {m.seller.lines.map((l, i) => <p key={i} style={{ color: light ? undefined : GREY }}>{l}</p>)}
-      {m.seller.gstin && <p style={{ color: light ? undefined : GREY }}>GSTIN {m.seller.gstin}</p>}
+      {m.seller.gstin && <p style={{ color: light ? undefined : GREY }}>{m.taxIdLabel ?? 'GSTIN'} {m.seller.gstin}</p>}
       {m.seller.extra.map((l, i) => <p key={`x${i}`} style={{ color: light ? undefined : GREY }}>{l}</p>)}
     </div>
   );
 }
+
+/** A Canadian GST/HST number (123456789RT0001) is labelled as one; anything else is a GSTIN. */
+const taxIdOf = (n: string) => (/^\d{9}RT\d{4}$/.test(n) ? 'GST/HST No.' : 'GSTIN');
 
 function Party({ p, align = 'left', labelStyle, nameClass, center = false }: {
   p: SheetParty | null; align?: 'left' | 'right'; labelStyle?: CSSProperties; nameClass?: string; center?: boolean;
@@ -280,7 +303,7 @@ function Party({ p, align = 'left', labelStyle, nameClass, center = false }: {
       <p style={{ color: GREY, ...labelStyle }}><L t={p.label} /></p>
       {p.name && <p className={cn('font-semibold', nameClass)}>{p.name}</p>}
       {p.lines.map((l, i) => <p key={i}>{l}</p>)}
-      {p.gstin && <p>GSTIN {p.gstin}</p>}
+      {p.gstin && <p>{taxIdOf(p.gstin)} {p.gstin}</p>}
     </div>
   );
 }
@@ -442,23 +465,23 @@ function Items({ variant }: { variant: TableVariant }) {
                 {qtyText(l.qty)}{l.unit && !m.unitless && <span className="block text-[10px]" style={{ color: GREY }}>{l.unit}</span>}
               </td>
             )}
-            {qty && !grand && <td className="px-2 py-[7px] text-right tabular-nums" style={tdStyle}>{l.ratePaise === null ? '' : n2(l.ratePaise)}</td>}
+            {qty && !grand && <td className="px-2 py-[7px] text-right tabular-nums" style={tdStyle}>{l.ratePaise === null ? '' : n2(l.ratePaise, m.currency)}</td>}
             {discount && <td className="px-2 py-[7px] text-right tabular-nums" style={tdStyle}>{l.discountPct ? pct(l.discountPct) : '0.00'}</td>}
             {!grand && taxGroups.map((g) => (
               <Fragment key={g.label}>
                 <td className="px-2 py-[7px] text-right tabular-nums" style={tdStyle}>{pct(g.rate(l))}</td>
-                <td className="px-2 py-[7px] text-right tabular-nums" style={tdStyle}>{n2(g.amount(l))}</td>
+                <td className="px-2 py-[7px] text-right tabular-nums" style={tdStyle}>{n2(g.amount(l), m.currency)}</td>
               </Fragment>
             ))}
             {grand && grouped && (
               <td className="px-2 py-[7px] text-right tabular-nums" style={tdStyle}>
-                {n2(l.cgstPaise + l.sgstPaise + l.igstPaise)}<span className="block text-[10px]" style={{ color: GREY }}>{pct(l.gstRatePct)}</span>
+                {n2(l.cgstPaise + l.sgstPaise + l.igstPaise, m.currency)}<span className="block text-[10px]" style={{ color: GREY }}>{pct(l.gstRatePct)}</span>
               </td>
             )}
-            {cess && <td className="px-2 py-[7px] text-right tabular-nums" style={tdStyle}>{n2(l.cessPaise)}</td>}
+            {cess && <td className="px-2 py-[7px] text-right tabular-nums" style={tdStyle}>{n2(l.cessPaise, m.currency)}</td>}
             <td className="px-2 py-[7px] text-right tabular-nums" style={tdStyle}>
-              {n2(l.taxablePaise)}
-              {grand && l.qty !== null && l.ratePaise !== null && <span className="block text-[10px]" style={{ color: GREY }}>{qtyText(l.qty)} x {n2(l.ratePaise)}</span>}
+              {n2(l.taxablePaise, m.currency)}
+              {grand && l.qty !== null && l.ratePaise !== null && <span className="block text-[10px]" style={{ color: GREY }}>{qtyText(l.qty)} x {n2(l.ratePaise, m.currency)}</span>}
             </td>
           </tr>
         ))}
@@ -481,7 +504,7 @@ function Totals({ variant = 'standard', className }: { variant?: TotalsVariant; 
         {rows.map(([l, v]) => (
           <tr key={l} style={cell ? { border: cell } : undefined}>
             <td className={cn(pad, 'pr-4 text-right')} style={label}><L t={l} /></td>
-            <td className={cn(pad, 'w-[38%] pr-2 text-right tabular-nums')}>{n2(v)}</td>
+            <td className={cn(pad, 'w-[38%] pr-2 text-right tabular-nums')}>{n2(v, m.currency)}</td>
           </tr>
         ))}
         <tr className="font-bold" style={cell ? { border: cell } : variant === 'basic' ? { borderTop: `2px solid ${accent}` } : undefined}>
@@ -752,7 +775,7 @@ function Spreadsheet() {
             <div className="min-w-0 space-y-[1px]">
               <p className="font-bold">{m.seller.name}</p>
               {m.seller.lines.map((l, i) => <p key={i}>{l}</p>)}
-              {m.seller.gstin && <p>GSTIN {m.seller.gstin}</p>}
+              {m.seller.gstin && <p>{m.taxIdLabel ?? 'GSTIN'} {m.seller.gstin}</p>}
               {m.seller.extra.map((l, i) => <p key={`x${i}`}>{l}</p>)}
             </div>
           </div>
@@ -771,7 +794,7 @@ function Spreadsheet() {
             <div key={i} className="min-w-0 space-y-[1px] p-2" style={i === 0 ? { borderRight: line } : undefined}>
               {p?.name && <p className="font-bold">{p.name}</p>}
               {p?.lines.map((l, j) => <p key={j}>{l}</p>)}
-              {p?.gstin && <p>GSTIN {p.gstin}</p>}
+              {p?.gstin && <p>{taxIdOf(p.gstin)} {p.gstin}</p>}
             </div>
           ))}
         </div>
@@ -866,7 +889,7 @@ function Grand() {
               <div className="space-y-[1px]" data-slot="sheet-bill-to">
                 <p className="text-[16px]">{m.billTo.name}</p>
                 {m.billTo.lines.map((l, i) => <p key={i} style={{ color: GREY }}>{l}</p>)}
-                {m.billTo.gstin && <p style={{ color: GREY }}>GSTIN {m.billTo.gstin}</p>}
+                {m.billTo.gstin && <p style={{ color: GREY }}>{m.taxIdLabel ?? 'GSTIN'} {m.billTo.gstin}</p>}
               </div>
             )}
             <ShipTo />

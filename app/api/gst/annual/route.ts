@@ -4,6 +4,7 @@ import { route, body, query, notFound } from '@/lib/server/http';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import { emptyGstr9Inputs, gstr9, gstr9Inputs, inputsAreEmpty, TABLE15_KEYS } from '@/lib/server/gst/gstr9';
 import { gstr9PortalJson } from '@/lib/server/gst/gstr9-json';
+import { currencySymbol, moneyLocale } from '@/lib/money';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // GSTR-9, the annual return (CGST Act s.44, Rule 80): the return itself, as
@@ -70,7 +71,7 @@ const Inputs = z.object({
   otherPaidPaise: PAISE,
 });
 
-const rs = (paise: number) => `₹${(paise / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const rs = (paise: number) => `${currencySymbol()}${(paise / 100).toLocaleString(moneyLocale().locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 /** Save (or correct) the preparer's rows for a year. */
 export const PUT = route(

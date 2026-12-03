@@ -28,6 +28,9 @@ import type { Trx } from '../db';
 import type { DB } from '../db-types';
 import type { Paise, SupplyType } from '../../types';
 import { computeLineTax, hsnRateOn, sumTax, totalTaxPaise } from '../../tax/gst';
+import { caDefaultRate, caRateOptions, caSplit, OUTSIDE_CANADA } from '../../tax/canada';
+import { taxProfile } from './tax-profile';
+import { provinceProblem } from './canada-supply';
 import { computeTds, parseSections } from '../../tax/tds';
 import { hsnRateHistory, tdsRateOn } from '../tax/rates';
 import { certificateRate } from '../tax/tds-certificates';
@@ -47,6 +50,8 @@ import { findBillDuplicates, guardSupplierInvoice, registerDuplicates } from './
 import { atRate, foreignOf, fyLabelFor } from './sales';
 import { removeLandedCost } from './landed-cost';
 import { bankLineMatched, plain, recordDeletion, reverseForChange, unlinkDocument } from './doc-delete';
+import { homeCurrency } from './tax-profile';
+import { PART_XIII_RATE, partXiiiTax } from '../../tax/canada-t2';
 
 export interface BillLineInput {
   itemId?: number | null;
@@ -153,7 +158,8 @@ export async function createBill(
   opts: { replace?: { id: number; internalNo: string; selfInvoiceNo: string | null } } = {},
 ): Promise<{ id: number; internalNo: string; totalPaise: Paise; journalEntryId: number | null; heldForApproval: boolean; warnings: string[] }> {
   if (!input.lines.length) throw badRequest('A bill needs at least one line.');
-  const fx = foreignOf(input);
+  const home = await homeCurrency(trx, orgId);
+  const fx = foreignOf(input, home);
   let fcSubtotal = 0;
   if (fx) {
     for (const l of input.lines) {
@@ -170,7 +176,7 @@ export async function createBill(
 
   const vendor = await trx
     .selectFrom('contacts')
-    .select(['id', 'display_name', 'state_code', 'gst_treatment', 'gstin', 'pan', 'pan_status', 'tds_section'])
+    .select(['id', 'display_name', 'state_code', 'gst_treatment', 'gstin', 'pan', 'pan_status', 'tds_section', 'ca_nr4_code', 'ca_nr4_rate'])
     .where('id', '=', input.vendorId).where('org_id', '=', orgId).executeTakeFirst();
   if (!vendor) throw notFound('That vendor does not exist.');
   // A supplier's bill number is entered once (bill-duplicates.ts): the second
@@ -186,17 +192,30 @@ export async function createBill(
   // A composition dealer cannot charge GST, so there is no tax on the bill and
   // nothing to claim — treating it as taxable would invent a credit.
   const isComposition = vendor.gst_treatment === 'registered_composition';
-  const supplyType: SupplyType = isComposition
-    ? 'nil_or_exempt'
-    : vendor.state_code === branch.state_code
-      ? 'intra'
-      : 'inter';
+  // A Canadian company buys at its branch's province, at that province's taxes,
+  // from a vendor registered for the GST/HST; a vendor abroad charges none on
+  // the bill and an unregistered one charges none at all (canada-supply.ts).
+  const profile = await taxProfile(trx, orgId);
+  const canadian = profile.country === 'CA';
+  const caAbroad = canadian && (vendor.gst_treatment === 'overseas' || vendor.state_code === OUTSIDE_CANADA);
+  const supplyType: SupplyType = canadian
+    ? (caAbroad ? 'ca_export' : vendor.gst_treatment === 'unregistered' ? 'nil_or_exempt' : 'ca_domestic')
+    : isComposition
+      ? 'nil_or_exempt'
+      : vendor.state_code === branch.state_code
+        ? 'intra'
+        : 'inter';
+  if (supplyType === 'ca_domestic') {
+    const problem = provinceProblem(branch.state_code, 'The branch receiving the bill');
+    if (problem) throw badRequest(problem);
+  }
+  const caAllowed = supplyType === 'ca_domestic' ? new Set(caRateOptions(branch.state_code, input.date).map((o) => o.ratePct)) : null;
 
   const itemIds = input.lines.map((l) => l.itemId).filter((x): x is number => !!x);
   const items = itemIds.length
     ? await trx
         .selectFrom('items')
-        .select(['id', 'name', 'hsn_sac', 'uqc', 'gst_rate_pct', 'purchase_price', 'purchase_account_id'])
+        .select(['id', 'name', 'hsn_sac', 'uqc', 'gst_rate_pct', 'purchase_price', 'purchase_account_id', 'tax_pref', 'pst_exempt'])
         .where('org_id', '=', orgId).where('id', 'in', itemIds).execute()
     : [];
   const itemById = new Map(items.map((i) => [i.id, i]));
@@ -239,9 +258,21 @@ export async function createBill(
     // when the code has dated rates, and the item's own rate otherwise.
     const code = hsnSac ? codeBy.get(hsnSac) : undefined;
     const dated = code?.rates?.length ? hsnRateOn(code, input.date) : null;
-    const gstRatePct = isComposition ? 0 : (l.gstRatePct ?? dated?.gstRatePct
+    let gstRatePct = isComposition ? 0 : (l.gstRatePct ?? dated?.gstRatePct
       ?? (item ? Number(item.gst_rate_pct) : code?.gstRatePct ?? 18));
-    const cessRatePct = isComposition ? 0 : (l.cessRatePct ?? (code ? hsnRateOn(code, input.date).cessRatePct : 0));
+    let cessRatePct = isComposition ? 0 : (l.cessRatePct ?? (code ? hsnRateOn(code, input.date).cessRatePct : 0));
+    if (canadian) {
+      // As a registered vendor in the branch's province charges it: the full
+      // provincial rate on what the PST reaches (lib/tax/canada.ts).
+      cessRatePct = 0;
+      gstRatePct = supplyType !== 'ca_domestic' ? 0 : l.gstRatePct ?? caDefaultRate({
+        province: branch.state_code, date: input.date, taxPref: item?.tax_pref ?? 'taxable', pstExempt: !!item?.pst_exempt,
+        gstRegistered: true, provincialRegistrations: { [branch.state_code]: 'vendor' },
+      });
+      if (caAllowed && !caAllowed.has(gstRatePct)) {
+        throw badRequest(`Line ${idx + 1}: ${gstRatePct}% is not a rate charged in ${branch.state_code}. Choose one of ${[...caAllowed].join('%, ')}%.`);
+      }
+    }
     const { taxable, tax, total } = computeLineTax({
       ratePaise,
       qty: l.qty,
@@ -249,6 +280,8 @@ export async function createBill(
       gstRatePct,
       cessRatePct,
       supplyType,
+      province: branch.state_code,
+      date: input.date,
     });
 
     return {
@@ -272,12 +305,19 @@ export async function createBill(
   const tax = sumTax(computed.map((c) => c.tax));
   const subtotal = tax.taxablePaise;
 
-  const sectionCode = input.tdsSectionOverride ?? parseSections(vendor.tds_section)[0] ?? undefined;
+  // TDS is Indian. A Canadian company instead holds back Part XIII tax from a
+  // non-resident's rent, royalty or fee (migration 142): 25% of the amount, or
+  // the treaty rate on the vendor, under the vendor's NR4 income code.
+  const nr4 = canadian && vendor.ca_nr4_code ? { code: vendor.ca_nr4_code, ratePct: vendor.ca_nr4_rate != null ? Number(vendor.ca_nr4_rate) : PART_XIII_RATE } : null;
+  const sectionCode = canadian ? (nr4 ? `NR4-${nr4.code}` : undefined) : input.tdsSectionOverride ?? parseSections(vendor.tds_section)[0] ?? undefined;
   // A lower-deduction certificate covering this bill sets the rate, while its
   // amount lasts.
-  const lower = await certificateRate(trx, orgId, input.vendorId, sectionCode, input.date, subtotal);
+  const lower = canadian ? { ratePct: undefined } : await certificateRate(trx, orgId, input.vendorId, sectionCode, input.date, subtotal);
   // The rate in force on the bill's own date, from the book's rate table.
-  const tds = computeTds({
+  const tds = canadian ? {
+    applies: !!nr4, ratePct: nr4?.ratePct ?? 0, basePaise: nr4 ? subtotal : 0, tdsPaise: nr4 ? partXiiiTax(subtotal, nr4.ratePct) : 0,
+    reason: nr4 ? `Part XIII tax at ${nr4.ratePct}% (NR4 code ${nr4.code})` : 'No withholding',
+  } : computeTds({
     rate: sectionCode ? await tdsRateOn(trx, orgId, sectionCode, input.date) : null,
     // No PAN means the higher no-PAN rate; the PAN's fourth letter decides
     // whether an individual's lower contractor rate applies. A PAN found
@@ -329,7 +369,7 @@ export async function createBill(
       vendor_id: input.vendorId,
       bill_date: input.date,
       due_date: input.dueDate,
-      place_of_supply: branch.state_code,
+      place_of_supply: caAbroad ? OUTSIDE_CANADA : branch.state_code,
       supply_type: supplyType,
       status,
       is_rcm: input.isRcm ? 1 : 0,
@@ -362,11 +402,11 @@ export async function createBill(
       source_po_id: _po, source_grn_id: _grn, match_status: _ms, match_note: _mn, ...changed
     } = values;
     await trx.updateTable('bills')
-      .set({ ...changed, journal_entry_id: null, currency: 'INR', exchange_rate: '1', fc_subtotal: null, fc_total: null })
+      .set({ ...changed, journal_entry_id: null, currency: home, exchange_rate: '1', fc_subtotal: null, fc_total: null })
       .where('id', '=', opts.replace.id).where('org_id', '=', orgId).execute();
     billId = opts.replace.id;
   } else {
-    billId = Number((await trx.insertInto('bills').values(values).executeTakeFirstOrThrow()).insertId);
+    billId = Number((await trx.insertInto('bills').values({ ...values, currency: home }).executeTakeFirstOrThrow()).insertId);
   }
   // A batch-tracked item names its batch on every purchase.
   const trackedBatches = new Set((await trx.selectFrom('items').select('id').where('org_id', '=', orgId)
@@ -467,7 +507,42 @@ export async function postBill(
 
   // On perpetual inventory a stock line goes to Inventory, not to an expense (stock-ledger.ts).
   const stock = await stockPurchaseAccount(trx, orgId, String(bill.bill_date).slice(0, 10), lines.map((l) => l.item_id));
+  // A Canadian company recovers the GST and HST it pays as input tax credits
+  // when it is registered for the GST/HST, and the QST as input tax refunds
+  // when it is registered for the QST and bought in Quebec. A PST (BC, SK)
+  // or Manitoba's RST is never recovered: it is part of what the purchase cost.
+  const profile = await taxProfile(trx, orgId);
+  const ca = profile.country === 'CA'
+    ? { itc: profile.gstRegistered, itr: profile.gstRegistered && bill.place_of_supply === 'QC' && !!profile.provincialRegistrations.QC }
+    : null;
+  // A lease payment booked against the lease liability (services/leases.ts):
+  // tax that is not claimed back is a cost of the lease, so it goes to rent,
+  // not into the liability as if it repaid some of it.
+  const lineAccounts = [...new Set(lines.map((l) => l.account_id).filter((x): x is number => !!x))];
+  const leaseLiabilities = new Set(lineAccounts.length
+    ? (await trx.selectFrom('accounts').select('id').where('org_id', '=', orgId).where('subtype', '=', 'lease').where('id', 'in', lineAccounts).execute()).map((a) => a.id)
+    : []);
+  const pushCost = (l: { account_id: number | null; description: string | null }, accountId: number, taxable: number, unclaimed: number, itemId: number | null) => {
+    if (unclaimed && l.account_id && leaseLiabilities.has(l.account_id)) {
+      draft.push({ accountId, debit: taxable, description: l.description, itemId });
+      draft.push({ accountId: requireAccount(acc, CODE.RENT), debit: unclaimed, description: 'Sales tax on a lease payment, not claimed back' });
+    } else {
+      draft.push({ accountId, debit: taxable + unclaimed, description: l.description, itemId });
+    }
+  };
   for (const l of lines) {
+    if (ca) {
+      const expenseAccount = stock && l.item_id && stock.items.has(l.item_id) ? stock.accountId : l.account_id ?? requireAccount(acc, CODE.PURCHASES);
+      const itemId = stock && l.item_id && stock.items.has(l.item_id) ? l.item_id : null;
+      const recover = claimable(l) && ca.itc;
+      const gst = p(l.cgst), hst = p(l.igst), prov = p(l.sgst);
+      const provRecovered = recover && ca.itr;
+      pushCost(l, expenseAccount, p(l.taxable), (recover ? 0 : gst + hst) + (provRecovered ? 0 : prov), itemId);
+      if (recover && gst) draft.push({ accountId: requireAccount(acc, CODE.ITC_CGST), debit: gst });
+      if (recover && hst) draft.push({ accountId: requireAccount(acc, CODE.ITC_IGST), debit: hst });
+      if (provRecovered && prov) draft.push({ accountId: requireAccount(acc, CODE.ITC_SGST), debit: prov });
+      continue;
+    }
     const expenseAccount = stock && l.item_id && stock.items.has(l.item_id)
       ? stock.accountId
       : l.account_id ?? requireAccount(acc, CODE.PURCHASES);
@@ -486,21 +561,17 @@ export async function postBill(
       // Blocked credit, composition purchase, or reverse charge: the tax is not
       // recoverable here, so it is part of what the purchase cost. Reverse
       // charge on an eligible line is the exception: its credit is taken below.
-      draft.push({
-        accountId: expenseAccount,
-        debit: p(l.taxable) + (isRcm && claimable(l) ? 0 : lineTax),
-        description: l.description,
-        itemId,
-      });
+      pushCost(l, expenseAccount, p(l.taxable), isRcm && claimable(l) ? 0 : lineTax, itemId);
     }
   }
 
   const tdsPaise = p(bill.tds_amount);
   if (tdsPaise > 0) {
     draft.push({
-      accountId: requireAccount(acc, CODE.TDS_PAYABLE),
+      // Part XIII tax held back from a non-resident (tds_section 'NR4-<code>') has a payable of its own.
+      accountId: requireAccount(acc, bill.tds_section?.startsWith('NR4-') ? CODE.TCS_PAYABLE : CODE.TDS_PAYABLE),
       credit: tdsPaise,
-      description: `TDS ${bill.tds_section ?? ''} withheld`.trim(),
+      description: bill.tds_section?.startsWith('NR4-') ? `Part XIII tax withheld (NR4 code ${bill.tds_section.slice(4)})` : `TDS ${bill.tds_section ?? ''} withheld`.trim(),
     });
   }
 
@@ -644,6 +715,7 @@ export interface CreateExpenseInput {
  *   Dr Expense account   what it cost
  *   Dr Input GST         if the credit is claimable
  *     Cr Bank or card    the money that left
+ *     Cr Part XIII tax   held back from a non-resident (Canada), when any
  *
  * There is no payable in between, which is the whole difference from a bill.
  */
@@ -714,9 +786,38 @@ export async function createExpense(
   if (!branch) throw notFound('That branch does not exist.');
 
   // Expenses are paid where we are, so the tax splits between centre and state.
-  const half = Math.round(taxTotal / 2);
-  const cgst = half;
-  const sgst = taxTotal - half;
+  // In Canada, by the branch's province: GST, HST or GST and PST/QST, with
+  // whatever rounding is left on the provincial or harmonized part.
+  const profile = await taxProfile(trx, orgId);
+  const caProvince = profile.country === 'CA' ? branch.state_code : null;
+  let cgst: number, sgst: number, igst = 0;
+  if (caProvince) {
+    if (rate > 0) {
+      const problem = provinceProblem(caProvince, 'The branch');
+      if (problem) throw badRequest(problem);
+      const options = caRateOptions(caProvince, input.date).map((o) => o.ratePct);
+      if (!options.includes(rate)) throw badRequest(`${rate}% is not a rate charged in ${caProvince}. Choose one of ${options.join('%, ')}%.`);
+    }
+    const split = caSplit(caProvince, input.date, rate);
+    cgst = split.gstPct ? Math.round((taxable * split.gstPct) / 100) : 0;
+    if (split.hstPct) { igst = taxTotal - cgst; sgst = 0; } else { sgst = taxTotal - cgst; }
+  } else {
+    const half = Math.round(taxTotal / 2);
+    cgst = half;
+    sgst = taxTotal - half;
+  }
+
+  // A Canadian company paying a non-resident's rent, royalty or fee holds back
+  // Part XIII tax, as on a bill (migration 153): 25% of the amount before
+  // sales tax, or the treaty rate on the vendor, under its NR4 income code. The
+  // non-resident is paid the rest; the tax is owed to the CRA by the 15th of
+  // the next month and goes on their NR4 slip.
+  let nr4: { code: string; ratePct: number } | null = null;
+  if (caProvince && input.vendorId) {
+    const v = await trx.selectFrom('contacts').select(['ca_nr4_code', 'ca_nr4_rate']).where('id', '=', input.vendorId).where('org_id', '=', orgId).executeTakeFirst();
+    if (v?.ca_nr4_code) nr4 = { code: v.ca_nr4_code, ratePct: v.ca_nr4_rate != null ? Number(v.ca_nr4_rate) : PART_XIII_RATE };
+  }
+  const partXiii = nr4 ? partXiiiTax(taxable, nr4.ratePct) : 0;
 
   const number = opts.replace?.number ?? await allocateOrgNumber(trx, orgId, 'EXP', fyLabelFor(input.date), 'EXP');
 
@@ -734,9 +835,9 @@ export async function createExpense(
       paid_through_bank_account_id: input.paidThroughBankAccountId,
       amount: toSqlFromPaise(taxable),
       gst_rate_pct: rate,
-      cgst: toSqlFromPaise(eligible ? cgst : 0),
-      sgst: toSqlFromPaise(eligible ? sgst : 0),
-      igst: toSqlFromPaise(0),
+      cgst: toSqlFromPaise(eligible || caProvince ? cgst : 0),
+      sgst: toSqlFromPaise(eligible || caProvince ? sgst : 0),
+      igst: toSqlFromPaise(caProvince ? igst : 0),
       total: toSqlFromPaise(input.amountPaise),
       itc_eligibility: itcEligibility,
       is_billable: input.isBillable ? 1 : 0,
@@ -746,6 +847,9 @@ export async function createExpense(
       notes: input.notes ?? null,
       mileage_km: input.mileage ? String(input.mileage.km) : null,
       mileage_rate: input.mileage ? toSqlFromPaise(input.mileage.ratePaise) : null,
+      tds_section: nr4 ? `NR4-${nr4.code}` : null,
+      tds_rate_pct: nr4 ? String(nr4.ratePct) : null,
+      tds_amount: toSqlFromPaise(partXiii),
       status: 'recorded' as const,
       created_by_user_id: userId,
     };
@@ -761,7 +865,16 @@ export async function createExpense(
   const acc = await accountIds(trx, orgId);
   const draft: DraftLine[] = [];
 
-  if (eligible && taxTotal > 0) {
+  if (caProvince) {
+    // GST/HST recovered when registered; the QST when registered for it in
+    // Quebec; a PST or RST is part of the cost (as on a bill, postBill).
+    const recover = eligible && profile.gstRegistered;
+    const provRecovered = recover && caProvince === 'QC' && !!profile.provincialRegistrations.QC;
+    draft.push({ accountId: input.accountId, debit: taxable + (recover ? 0 : cgst + igst) + (provRecovered ? 0 : sgst), description: input.notes ?? expenseAccount.name });
+    if (recover && cgst) draft.push({ accountId: requireAccount(acc, CODE.ITC_CGST), debit: cgst });
+    if (recover && igst) draft.push({ accountId: requireAccount(acc, CODE.ITC_IGST), debit: igst });
+    if (provRecovered && sgst) draft.push({ accountId: requireAccount(acc, CODE.ITC_SGST), debit: sgst });
+  } else if (eligible && taxTotal > 0) {
     draft.push({ accountId: input.accountId, debit: taxable, description: input.notes ?? expenseAccount.name });
     if (cgst) draft.push({ accountId: requireAccount(acc, CODE.ITC_CGST), debit: cgst });
     if (sgst) draft.push({ accountId: requireAccount(acc, CODE.ITC_SGST), debit: sgst });
@@ -776,10 +889,17 @@ export async function createExpense(
 
   draft.push({
     accountId: bank.ledger_account_id,
-    credit: input.amountPaise,
+    credit: input.amountPaise - partXiii,
     contactId: input.vendorId ?? null,
     description: `Paid from ${bank.name}`,
   });
+  if (partXiii > 0) {
+    draft.push({
+      accountId: requireAccount(acc, CODE.TCS_PAYABLE), credit: partXiii, contactId: input.vendorId ?? null,
+      description: `Part XIII tax withheld (NR4 code ${nr4!.code})`,
+    });
+    warnings.push(`Part XIII tax of ${(partXiii / 100).toFixed(2)} held back at ${nr4!.ratePct}% (NR4 code ${nr4!.code}); the non-resident is paid the rest.`);
+  }
 
   const entry = await postEntry(trx, {
     orgId,

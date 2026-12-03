@@ -26,17 +26,25 @@ import { toPaiseFromSql, toSqlFromPaise } from '../money-sql';
 import { allocateNumber } from '../ledger/posting';
 import { badRequest, conflict, forbidden, notFound } from '../http';
 import { makePayment } from './payments';
-import { mayApprove, recordApprovalAction, ruleFor } from './approvals';
+import { mayRejectAt, recordApprovalAction, roleName, ruleFor, takeApprovalStep } from './approvals';
 import { fyLabelFor } from './sales';
 import { seal, unseal } from '../crypto/fields';
 import { plain, recordDeletion, unlinkDocument } from './doc-delete';
 import { BANK_FORMATS, bankUploadFile, readBankReply, type BankFormat, type UploadTransfer } from './bank-upload';
+import { homeCurrency, taxProfile } from './tax-profile';
+import { currencySymbol, moneyLocale } from '../../money';
+import { cpa005File, creditProblem, originatorProblem, readReturns, type Cpa005Originator } from '../../eft/cpa005';
 
 /** RTGS carries ₹2 lakh and above; below that a transfer goes by NEFT. */
 export const RTGS_FROM: Paise = 2_00_000_00;
-const IFSC = /^[A-Z]{4}0[A-Z0-9]{6}$/;
+/**
+ * How a supplier's bank is named: an Indian IFSC, or a Canadian routing number
+ * (0, the 3-digit institution and the 5-digit transit), kept in the same
+ * column (migration 147).
+ */
+const ROUTE = /^([A-Z]{4}0[A-Z0-9]{6}|0\d{8})$/;
 const LIVE = ['draft', 'pending', 'approved'] as const;
-const rupees = (p: Paise) => `₹${(p / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`;
+const rupees = (p: Paise) => `${currencySymbol()}${(p / 100).toLocaleString(moneyLocale().locale, { minimumFractionDigits: 2 })}`;
 const ymd = (v: unknown) => String(v).slice(0, 10);
 
 export interface PayableBill {
@@ -60,7 +68,7 @@ export async function payableBills(ex: Executor, orgId: number, opts: { dueBy?: 
     .select(['b.id', 'b.internal_no', 'b.vendor_invoice_no', 'b.vendor_id', 'b.bill_date', 'b.due_date', 'b.total', 'b.amount_paid',
       'c.display_name', 'c.is_msme', 'c.bank_account_no', 'c.bank_ifsc'])
     .where('b.org_id', '=', orgId).where('b.status', 'in', ['open', 'overdue', 'partially_paid'])
-    .where('b.currency', '=', 'INR').where('b.match_status', '!=', 'exception');
+    .where('b.currency', '=', await homeCurrency(ex, orgId)).where('b.match_status', '!=', 'exception');
   if (opts.dueBy) q = q.where('b.due_date', '<=', opts.dueBy);
   const rows = await q.orderBy('b.due_date').orderBy('b.id').execute();
   const live = rows.length
@@ -75,7 +83,7 @@ export async function payableBills(ex: Executor, orgId: number, opts: { dueBy?: 
       billDate: ymd(r.bill_date), dueDate: ymd(r.due_date),
       balancePaise: toPaiseFromSql(r.total) - toPaiseFromSql(r.amount_paid),
       isMsme: !!r.is_msme,
-      hasBankDetails: !!r.bank_account_no && IFSC.test((r.bank_ifsc ?? '').toUpperCase()),
+      hasBankDetails: !!r.bank_account_no && ROUTE.test((r.bank_ifsc ?? '').toUpperCase()),
       inBatch: inBatch.get(r.id) ?? null,
     }))
     .filter((r) => r.balancePaise > 0);
@@ -87,7 +95,7 @@ async function payable(trx: Trx, orgId: number, billId: number, amountPaise: Pai
     .where('id', '=', billId).where('org_id', '=', orgId).forUpdate().executeTakeFirst();
   if (!b) throw notFound(`Bill ${billId} was not found.`);
   if (!['open', 'overdue', 'partially_paid'].includes(b.status)) throw badRequest(`${b.internal_no} is ${b.status.replace('_', ' ')}; only an open bill is paid.`);
-  if (b.currency !== 'INR') throw badRequest(`${b.internal_no} is in ${b.currency}. A payment abroad is a remittance, not a bulk transfer.`);
+  if (b.currency !== (await homeCurrency(trx, orgId))) throw badRequest(`${b.internal_no} is in ${b.currency}. A payment abroad is a remittance, not a bulk transfer.`);
   if (b.match_status === 'exception') throw badRequest(`${b.internal_no} does not agree with its order or receipt; accept it before paying it.`);
   const balance = toPaiseFromSql(b.total) - toPaiseFromSql(b.amount_paid);
   if (!(amountPaise > 0)) throw badRequest(`Pay something above zero on ${b.internal_no}.`);
@@ -147,8 +155,11 @@ async function freeze(trx: Trx, orgId: number, batchId: number) {
   const lines = await trx.selectFrom('payment_batch_lines as l').innerJoin('contacts as c', 'c.id', 'l.vendor_id')
     .select(['l.id', 'l.bill_id', 'l.amount', 'c.display_name', 'c.bank_account_name', 'c.bank_account_no', 'c.bank_ifsc'])
     .where('l.batch_id', '=', batchId).execute();
-  const missing = [...new Set(lines.filter((l) => !l.bank_account_no || !IFSC.test((l.bank_ifsc ?? '').toUpperCase())).map((l) => l.display_name))];
-  if (missing.length) throw badRequest(`No usable bank account and IFSC for ${missing.join(', ')}. Add them on the supplier before releasing the batch.`);
+  const missing = [...new Set(lines.filter((l) => !l.bank_account_no || !ROUTE.test((l.bank_ifsc ?? '').toUpperCase())).map((l) => l.display_name))];
+  if (missing.length) {
+    const what = (await taxProfile(trx, orgId)).country === 'CA' ? 'account, institution and transit numbers' : 'bank account and IFSC';
+    throw badRequest(`No usable ${what} for ${missing.join(', ')}. Add them on the supplier before releasing the batch.`);
+  }
   for (const l of lines) {
     await payable(trx, orgId, l.bill_id, toPaiseFromSql(l.amount), batchId);
     await trx.updateTable('payment_batch_lines').set({
@@ -180,22 +191,22 @@ export async function approveBatch(trx: Trx, orgId: number, user: { userId: numb
   const b = await load(trx, orgId, id);
   if (b.status !== 'pending') throw conflict(`${b.number} is not waiting for approval.`);
   if (b.created_by_user_id === user.userId) throw forbidden(`You made ${b.number}. Someone else has to release it.`);
-  const rule = await ruleFor(trx, orgId, 'payment_batch', toPaiseFromSql(b.total_amount));
-  if (rule && !mayApprove(user.role, rule.approverRole)) {
-    throw forbidden(`${b.number} needs approval by ${rule.approverRole === 'admin' ? 'an admin' : `an ${rule.approverRole}`}.`);
-  }
+  // The approval matrix (approvals.ts): a step before the last is recorded and the batch keeps waiting.
+  const step = await takeApprovalStep(trx, orgId, user, 'payment_batch', id, toPaiseFromSql(b.total_amount), b.number, note);
+  if (!step.final) return { pending: true as const, step: step.step, of: step.of, nextRole: step.nextRole };
   await freeze(trx, orgId, id);
   await trx.updateTable('payment_batches').set({ status: 'approved', approved_by_user_id: user.userId, approved_at: new Date() }).where('id', '=', id).execute();
-  await recordApprovalAction(trx, orgId, 'payment_batch', id, 'approved', user.userId, note);
+  await recordApprovalAction(trx, orgId, 'payment_batch', id, 'approved', user.userId, step.note);
+  return { pending: false as const, step: step.step, of: step.of, nextRole: null };
 }
 
 export async function rejectBatch(trx: Trx, orgId: number, user: { userId: number; role: RoleName }, id: number, reason: string) {
   const b = await load(trx, orgId, id);
   if (b.status !== 'pending') throw conflict(`${b.number} is not waiting for approval.`);
   if (!reason.trim()) throw badRequest('Say why it is being sent back.');
-  const rule = await ruleFor(trx, orgId, 'payment_batch', toPaiseFromSql(b.total_amount));
-  if (rule && !mayApprove(user.role, rule.approverRole) && b.created_by_user_id !== user.userId) {
-    throw forbidden(`Only ${rule.approverRole === 'admin' ? 'an admin' : `an ${rule.approverRole}`} can send ${b.number} back.`);
+  const needs = await mayRejectAt(trx, orgId, user, 'payment_batch', id, toPaiseFromSql(b.total_amount));
+  if (needs && b.created_by_user_id !== user.userId) {
+    throw forbidden(`Only ${needs} can send ${b.number} back at this step.`);
   }
   await trx.updateTable('payment_batches').set({ status: 'rejected', rejection_reason: reason.trim() }).where('id', '=', id).execute();
   await recordApprovalAction(trx, orgId, 'payment_batch', id, 'rejected', user.userId, reason);
@@ -323,11 +334,13 @@ export async function markBatchPaid(
   const b = await load(trx, orgId, id);
   if (b.status !== 'approved') throw conflict(`${b.number} is ${b.status}; only a released batch is marked paid.`);
   const failed = new Set(opts.failedVendorIds ?? []);
+  const canadian = (await taxProfile(trx, orgId)).country === 'CA';
   const paid = [];
   for (const t of await transfers(trx, id)) {
     if (failed.has(t.vendorId)) continue;
     const payment = await makePayment(trx, orgId, userId, {
-      branchId: b.branch_id, contactId: t.vendorId, date: ymd(b.pay_date), mode: t.amountPaise >= RTGS_FROM ? 'rtgs' : 'neft',
+      // A Canadian EFT is neither NEFT nor RTGS: recorded as a bank transfer.
+      branchId: b.branch_id, contactId: t.vendorId, date: ymd(b.pay_date), mode: canadian ? 'netbanking' : t.amountPaise >= RTGS_FROM ? 'rtgs' : 'neft',
       amountPaise: t.amountPaise, bankAccountId: b.bank_account_id,
       reference: opts.references?.[String(t.vendorId)]?.trim() || b.number,
       allocations: t.bills.map((x) => ({ targetType: 'bill' as const, targetId: x.billId, amountPaise: x.amountPaise })),
@@ -355,7 +368,7 @@ export interface BatchRow {
   approvedBy: string | null;
   rejectionReason: string | null;
   fileDownloadedAt: string | null;
-  transfers: { vendorId: string; vendorName: string; accountNo: string | null; ifsc: string | null; amountPaise: Paise; mode: 'RTGS' | 'NEFT'; paymentNumber: string | null; bills: { billId: string; number: string; vendorInvoiceNo: string; amountPaise: Paise }[];
+  transfers: { vendorId: string; vendorName: string; accountNo: string | null; ifsc: string | null; amountPaise: Paise; mode: 'RTGS' | 'NEFT' | 'EFT'; paymentNumber: string | null; bills: { billId: string; number: string; vendorInvoiceNo: string; amountPaise: Paise }[];
     /** What the bank's reply said (migration 131): pending until it is read. */
     bankStatus: 'pending' | 'paid' | 'failed'; utr: string | null; failureReason: string | null; reference: string }[];
   /** The bank layout the file was made in. */
@@ -375,16 +388,17 @@ export async function listBatches(ex: Executor, orgId: number): Promise<BatchRow
         'l.bill_id', 'b.internal_no', 'b.vendor_invoice_no', 'pay.number as payment_number', 'l.bank_status', 'l.utr', 'l.failure_reason'])
       .where('l.batch_id', 'in', batches.map((b) => b.id)).orderBy('l.id').execute()
     : [];
+  const canadian = (await taxProfile(ex, orgId)).country === 'CA';
   return batches.map((b) => {
     const by = new Map<number, BatchRow['transfers'][number]>();
     for (const l of lines.filter((x) => x.batch_id === b.id)) {
       const t = by.get(l.vendor_id) ?? {
         vendorId: String(l.vendor_id), vendorName: l.display_name, accountNo: unseal(l.account_no ?? l.bank_account_no), ifsc: l.ifsc ?? l.bank_ifsc,
-        amountPaise: 0, mode: 'NEFT' as const, paymentNumber: l.payment_number, bills: [],
+        amountPaise: 0, mode: 'NEFT' as BatchRow['transfers'][number]['mode'], paymentNumber: l.payment_number, bills: [],
         bankStatus: l.bank_status, utr: l.utr, failureReason: l.failure_reason, reference: transferRef(b.number, l.vendor_id),
       };
       t.amountPaise += toPaiseFromSql(l.amount);
-      t.mode = t.amountPaise >= RTGS_FROM ? 'RTGS' : 'NEFT';
+      t.mode = canadian ? 'EFT' : t.amountPaise >= RTGS_FROM ? 'RTGS' : 'NEFT';
       t.bills.push({ billId: String(l.bill_id), number: l.internal_no, vendorInvoiceNo: l.vendor_invoice_no, amountPaise: toPaiseFromSql(l.amount) });
       by.set(l.vendor_id, t);
     }
@@ -409,7 +423,8 @@ function transferRef(batchNumber: string, vendorId: number) { return `${batchNum
  * (services/bank-upload.ts). Remembered on the batch, with when it was first
  * downloaded, so the reply is read in the same terms.
  */
-export async function batchUploadFile(trx: Trx, orgId: number, id: number, format: BankFormat) {
+export async function batchUploadFile(trx: Trx, orgId: number, id: number, format: BankFormat, opts: { test?: boolean; routingLine?: boolean } = {}) {
+  if (format === 'cpa005') return cpa005BatchFile(trx, orgId, id, opts);
   const b = await load(trx, orgId, id);
   if (b.status !== 'approved' && b.status !== 'paid') throw conflict(`${b.number} has not been released; the file is made once it is.`);
   const bank = await trx.selectFrom('bank_accounts').select(['account_number', 'name']).where('id', '=', b.bank_account_id).executeTakeFirstOrThrow();
@@ -421,6 +436,109 @@ export async function batchUploadFile(trx: Trx, orgId: number, id: number, forma
   const file = bankUploadFile(format, { number: b.number, payDate: ymd(b.pay_date), debitAccountNo: bank.account_number ?? '' }, list);
   await trx.updateTable('payment_batches').set({ bank_format: format, ...(b.file_downloaded_at ? {} : { file_downloaded_at: new Date() }) }).where('id', '=', id).execute();
   return { ...file, number: b.number, bankName: bank.name, debitAccountMissing: !bank.account_number, transfers: list.length, format: BANK_FORMATS.find((f) => f.id === format)! };
+}
+
+// ── Canadian EFT (migration 147) ──────────────────────────────────────────────
+
+export interface EftSettings {
+  clientNumber: string; processingCentre: string; shortName: string; longName: string; transactionCode: string;
+  /** The last file creation number used; the next file takes the one after. */
+  lastFileNumber: number;
+  currency: string;
+}
+
+/** The CPA-005 originator settings the bank gave for a paying account. */
+export async function eftSettings(ex: Executor, orgId: number, bankAccountId: number): Promise<EftSettings & { bankName: string }> {
+  const a = await ex.selectFrom('bank_accounts')
+    .select(['name', 'currency', 'eft_client_number', 'eft_processing_centre', 'eft_short_name', 'eft_long_name', 'eft_transaction_code', 'eft_file_number'])
+    .where('id', '=', bankAccountId).where('org_id', '=', orgId).executeTakeFirst();
+  if (!a) throw notFound('That bank account was not found.');
+  return {
+    bankName: a.name, clientNumber: a.eft_client_number ?? '', processingCentre: a.eft_processing_centre ?? '', shortName: a.eft_short_name ?? '',
+    longName: a.eft_long_name ?? '', transactionCode: a.eft_transaction_code ?? '460', lastFileNumber: Number(a.eft_file_number ?? 0), currency: a.currency,
+  };
+}
+
+export async function setEftSettings(trx: Trx, orgId: number, bankAccountId: number, input: Omit<EftSettings, 'currency' | 'lastFileNumber'> & { lastFileNumber?: number }) {
+  const problem = originatorProblem({ ...input, currency: 'CAD' });
+  if (problem) throw badRequest(problem);
+  if (input.lastFileNumber !== undefined && !(Number.isInteger(input.lastFileNumber) && input.lastFileNumber >= 0 && input.lastFileNumber <= 9999)) {
+    throw badRequest('The last file creation number used is 0 to 9999.');
+  }
+  const r = await trx.updateTable('bank_accounts').set({
+    eft_client_number: input.clientNumber.trim().slice(0, 10), eft_processing_centre: input.processingCentre, eft_short_name: input.shortName.trim().slice(0, 15),
+    eft_long_name: input.longName.trim().slice(0, 30), eft_transaction_code: input.transactionCode,
+    ...(input.lastFileNumber !== undefined ? { eft_file_number: input.lastFileNumber } : {}),
+  }).where('id', '=', bankAccountId).where('org_id', '=', orgId).executeTakeFirst();
+  if (!Number(r.numUpdatedRows)) throw notFound('That bank account was not found.');
+  return eftSettings(trx, orgId, bankAccountId);
+}
+
+/**
+ * A released batch as a CPA-005 credit file (lib/eft/cpa005.ts). The batch
+ * takes the paying account's next file creation number the first time and
+ * keeps it, so a second download is the same file and the bank can tell it is
+ * a repeat. A test file is marked TEST and uses no number.
+ */
+async function cpa005BatchFile(trx: Trx, orgId: number, id: number, opts: { test?: boolean; routingLine?: boolean }) {
+  const b = await load(trx, orgId, id);
+  if (b.status !== 'approved' && b.status !== 'paid') throw conflict(`${b.number} has not been released; the file is made once it is.`);
+  const s = await eftSettings(trx, orgId, b.bank_account_id);
+  const originator: Cpa005Originator = {
+    clientNumber: s.clientNumber, processingCentre: s.processingCentre, shortName: s.shortName, longName: s.longName, transactionCode: s.transactionCode,
+    currency: s.currency === 'USD' ? 'USD' : 'CAD',
+  };
+  const problem = originatorProblem(originator);
+  if (problem) throw badRequest(`${s.bankName} has no CPA-005 settings yet: ${problem} Enter them under "EFT settings" on this screen.`);
+  const list = await transfers(trx, id);
+  const credits = list.map((t) => ({
+    amountCents: t.amountPaise, payDate: ymd(b.pay_date), routing: t.ifsc, account: t.accountNo, payeeName: t.beneficiary,
+    customerNumber: transferRef(b.number, t.vendorId).slice(0, 19), sundry: t.bills.map((x) => x.number).join(' ').slice(0, 15),
+  }));
+  const bad = credits.map((c) => [c.payeeName, creditProblem(c)] as const).filter(([, p]) => p);
+  if (bad.length) throw badRequest(`Not a CPA-005 file yet: ${bad.map(([n, p]) => `${n} ${p}`).join('; ')}. Correct it on the supplier (Bank details).`);
+  let fileNumber = b.eft_file_number ?? 0;
+  if (!opts.test && !fileNumber) {
+    fileNumber = (s.lastFileNumber % 9999) + 1;
+    await trx.updateTable('bank_accounts').set({ eft_file_number: fileNumber }).where('id', '=', b.bank_account_id).execute();
+    await trx.updateTable('payment_batches').set({ eft_file_number: fileNumber }).where('id', '=', id).execute();
+  }
+  const created = new Date().toISOString().slice(0, 10);
+  const file = cpa005File(originator, { fileNumber, created, test: opts.test, routingLine: opts.routingLine }, credits);
+  await trx.updateTable('payment_batches').set({ bank_format: 'cpa005', ...(b.file_downloaded_at || opts.test ? {} : { file_downloaded_at: new Date() }) }).where('id', '=', id).execute();
+  const safe = b.number.replace(/[^A-Za-z0-9-]/g, '-');
+  return {
+    fileName: `${safe}-cpa005${opts.test ? '-TEST' : `-${String(fileNumber).padStart(4, '0')}`}.txt`, text: file.text, mime: 'text/plain',
+    number: b.number, bankName: s.bankName, debitAccountMissing: false, transfers: list.length, fileNumber: opts.test ? null : fileNumber,
+    format: BANK_FORMATS.find((f) => f.id === 'cpa005')!,
+  };
+}
+
+/**
+ * A CPA-005 returns file read as a bank reply (applyBankReply): each transfer
+ * the bank returned (an E record, matched by our reference or by account and
+ * amount) failed with the bank's reason; every other transfer was paid. Any
+ * return that matches no transfer is reported, not guessed at.
+ */
+export async function cpa005ReplyGrid(trx: Trx, orgId: number, id: number, text: string): Promise<unknown[][]> {
+  const b = await load(trx, orgId, id);
+  const r = readReturns(text);
+  if (r.problem) throw badRequest(r.problem);
+  const list = await transfers(trx, id);
+  const returnedItems = r.items.filter((x) => x.returned || x.type === 'E');
+  const failed = new Map<number, string>();
+  const strays: string[] = [];
+  for (const item of returnedItems) {
+    const t = list.find((x) => item.crossReference && transferRef(b.number, x.vendorId).slice(0, 19) === item.crossReference)
+      ?? list.find((x) => x.accountNo.replace(/\s/g, '') === item.account && x.amountPaise === item.amountCents);
+    if (t) failed.set(t.vendorId, item.reason ?? 'Returned by the bank');
+    else strays.push(`${item.payeeName || item.account} ${(item.amountCents / 100).toFixed(2)}`);
+  }
+  if (strays.length) throw badRequest(`The returns file has items that are not in ${b.number}: ${strays.join('; ')}. Is it the right batch?`);
+  return [
+    ['Customer Ref', 'Beneficiary Account No', 'Amount', 'Status', 'Reason'],
+    ...list.map((t) => [transferRef(b.number, t.vendorId), t.accountNo, t.amountPaise / 100, failed.has(t.vendorId) ? 'Returned' : 'Paid', failed.get(t.vendorId) ?? '']),
+  ];
 }
 
 /**
@@ -445,7 +563,7 @@ export async function applyBankReply(trx: Trx, orgId: number, userId: number | n
     if (!t) { unmatched.push({ row: line.row, why: `matches no transfer of ${b.number}${line.reference ? ` (reference ${line.reference})` : ''}` }); continue; }
     if (line.status === 'unknown') { unmatched.push({ row: line.row, why: 'its status says neither paid nor failed' }); continue; }
     if (line.amountPaise !== null && line.amountPaise !== t.amountPaise) {
-      unmatched.push({ row: line.row, why: `the bank's amount ₹${(line.amountPaise / 100).toFixed(2)} is not the transfer's ₹${(t.amountPaise / 100).toFixed(2)}` });
+      unmatched.push({ row: line.row, why: `the bank's amount ${currencySymbol()}${(line.amountPaise / 100).toFixed(2)} is not the transfer's ${currencySymbol()}${(t.amountPaise / 100).toFixed(2)}` });
       continue;
     }
     result.set(t.vendorId, { status: line.status, utr: line.utr, reason: line.reason });

@@ -27,16 +27,16 @@ export const WORKFLOW_EVENTS = [
 ] as const;
 export type WorkflowEvent = (typeof WORKFLOW_EVENTS)[number];
 
-/** The fields a condition can test, by kind of record. Amounts are in rupees. */
+/** The fields a condition can test, by kind of record. Amounts are in the company's own currency. */
 export const WORKFLOW_FIELDS: Record<string, { key: string; label: string; type: 'number' | 'text' }[]> = {
-  invoice: [{ key: 'total', label: 'Total (₹)', type: 'number' }, { key: 'balance', label: 'Balance (₹)', type: 'number' }, { key: 'customer', label: 'Customer', type: 'text' }, { key: 'state', label: 'Place of supply (state code)', type: 'text' }, { key: 'kind', label: 'Kind (invoice, debit_note)', type: 'text' }],
-  bill: [{ key: 'total', label: 'Total (₹)', type: 'number' }, { key: 'vendor', label: 'Vendor', type: 'text' }, { key: 'msme', label: 'MSME vendor (yes/no)', type: 'text' }],
-  payment: [{ key: 'amount', label: 'Amount (₹)', type: 'number' }, { key: 'mode', label: 'Mode (cash, upi …)', type: 'text' }, { key: 'kind', label: 'Received or made', type: 'text' }, { key: 'party', label: 'Party', type: 'text' }],
-  expense: [{ key: 'total', label: 'Total (₹)', type: 'number' }, { key: 'account', label: 'Account', type: 'text' }],
-  estimate: [{ key: 'total', label: 'Total (₹)', type: 'number' }, { key: 'customer', label: 'Customer', type: 'text' }],
-  sales_order: [{ key: 'total', label: 'Total (₹)', type: 'number' }, { key: 'customer', label: 'Customer', type: 'text' }],
-  purchase_order: [{ key: 'total', label: 'Total (₹)', type: 'number' }, { key: 'vendor', label: 'Vendor', type: 'text' }],
-  credit_note: [{ key: 'total', label: 'Total (₹)', type: 'number' }, { key: 'customer', label: 'Customer', type: 'text' }],
+  invoice: [{ key: 'total', label: 'Total', type: 'number' }, { key: 'balance', label: 'Balance', type: 'number' }, { key: 'customer', label: 'Customer', type: 'text' }, { key: 'state', label: 'Place of supply (state code)', type: 'text' }, { key: 'kind', label: 'Kind (invoice, debit_note)', type: 'text' }],
+  bill: [{ key: 'total', label: 'Total', type: 'number' }, { key: 'vendor', label: 'Vendor', type: 'text' }, { key: 'msme', label: 'MSME vendor (yes/no)', type: 'text' }],
+  payment: [{ key: 'amount', label: 'Amount', type: 'number' }, { key: 'mode', label: 'Mode (cash, upi …)', type: 'text' }, { key: 'kind', label: 'Received or made', type: 'text' }, { key: 'party', label: 'Party', type: 'text' }],
+  expense: [{ key: 'total', label: 'Total', type: 'number' }, { key: 'account', label: 'Account', type: 'text' }],
+  estimate: [{ key: 'total', label: 'Total', type: 'number' }, { key: 'customer', label: 'Customer', type: 'text' }],
+  sales_order: [{ key: 'total', label: 'Total', type: 'number' }, { key: 'customer', label: 'Customer', type: 'text' }],
+  purchase_order: [{ key: 'total', label: 'Total', type: 'number' }, { key: 'vendor', label: 'Vendor', type: 'text' }],
+  credit_note: [{ key: 'total', label: 'Total', type: 'number' }, { key: 'customer', label: 'Customer', type: 'text' }],
   contact: [{ key: 'name', label: 'Name', type: 'text' }, { key: 'kind', label: 'Customer or vendor', type: 'text' }, { key: 'state', label: 'State code', type: 'text' }],
 };
 

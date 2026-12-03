@@ -18,6 +18,7 @@ import { AsyncPage } from '@/components/shared/async-state';
 import { api, type PeriodCloseResponse } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
 import { usePermission } from '@/lib/store/hooks';
+import { currencySymbol, moneyLocale } from '@/lib/money';
 
 interface YearRow {
   fyStart: number; label: string; from: string; to: string; status: 'open' | 'closed' | 'current';
@@ -98,7 +99,7 @@ function CloseDialog({ year, onClose, onDone }: { year: YearRow | null; onClose:
     setBusy(true);
     try {
       const r = await api.post<{ netProfitPaise: number }>('/api/year-end', { action: 'close', fy: year.fyStart, overrideReason: blockers.length ? reason : null });
-      toast.success(`FY ${year.label} closed`, { description: `Profit for the year ₹${(r.netProfitPaise / 100).toLocaleString('en-IN')}. Every module is locked to ${year.to}.` });
+      toast.success(`FY ${year.label} closed`, { description: `Profit for the year ${currencySymbol()}${(r.netProfitPaise / 100).toLocaleString(moneyLocale().locale)}. Every module is locked to ${year.to}.` });
       setReason('');
       onDone();
     } catch (e) {

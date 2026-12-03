@@ -22,6 +22,7 @@ import { hasPermission } from '../../rbac';
 import type { RoleName } from '../../types';
 import { toPaiseFromSql } from '../money-sql';
 import { istDate } from './time';
+import { currencySymbol, moneyLocale } from '../../money';
 
 export interface Flag {
   id: string;
@@ -36,7 +37,7 @@ export interface Flag {
   ask: string;
 }
 
-const rupees = (paise: number) => `₹${(paise / 100).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
+const rupees = (paise: number) => `${currencySymbol()}${(paise / 100).toLocaleString(moneyLocale().locale, { maximumFractionDigits: 0 })}`;
 
 export async function detectFlags(ex: Executor, orgId: number, role: RoleName): Promise<Flag[]> {
   const today = istDate();

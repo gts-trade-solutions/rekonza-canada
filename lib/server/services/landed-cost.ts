@@ -27,14 +27,37 @@ import { postEntry, reverseEntry } from '../ledger/posting';
 import { accountIds, CODE, requireAccount } from '../ledger/chart-of-accounts';
 import { perpetualOn } from './stock-ledger';
 import { assertOwned, ownedBy } from '../own-records';
+import { currencySymbol, moneyLocale } from '../../money';
+import { taxProfile } from './tax-profile';
 
 export type LandedMethod = 'quantity' | 'value' | 'manual';
 const p = toPaiseFromSql;
 const day = (v: unknown) => String(v).slice(0, 10);
 
-/** What a charge line can give: its cost (taxable, and tax that cannot be claimed). */
-const chargeCost = (l: { taxable: string; cgst: string; sgst: string; igst: string; cess: string; itc_eligibility: string | null }, rcm: boolean) =>
-  p(l.taxable) + (l.itc_eligibility !== 'eligible' && l.itc_eligibility !== 'capital_goods' && !rcm ? p(l.cgst) + p(l.sgst) + p(l.igst) + p(l.cess) : 0);
+/** A Canadian company's recoveries (migration 140): the GST/HST when registered, the QST when registered in Quebec. */
+type CaRecovery = { gstRegistered: boolean; qcRegistered: boolean } | null;
+async function caRecovery(ex: Executor, orgId: number): Promise<CaRecovery> {
+  const t = await taxProfile(ex, orgId);
+  return t.country === 'CA' ? { gstRegistered: t.gstRegistered, qcRegistered: !!t.provincialRegistrations.QC } : null;
+}
+
+/**
+ * What a charge line can give: its cost (taxable, and tax that cannot be
+ * claimed). A Canadian bill's PST or RST is always cost, its QST unless
+ * registered for it in Quebec, as postBill posted them (services/purchases.ts).
+ */
+const chargeCost = (
+  l: { taxable: string; cgst: string; sgst: string; igst: string; cess: string; itc_eligibility: string | null; place_of_supply?: string | null },
+  rcm: boolean, ca: CaRecovery = null,
+) => {
+  const claimable = l.itc_eligibility === 'eligible' || l.itc_eligibility === 'capital_goods';
+  if (ca) {
+    const recover = claimable && ca.gstRegistered;
+    const prov = recover && l.place_of_supply === 'QC' && ca.qcRegistered;
+    return p(l.taxable) + (recover ? 0 : p(l.cgst) + p(l.igst)) + (prov ? 0 : p(l.sgst));
+  }
+  return p(l.taxable) + (!claimable && !rcm ? p(l.cgst) + p(l.sgst) + p(l.igst) + p(l.cess) : 0);
+};
 
 /** Charges with something left to spread: lines with no item on bills that stand. */
 export async function chargeLines(ex: Executor, orgId: number) {
@@ -42,15 +65,16 @@ export async function chargeLines(ex: Executor, orgId: number) {
   // they recorded (own-records.ts).
   const rows = await ownedBy(ex.selectFrom('bill_lines as l').innerJoin('bills as b', 'b.id', 'l.bill_id').innerJoin('contacts as c', 'c.id', 'b.vendor_id')
     .leftJoin('accounts as a', 'a.id', 'l.account_id'), 'b.created_by_user_id')
-    .select(['l.id', 'l.bill_id', 'l.description', 'l.taxable', 'l.cgst', 'l.sgst', 'l.igst', 'l.cess', 'l.itc_eligibility',
+    .select(['l.id', 'l.bill_id', 'l.description', 'l.taxable', 'l.cgst', 'l.sgst', 'l.igst', 'l.cess', 'l.itc_eligibility', 'b.place_of_supply',
       'b.vendor_invoice_no', 'b.internal_no', 'b.bill_date', 'b.is_rcm', 'c.display_name', 'a.name as account_name', 'a.code as account_code'])
     .where('b.org_id', '=', orgId).where('b.status', 'not in', ['draft', 'void']).where('l.item_id', 'is', null)
     .orderBy('b.bill_date', 'desc').limit(300).execute();
   const used = await allocatedByCharge(ex, orgId, rows.map((r) => r.id));
+  const ca = await caRecovery(ex, orgId);
   return rows
     .filter((r) => r.account_code !== CODE.INVENTORY)
     .map((r) => {
-      const cost = chargeCost(r, !!r.is_rcm);
+      const cost = chargeCost(r, !!r.is_rcm, ca);
       const allocated = used.get(r.id) ?? 0;
       return {
         lineId: String(r.id), billId: String(r.bill_id), bill: r.vendor_invoice_no || r.internal_no, vendor: r.display_name,
@@ -130,7 +154,7 @@ export async function allocateLandedCost(trx: Trx, orgId: number, userId: number
   const charge = await trx.selectFrom('bill_lines as l').innerJoin('bills as b', 'b.id', 'l.bill_id')
     .leftJoin('accounts as a', 'a.id', 'l.account_id')
     .select(['l.id', 'l.bill_id', 'l.item_id', 'l.account_id', 'l.taxable', 'l.cgst', 'l.sgst', 'l.igst', 'l.cess', 'l.itc_eligibility', 'l.description',
-      'b.status', 'b.bill_date', 'b.branch_id', 'b.is_rcm', 'b.vendor_invoice_no', 'b.internal_no', 'a.code as account_code', 'b.created_by_user_id'])
+      'b.place_of_supply', 'b.status', 'b.bill_date', 'b.branch_id', 'b.is_rcm', 'b.vendor_invoice_no', 'b.internal_no', 'a.code as account_code', 'b.created_by_user_id'])
     .where('l.id', '=', input.chargeLineId).where('b.org_id', '=', orgId).forUpdate().executeTakeFirst();
   if (!charge) throw notFound('That charge does not exist.');
   // Both bills must be the person's own when they see only their own (own-records.ts).
@@ -146,7 +170,7 @@ export async function allocateLandedCost(trx: Trx, orgId: number, userId: number
   const goods = await goodsLines(trx, orgId, input.goodsBillId);
   if (!goods.length) throw badRequest('That bill has no stock items to carry a landed cost.');
 
-  const cost = chargeCost(charge, !!charge.is_rcm);
+  const cost = chargeCost(charge, !!charge.is_rcm, await caRecovery(trx, orgId));
   const already = (await allocatedByCharge(trx, orgId, [charge.id])).get(charge.id) ?? 0;
   const left = cost - already;
   if (left <= 0) throw conflict('All of that charge has been spread already.');
@@ -166,7 +190,7 @@ export async function allocateLandedCost(trx: Trx, orgId: number, userId: number
     parts = goods.map((g, i) => ({ lineId: Number(g.lineId), amountPaise: split[i] })).filter((x) => x.amountPaise > 0);
   }
   const total = parts.reduce((t, x) => t + x.amountPaise, 0);
-  if (total > left) throw badRequest(`Only ₹${(left / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })} of that charge is left to spread.`);
+  if (total > left) throw badRequest(`Only ${currencySymbol()}${(left / 100).toLocaleString(moneyLocale().locale, { minimumFractionDigits: 2 })} of that charge is left to spread.`);
 
   const allocatedOn = day(charge.bill_date);
   const inserted = await trx.insertInto('landed_costs').values({

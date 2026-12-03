@@ -30,6 +30,7 @@ import { gstr1Build, type Gstr1DocEntry } from './gstr1-json';
 import { gstr1Amendments, type Gstr1Amendment } from './gstr1-amendments';
 import { legalMinimumDigits } from '../../tax/hsn';
 import { CODE } from '../ledger/chart-of-accounts';
+import { currencySymbol, moneyLocale } from '../../money';
 
 const p = toPaiseFromSql;
 const fromRupees = (n: unknown) => Math.round(Number(n ?? 0) * 100);
@@ -312,7 +313,7 @@ export async function gstr1Report(ex: Executor, orgId: number, month: string): P
   if (noCode.length && !issues.some((x) => /no HSN/i.test(x.message))) {
     issues.push({
       level: 'error',
-      message: `${noCode.length} line group(s) in table 12 have no HSN or SAC code (₹${(noCode.reduce((t, h) => t + h.taxablePaise, 0) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })} taxable): a free-text line on an invoice or credit note. Give those lines the HSN of the goods or the SAC of the service (a price cut on goods takes the goods' HSN); the portal refuses a summary row without one.`,
+      message: `${noCode.length} line group(s) in table 12 have no HSN or SAC code (${currencySymbol()}${(noCode.reduce((t, h) => t + h.taxablePaise, 0) / 100).toLocaleString(moneyLocale().locale, { minimumFractionDigits: 2 })} taxable): a free-text line on an invoice or credit note. Give those lines the HSN of the goods or the SAC of the service (a price cut on goods takes the goods' HSN); the portal refuses a summary row without one.`,
     });
   }
   const short = [...hsnB2b, ...hsnB2c].filter((h) => h.short && h.code && h.code !== 'UNCLASSIFIED');

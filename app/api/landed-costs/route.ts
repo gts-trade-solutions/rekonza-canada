@@ -4,6 +4,7 @@ import { route, body, query, asId } from '@/lib/server/http';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import { assertDecidable } from '@/lib/server/services/approvals';
 import { allocateLandedCost, chargeLines, goodsLines, listLandedCosts, removeLandedCost } from '@/lib/server/services/landed-cost';
+import { currencySymbol, moneyLocale } from '@/lib/money';
 
 // Landed cost on a bill's goods (services/landed-cost.ts): what it carries,
 // the charges with something left to spread, and spreading or taking one off.
@@ -38,14 +39,14 @@ export const POST = route(
         const r = await removeLandedCost(trx, orgId, user.userId, input.id);
         await logAudit({
           trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'update', targetType: 'bill', targetId: r.goodsBillId,
-          detail: `Landed cost of ₹${(r.amountPaise / 100).toLocaleString('en-IN')} taken off its goods`, ...auditMeta(req),
+          detail: `Landed cost of ${currencySymbol()}${(r.amountPaise / 100).toLocaleString(moneyLocale().locale)} taken off its goods`, ...auditMeta(req),
         });
         return { removed: true };
       }
       const r = await allocateLandedCost(trx, orgId, user.userId, input);
       await logAudit({
         trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'update', targetType: 'bill', targetId: input.goodsBillId,
-        detail: `Landed cost of ₹${(r.totalPaise / 100).toLocaleString('en-IN')} spread over its goods by ${input.method}`, ...auditMeta(req),
+        detail: `Landed cost of ${currencySymbol()}${(r.totalPaise / 100).toLocaleString(moneyLocale().locale)} spread over its goods by ${input.method}`, ...auditMeta(req),
       });
       return { id: asId(r.id), totalPaise: r.totalPaise, posted: !!r.journalEntryId };
     });

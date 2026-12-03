@@ -35,6 +35,7 @@ import { api } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
 import { usePermission } from '@/lib/store/hooks';
 import { EsiTab, Form24QTab, LwfTab, PfTab, PtTab, TdsTab } from '@/components/payroll/statutory-reports';
+import { currencySymbol } from '@/lib/money';
 
 type Component = 'pf' | 'esi' | 'pt' | 'lwf';
 interface Line {
@@ -210,7 +211,7 @@ export default function StatutoryRegistersPage() {
                     <Button size="sm" variant="outline" className="gap-1.5" onClick={() => downloadCsv('statutory-dues.csv', [
                       ['Month', 'Dues', 'Due date', 'Due', 'Paid', 'Left to pay', 'Payments'],
                       ...dues.map((x) => [monthName(x.month), LABEL[x.component], x.dueDate ?? '', r2(x.duePaise), r2(x.paidPaise), r2(x.balancePaise),
-                        x.payments.map((p) => `${p.paidOn} ₹${r2(p.amountPaise)}${p.reference ? ` ${p.reference}` : ''}`).join('; ')]),
+                        x.payments.map((p) => `${p.paidOn} ${currencySymbol()}${r2(p.amountPaise)}${p.reference ? ` ${p.reference}` : ''}`).join('; ')]),
                     ])}><Download className="size-3.5" /> Export</Button>
                   </div>
                   <table className="w-full text-sm" data-slot="statutory-dues">

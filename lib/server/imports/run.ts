@@ -38,6 +38,9 @@ import { sql } from 'kysely';
 import { contactProblems, itemProblems, unitProblem, type FieldProblem } from '../../validation/masters';
 import { checkHsnCode, type HsnDigits } from '../../tax/hsn';
 import { getPolicies } from '../services/org-settings';
+import { homeCurrency, isCanadian } from '../services/tax-profile';
+import { OUTSIDE_CANADA, PROVINCES, isProvince } from '../../tax/canada';
+import { currencySymbol, moneyLocale } from '../../money';
 
 export type Row = Record<string, unknown>;
 
@@ -169,9 +172,27 @@ function state(v: unknown): string | null {
   return STATE_BY_NAME.get(s.toLowerCase().replace(/[^a-z]/g, '').replace(/^the/, '')) ?? fail(`"${s}" is not a state name GST uses.`, 'State', s);
 }
 
-function gstRate(v: unknown): number | null {
+// A Canadian company's party (migration 140): its province by its letters (ON)
+// or name (Ontario), or Outside Canada.
+const PROVINCE_BY_NAME = new Map(PROVINCES.map((p) => [p.name.toLowerCase().replace(/[^a-z]/g, ''), p.code as string]));
+function province(v: unknown): string | null {
+  const s = str(v);
+  if (!s) return null;
+  if (isProvince(s.toUpperCase())) return s.toUpperCase();
+  if (/^(outside\s*canada|abroad|foreign|96)$/i.test(s)) return OUTSIDE_CANADA;
+  return PROVINCE_BY_NAME.get(s.toLowerCase().replace(/[^a-z]/g, ''))
+    ?? fail(`"${s}" is not a Canadian province or territory (ON, QC, BC …, or Outside Canada).`, 'Province', s);
+}
+
+function gstRate(v: unknown, canadian = false): number | null {
   const n = num(v, 'GST rate');
   if (n === null) return null;
+  // A Canadian rate is the province's combined one (13 in Ontario, 14.975 in
+  // Quebec); whether the province charges it is checked as the document is made.
+  if (canadian) {
+    if (n < 0 || n > 15) fail(`${n}% is not a Canadian sales tax rate (GST/HST, with any PST/QST, is 0% to 15%).`, 'Tax rate', v);
+    return n;
+  }
   if (!(GST_RATES as readonly number[]).includes(n)) fail(`${n}% is not a GST rate (${GST_RATES.join(', ')}).`, 'GST rate', v);
   return n;
 }
@@ -179,7 +200,7 @@ function gstRate(v: unknown): number | null {
 // ── Lookups shared by the handlers ───────────────────────────────────────────
 
 async function lookups(trx: Trx, orgId: number) {
-  const [contacts, items, accounts, hsn, banks, home, policies] = await Promise.all([
+  const [contacts, items, accounts, hsn, banks, home, policies, canadian] = await Promise.all([
     trx.selectFrom('contacts').select(['id', 'display_name', 'kind']).where('org_id', '=', orgId).execute(),
     trx.selectFrom('items').select(['id', 'name', 'sku']).where('org_id', '=', orgId).execute(),
     trx.selectFrom('accounts').select(['id', 'code', 'name']).where('org_id', '=', orgId).execute(),
@@ -188,9 +209,12 @@ async function lookups(trx: Trx, orgId: number) {
     // The head office's state: where a party with no address on record is taken to be.
     trx.selectFrom('branches').select('state_code').where('org_id', '=', orgId).orderBy('is_primary', 'desc').orderBy('id').executeTakeFirst(),
     getPolicies(trx, orgId),
+    isCanadian(trx, orgId),
   ]);
   const key = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
   return {
+    /** A Canadian company (migration 140): provinces, GST/HST numbers, no HSN, the provinces' rates. */
+    canadian,
     contacts: new Map(contacts.map((c) => [key(c.display_name), c])),
     items: new Map(items.flatMap((i) => [[key(i.name), i] as const, ...(i.sku ? [[key(i.sku), i] as const] : [])])),
     accounts: new Map(accounts.map((a) => [a.code, a])),
@@ -265,17 +289,31 @@ const contacts: Handler = async (trx, ctx, l, r) => {
     duplicate(`"${name}" is already in your books.`, 'Name', name);
   }
   const gstin = opt(r.gstin)?.toUpperCase() ?? null;
-  // No state and no GSTIN: an unregistered party with no address on record is in
-  // the supplier's own state (IGST Act s.10(1)(d) and s.12(2)(b)), as Zoho assumes too.
-  const st = state(r.state) ?? (gstin ? gstin.slice(0, 2) : null) ?? l.homeState ?? fail('Give the state, or a GSTIN.', 'State', '');
-  const pan = opt(r.pan)?.toUpperCase() ?? (gstin && /^\d{2}[A-Z]{5}\d{4}[A-Z]/.test(gstin) ? gstin.slice(2, 12) : null);
-  // Exactly the form's rules (app/api/contacts uses the same function): GSTIN
-  // shape and check digit, its state against the state given, PAN, email,
-  // phone and PIN code.
-  failAll(contactProblems({
-    gstin, pan, gstTreatment: gstin ? 'registered' : 'unregistered', stateCode: st, country: 'IN',
-    email: opt(r.email), phone: opt(r.phone), pincode: opt(r.pincode),
-  }));
+  // A Canadian company's party (migration 140): the GSTIN column holds its
+  // GST/HST number, the state its province; one outside Canada is overseas.
+  // As the contact form checks them (lib/validation/masters.ts).
+  let st: string;
+  let pan: string | null;
+  let treatment: string;
+  if (l.canadian) {
+    st = province(r.state) ?? l.homeState ?? fail('Give the province (ON, QC, BC …), or Outside Canada.', 'Province', '');
+    pan = null;
+    treatment = st === OUTSIDE_CANADA ? 'overseas' : gstin ? 'registered' : 'unregistered';
+    failAll(contactProblems({ gstin, gstTreatment: treatment, stateCode: st, email: opt(r.email), phone: opt(r.phone), pincode: opt(r.pincode) }, { canadian: true }));
+  } else {
+    // No state and no GSTIN: an unregistered party with no address on record is in
+    // the supplier's own state (IGST Act s.10(1)(d) and s.12(2)(b)), as Zoho assumes too.
+    st = state(r.state) ?? (gstin ? gstin.slice(0, 2) : null) ?? l.homeState ?? fail('Give the state, or a GSTIN.', 'State', '');
+    pan = opt(r.pan)?.toUpperCase() ?? (gstin && /^\d{2}[A-Z]{5}\d{4}[A-Z]/.test(gstin) ? gstin.slice(2, 12) : null);
+    treatment = gstin ? 'registered' : 'unregistered';
+    // Exactly the form's rules (app/api/contacts uses the same function): GSTIN
+    // shape and check digit, its state against the state given, PAN, email,
+    // phone and PIN code.
+    failAll(contactProblems({
+      gstin, pan, gstTreatment: treatment, stateCode: st, country: 'IN',
+      email: opt(r.email), phone: opt(r.phone), pincode: opt(r.pincode),
+    }));
+  }
   // The same GSTIN as a party already in the books is one party entered twice (the form refuses it too).
   if (gstin) {
     const twin = await trx.selectFrom('contacts').select('display_name').where('org_id', '=', ctx.orgId).where('gstin', '=', gstin).where('is_archived', '=', 0).executeTakeFirst();
@@ -285,11 +323,13 @@ const contacts: Handler = async (trx, ctx, l, r) => {
   // Days, or Zoho's terms as written: "Net 30", "Due on Receipt".
   const terms = str(r.credit_days);
   const days = /due\s*on\s*receipt/i.test(terms) ? 0 : /net\s*(\d+)/i.test(terms) ? Number(/net\s*(\d+)/i.exec(terms)![1]) : num(r.credit_days, 'Credit days');
-  const udyam = opt(r.msme_udyam_no)?.toUpperCase() ?? null;
+  // An Udyam number is India's (MSME); a Canadian party has none.
+  const udyam = l.canadian ? null : opt(r.msme_udyam_no)?.toUpperCase() ?? null;
 
   const id = Number((await trx.insertInto('contacts').values({
     org_id: ctx.orgId, kind: type as 'customer', display_name: name, legal_name: opt(r.legal_name),
-    gstin, pan, state_code: st, gst_treatment: gstin ? 'registered' : 'unregistered',
+    currency: await homeCurrency(trx, ctx.orgId),
+    gstin, pan, state_code: st, gst_treatment: treatment as 'registered',
     email: opt(r.email), phone: opt(r.phone), billing_address: opt(r.address), billing_city: opt(r.city),
     billing_pincode: opt(r.pincode), payment_terms: days === null ? null : days === 0 ? 'due_on_receipt' : `net_${days}`,
     is_msme: udyam ? 1 : 0, msme_udyam_no: udyam,
@@ -313,8 +353,9 @@ const items: Handler = async (trx, ctx, l, r) => {
   // Zoho's Product Type is goods or service; "services" and "Service" mean the same.
   const kind = (str(r.kind).toLowerCase().replace(/^services$/, 'service') || 'goods') as 'goods' | 'service';
   if (!['goods', 'service'].includes(kind)) fail(`"${str(r.kind)}" should be goods or service.`, 'Kind', r.kind);
-  const rate = gstRate(r.gst_rate) ?? 18;
-  const hsn = opt(r.hsn_sac);
+  // A Canadian item (migration 140) has no HSN and no rate: each document charges its province's tax.
+  const rate = l.canadian ? 0 : gstRate(r.gst_rate) ?? 18;
+  const hsn = l.canadian ? null : opt(r.hsn_sac);
   const purchase = paise(r.purchase_price, 'Purchase price') ?? 0;
   const sale = paise(r.sale_price, 'Sale price') ?? 0;
   const openingQty = num(r.opening_qty, 'Opening quantity');
@@ -344,6 +385,8 @@ const items: Handler = async (trx, ctx, l, r) => {
     org_id: ctx.orgId, kind, name, sku, hsn_sac: hsn, uqc: unit,
     sale_price: toSqlFromPaise(sale), purchase_price: toSqlFromPaise(purchase),
     gst_rate_pct: rate, track_inventory: tracking ? 1 : 0,
+    // A Canadian service is left out of the PST, as the item form starts it (lib/tax/canada.ts).
+    ...(l.canadian ? { pst_exempt: kind === 'service' ? 1 : 0 } : {}),
     opening_stock_qty: openingQty ? String(openingQty) : null,
     opening_stock_rate: openingQty ? toSqlFromPaise(openingRate ?? purchase) : null,
     description: opt(r.description), purchase_description: opt(r.purchase_description),
@@ -416,7 +459,7 @@ const expenses: Handler = async (trx, ctx, l, r) => {
   const customerId = str(r.customer) ? party(l, r.customer, 'customer', 'Billable to customer') : null;
   await createExpense(trx, ctx.orgId, ctx.userId, {
     branchId: ctx.branchId, date: date(r.date, 'Date'), accountId: acct.id, paidThroughBankAccountId: bankOf(l, r.paid_through, 'Paid through').id,
-    amountPaise: paise(r.total, 'Amount paid') ?? fail('Amount paid is missing.'), gstRatePct: gstRate(r.gst_rate) ?? 0,
+    amountPaise: paise(r.total, 'Amount paid') ?? fail('Amount paid is missing.'), gstRatePct: gstRate(r.gst_rate, l.canadian) ?? 0,
     vendorId: str(r.vendor) ? party(l, r.vendor, 'vendor', 'Vendor') : null, itcEligibility: itc,
     isBillable: !!customerId, billableCustomerId: customerId, reference: opt(r.reference), notes: opt(r.notes),
   });
@@ -451,10 +494,10 @@ const payment = (side: 'received' | 'made'): Handler => async (trx, ctx, l, r) =
     .where('status', '!=', 'void')
     .executeTakeFirst();
   if (twin) {
-    l.skipReason = `This ${side === 'received' ? 'receipt' : 'payment'} (${day}, ₹${(amount / 100).toLocaleString('en-IN')}${ref ? `, ${ref}` : ''}) is already in your books as ${twin.number}: left out, not entered twice.`;
+    l.skipReason = `This ${side === 'received' ? 'receipt' : 'payment'} (${day}, ${currencySymbol()}${(amount / 100).toLocaleString(moneyLocale().locale)}${ref ? `, ${ref}` : ''}) is already in your books as ${twin.number}: left out, not entered twice.`;
     l.skipField = 'Reference'; l.skipValue = ref ?? '';
     if (ctx.onDuplicate === 'skip') return 'skipped';
-    duplicate(`This ${side === 'received' ? 'receipt' : 'payment'} (${day}, ₹${(amount / 100).toLocaleString('en-IN')}${ref ? `, ${ref}` : ''}) is already in your books as ${twin.number}.`, 'Reference', ref ?? '');
+    duplicate(`This ${side === 'received' ? 'receipt' : 'payment'} (${day}, ${currencySymbol()}${(amount / 100).toLocaleString(moneyLocale().locale)}${ref ? `, ${ref}` : ''}) is already in your books as ${twin.number}.`, 'Reference', ref ?? '');
   }
   // A bank reference (UTR, cheque number) is used once: the same one on
   // another payment of this party, or on an earlier row, is a duplicate.
@@ -463,7 +506,7 @@ const payment = (side: 'received' | 'made'): Handler => async (trx, ctx, l, r) =
     const same = await trx.selectFrom('payments').select(['number', 'payment_date', 'amount'])
       .where('org_id', '=', ctx.orgId).where('contact_id', '=', contactId).where('kind', '=', side)
       .where('reference', '=', ref).where('status', '!=', 'void').executeTakeFirst();
-    if (same) duplicate(`Reference ${ref} is already on ${same.number} of ${String(same.payment_date).slice(0, 10)} for ₹${(toPaiseFromSql(same.amount) / 100).toLocaleString('en-IN')}.`, 'Reference', ref);
+    if (same) duplicate(`Reference ${ref} is already on ${same.number} of ${String(same.payment_date).slice(0, 10)} for ${currencySymbol()}${(toPaiseFromSql(same.amount) / 100).toLocaleString(moneyLocale().locale)}.`, 'Reference', ref);
   }
   // The invoices (or bills) it pays: one, or several separated by commas or
   // semicolons, settled in the order given. A bill is found by the supplier's
@@ -491,7 +534,7 @@ const payment = (side: 'received' | 'made'): Handler => async (trx, ctx, l, r) =
   // advance, so the person sees the difference; leave the document blank for
   // money paid in advance.
   if (docs.length && left > 0) {
-    fail(`₹${((amount + tds) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })} is more than the ₹${(owed / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })} still owed on ${docs.join(', ')}. ` +
+    fail(`${currencySymbol()}${((amount + tds) / 100).toLocaleString(moneyLocale().locale, { minimumFractionDigits: 2 })} is more than the ${currencySymbol()}${(owed / 100).toLocaleString(moneyLocale().locale, { minimumFractionDigits: 2 })} still owed on ${docs.join(', ')}. ` +
       `Correct the amount, add the other ${side === 'received' ? 'invoices' : 'bills'}, or put the extra on its own row with no ${docField.toLowerCase()} (an advance).`, 'Amount', r.amount);
   }
   const input = {
@@ -514,7 +557,7 @@ const retainerPayment: Handler = async (trx, ctx, l, r) => {
   const open = toPaiseFromSql(ret!.amount) - toPaiseFromSql(ret!.amount_paid);
   if (open <= 0) fail(`Retainer invoice ${number} is paid already.`);
   const amount = paise(r.amount, 'Amount') ?? fail('Amount is missing.');
-  if (amount > open) fail(`Only ₹${(open / 100).toLocaleString('en-IN')} is still owed on ${number}.`);
+  if (amount > open) fail(`Only ${currencySymbol()}${(open / 100).toLocaleString(moneyLocale().locale)} is still owed on ${number}.`);
   const word = str(r.mode).toLowerCase().replace(/[^a-z]/g, '');
   const mode = (word ? (MODES as string[]).includes(word) ? word : MODE_WORDS[word] : 'neft') as PaymentMode | undefined;
   if (!mode) fail(`Mode "${str(r.mode)}" should be one of ${MODES.join(', ')}.`);
@@ -525,7 +568,7 @@ const retainerPayment: Handler = async (trx, ctx, l, r) => {
     .where('p.payment_date', '=', day).where('p.amount', '=', toSqlFromPaise(amount as Paise)).where('p.status', '!=', 'void').executeTakeFirst();
   if (twin) {
     if (ctx.onDuplicate === 'skip') return 'skipped';
-    fail(`This payment on ${number} (${day}, ₹${(amount / 100).toLocaleString('en-IN')}) is already in your books.`);
+    fail(`This payment on ${number} (${day}, ${currencySymbol()}${(amount / 100).toLocaleString(moneyLocale().locale)}) is already in your books.`);
   }
   await receivePayment(trx, ctx.orgId, ctx.userId, {
     branchId: ctx.branchId, contactId, date: day, mode: mode!, amountPaise: amount, bankAccountId: bankOf(l, r.account, 'Deposited to').id,
@@ -551,9 +594,9 @@ const appliedExcess: Handler = async (trx, ctx, l, r) => {
     if (ctx.onDuplicate === 'skip') return 'skipped';
     fail(`Nothing of ${payNo} is left unused.`);
   }
-  if (amount > unused) fail(`Only ₹${(unused / 100).toLocaleString('en-IN')} of ${payNo} is unused.`);
+  if (amount > unused) fail(`Only ${currencySymbol()}${(unused / 100).toLocaleString(moneyLocale().locale)} of ${payNo} is unused.`);
   const owing = toPaiseFromSql(inv!.total) - toPaiseFromSql(inv!.amount_paid);
-  if (amount > owing) fail(`Only ₹${(owing / 100).toLocaleString('en-IN')} is still owed on ${invNo}.`);
+  if (amount > owing) fail(`Only ${currencySymbol()}${(owing / 100).toLocaleString(moneyLocale().locale)} is still owed on ${invNo}.`);
   await applyPayment(trx, ctx.orgId, ctx.userId, pay!.id, { date: date(r.date, 'Date applied'), allocations: [{ targetType: 'invoice', targetId: inv!.id, amountPaise: amount }] });
   return 'created';
 };
@@ -599,8 +642,9 @@ const lineOf = async (trx: Trx, ctx: ImportContext, l: Lookups, r: Row) => {
     const item = str(r.item) ? (l.items.get(l.key(str(r.item))) ?? fail(`"${str(r.item)}" is not in your items. Add or import the item first.`, 'Item', r.item)) : null;
     const description = opt(r.description);
     if (!item && !description) fail('Give an item or a description.', 'Item', '');
-    const rate = gstRate(r.gst_rate);
-    const hsn = opt(r.hsn_sac);
+    // A Canadian line (migration 140): no HSN; a rate left out is the province's (lines.ts).
+    const rate = gstRate(r.gst_rate, l.canadian);
+    const hsn = l.canadian ? null : opt(r.hsn_sac);
     await ensureHsn(trx, ctx.orgId, l, hsn, rate, description ?? item?.name ?? '');
     const qty = num(r.qty, 'Quantity') ?? fail('Quantity is missing.', 'Quantity', '');
     if (qty <= 0) fail(`${qty} is not a quantity: it has to be more than zero (a return goes on a credit note).`, 'Quantity', r.qty);
@@ -802,7 +846,7 @@ export async function runImport(trx: Trx, ctx: ImportContext, kind: ImportKind, 
     // difference would be posted to Opening Balance Adjustments without anyone
     // deciding it should, so it is refused unless the file names that account.
     if (ctx.requireBalancedOpenings && !out.errors.length && dr !== cr && !equityRow) {
-      const fmt = (p: number) => `₹${(p / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`;
+      const fmt = (p: number) => `${currencySymbol()}${(p / 100).toLocaleString(moneyLocale().locale, { minimumFractionDigits: 2 })}`;
       out.errors.push({ row: rowNo(rows.length - 1), field: 'Debit / Credit', message:
         `The opening balances do not balance: debits ${fmt(dr)}, credits ${fmt(cr)}, a difference of ${fmt(Math.abs(dr - cr))}. ` +
         `Add the missing balance, or a row for account ${CODE.OPENING_BALANCE_EQUITY} (Opening Balance Adjustments) to take the difference.` });

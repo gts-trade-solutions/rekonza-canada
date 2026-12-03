@@ -22,6 +22,8 @@ import { db, transaction, type Trx } from '../db';
 import { logAudit } from '../audit';
 import { indiaToday, releaseHeldJournal } from './held-journals';
 import { advancePeriod, runRecurringInvoice, runRecurringJournal, runRecurringPurchase, type Frequency } from './recurring';
+import { withOrgMoney } from '../money-context';
+import { expireContracts } from './contracts';
 
 const ACTOR = 'Scheduler';
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err)).slice(0, 500);
@@ -78,7 +80,8 @@ export async function runScheduledPostings(opts: { now?: Date; trx?: Trx; orgId?
         continue;
       }
       try {
-        await run(async (trx) => {
+        // In the company's own currency and fiscal year, as a request would be (money-context.ts).
+        await withOrgMoney(p.org_id, () => run(async (trx) => {
           if (table === 'recurring_journals') {
             const r = await runRecurringJournal(trx, p.org_id, null, p.id);
             await logAudit({
@@ -102,13 +105,19 @@ export async function runScheduledPostings(opts: { now?: Date; trx?: Trx; orgId?
               detail: `Generated invoice ${r.invoice.number} for ${(r.invoice.totalPaise / 100).toFixed(2)}`,
             });
           }
-        });
+        }));
         result.posted++;
       } catch (err) {
         result.failed++;
         await ex.updateTable(table).set({ last_error: message(err) }).where('id', '=', p.id).execute();
       }
     }
+  }
+  // Contracts past their end date renew when they say so, otherwise expire (services/contracts.ts).
+  let ended = ex.selectFrom('contracts').select('org_id').distinct().where('status', '=', 'active').where('end_date', 'is not', null).where('end_date', '<', today);
+  if (opts.orgId) ended = ended.where('org_id', '=', opts.orgId);
+  for (const c of await ended.execute()) {
+    try { await run((trx) => expireContracts(trx, c.org_id, today)); } catch (err) { console.error('[scheduler] contracts', c.org_id, message(err)); }
   }
   // Invoices set to send themselves go by email once they are committed (mail/documents.ts).
   if (!opts.trx && toEmail.length) {

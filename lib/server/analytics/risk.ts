@@ -28,8 +28,9 @@ import { sql } from 'kysely';
 import type { Executor } from '../db';
 import type { Paise } from '../../types';
 import { toPaiseFromSql } from '../money-sql';
+import { currencySymbol, moneyLocale } from '../../money';
 
-const rupees = (p: Paise) => `₹${Math.round(p / 100).toLocaleString('en-IN')}`;
+const rupees = (p: Paise) => `${currencySymbol()}${Math.round(p / 100).toLocaleString(moneyLocale().locale)}`;
 const DAY = 86_400_000;
 const ymd = (v: unknown) => (v instanceof Date ? v.toISOString() : String(v)).slice(0, 10);
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / DAY);

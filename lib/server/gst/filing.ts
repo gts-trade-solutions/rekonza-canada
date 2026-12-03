@@ -30,6 +30,7 @@ import { toPaiseFromSql } from '../money-sql';
 import {
   RETURN_META, daysBetween, monthlyLateFee, periodEnd, periodLabel, type FilingReturn,
 } from '../../gst/filing';
+import { currencySymbol, moneyLocale } from '../../money';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const day = (v: unknown) => (v ? String(v instanceof Date ? `${v.getFullYear()}-${pad(v.getMonth() + 1)}-${pad(v.getDate())}` : v).slice(0, 10) : null);
@@ -122,8 +123,8 @@ async function estimateFor(ex: Executor, orgId: number, type: FilingReturn, peri
   const fee = monthlyLateFee(daysLate, { nil, turnoverPaise: toPaiseFromSql(t?.v ?? '0'), aboveFiveCrore: !!org.aato_above_5cr });
   return {
     lateFeeCgstPaise: fee.cgstPaise, lateFeeSgstPaise: fee.sgstPaise, interestPaise: 0,
-    basis: `${daysLate} day${daysLate === 1 ? '' : 's'} after the due date: a late fee of ₹${fee.perDayRupees} a day (half CGST, half SGST), ` +
-      `capped at ₹${fee.capRupees.toLocaleString('en-IN')} for ${nil ? 'a nil return' : 'last year\'s turnover'} (section 47, Notification 20/2021-CT). ` +
+    basis: `${daysLate} day${daysLate === 1 ? '' : 's'} after the due date: a late fee of ${currencySymbol()}${fee.perDayRupees} a day (half CGST, half SGST), ` +
+      `capped at ${currencySymbol()}${fee.capRupees.toLocaleString(moneyLocale().locale)} for ${nil ? 'a nil return' : 'last year\'s turnover'} (section 47, Notification 20/2021-CT). ` +
       'No interest: GSTR-1 carries no tax. The portal charges the fee with the next GSTR-3B.',
   };
 }

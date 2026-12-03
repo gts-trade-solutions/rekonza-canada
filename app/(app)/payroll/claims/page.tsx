@@ -2,10 +2,12 @@
 
 // Expense claims: what an employee spent for the business, with the bills
 // attached. Approved claims are repaid with the payroll of the month they
-// fall in, as reimbursements — not salary, so not taxed.
+// fall in, as reimbursements — not salary, so not taxed. In a Canadian company
+// (migration 148) they are repaid with the next pay run, and carry the
+// province and the GST/HST and QST on the receipts, claimed back as credits.
 
 import Link from 'next/link';
-import { Fragment, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { ChevronDown, ChevronRight, Loader2, Plus } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
@@ -21,12 +23,14 @@ import { api, ApiError } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
 import { usePermission } from '@/lib/store/hooks';
 import { cn } from '@/lib/utils';
+import { PROVINCES } from '@/lib/tax/canada';
 import { DeleteButton, EditButton, reasonQuery, useConfirmDelete } from '@/components/shared/row-actions';
 
 interface Claim {
   id: string; employeeId: string; code: string; name: string; claimDate: string; category: string; description: string | null;
   amountPaise: number; status: 'submitted' | 'approved' | 'rejected'; reviewNote: string | null;
   runId: string | null; runMonth: string | null; runStatus: string | null;
+  province?: string | null; gstPaise?: number; qstPaise?: number; caRun?: { id: string; payDate: string; status: string } | null;
 }
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -43,10 +47,16 @@ export default function ClaimsPage() {
   const canEdit = usePermission('payroll', 'edit');
   const canApprove = usePermission('payroll', 'approve');
   const canDelete = usePermission('payroll', 'void');
-  const state = useApi(() => api.get<{ claims: Claim[]; categories: string[] }>('/api/payroll/claims'), []);
+  const state = useApi(() => api.get<{ claims: Claim[]; categories: string[]; canadian?: boolean }>('/api/payroll/claims'), []);
+  const canadian = !!state.data?.canadian;
   const employees = useApi(() => api.get<{ employees: { id: string; code: string; name: string; dateOfLeaving: string | null }[] }>('/api/payroll/employees'), []);
-  const blank = { employeeId: '', claimDate: today(), category: 'Local conveyance', description: '', amount: 0 };
+  const blank = { employeeId: '', claimDate: today(), category: 'Local conveyance', description: '', amount: 0, province: 'ON', gst: 0, qst: 0 };
   const [f, setF] = useState(blank);
+  // A category the company's list has (a Canadian company's differ): the first, if the one held is not on it.
+  const categories = state.data?.categories;
+  useEffect(() => {
+    if (categories?.length && !categories.includes(f.category)) setF((x) => ({ ...x, category: categories[0] }));
+  }, [categories, f.category]);
   // The claim being corrected, in the same form as a new one.
   const [editing, setEditing] = useState<Claim | null>(null);
   const [busy, setBusy] = useState(false);
@@ -55,7 +65,7 @@ export default function ClaimsPage() {
 
   const edit = (c: Claim) => {
     setEditing(c);
-    setF({ employeeId: c.employeeId, claimDate: c.claimDate, category: c.category, description: c.description ?? '', amount: c.amountPaise });
+    setF({ employeeId: c.employeeId, claimDate: c.claimDate, category: c.category, description: c.description ?? '', amount: c.amountPaise, province: c.province ?? 'ON', gst: c.gstPaise ?? 0, qst: c.qstPaise ?? 0 });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
   const stopEditing = () => { setEditing(null); setF({ ...blank, employeeId: f.employeeId }); };
@@ -68,7 +78,10 @@ export default function ClaimsPage() {
 
   const save = async () => {
     setBusy(true);
-    const payload = { employeeId: f.employeeId, claimDate: f.claimDate, category: f.category, description: f.description || null, amountPaise: f.amount };
+    const payload = {
+      employeeId: f.employeeId, claimDate: f.claimDate, category: f.category, description: f.description || null, amountPaise: f.amount,
+      ...(canadian ? { province: f.province, gstPaise: f.gst, qstPaise: f.province === 'QC' ? f.qst : 0 } : {}),
+    };
     try {
       if (editing) {
         await api.put('/api/payroll/claims', { ...payload, id: editing.id });
@@ -100,7 +113,7 @@ export default function ClaimsPage() {
     if (!approve && !note) return;
     try {
       await api.patch('/api/payroll/claims', { id: c.id, approve, note });
-      toast.success(approve ? 'Approved: repaid with the payroll for its month' : 'Rejected');
+      toast.success(approve ? (canadian ? 'Approved: repaid with the next pay run' : 'Approved: repaid with the payroll for its month') : 'Rejected');
       await state.refetch();
     } catch (e) {
       toast.error('Not done', { description: errorText(e) });
@@ -109,7 +122,9 @@ export default function ClaimsPage() {
 
   return (
     <>
-      <PageHeader title="Expense claims" description="Expenses employees paid for the business, with the bills attached. Once approved, they are repaid with that month's salary." />
+      <PageHeader title="Expense claims" description={canadian
+        ? 'Expenses employees paid for the business, with the receipts attached. Once approved, they are repaid with the next pay run, outside gross pay: no CPP, EI or tax, and not on the T4. The GST/HST and QST on the receipts are claimed back, half of it on meals and entertainment.'
+        : "Expenses employees paid for the business, with the bills attached. Once approved, they are repaid with that month's salary."} />
       <AsyncPage state={state} loading={<LoadingRows rows={6} />}>
         {(d) => (
           <div className="space-y-4">
@@ -132,6 +147,17 @@ export default function ClaimsPage() {
                   <Field label="Amount" required><MoneyInput valuePaise={f.amount} onChangePaise={(v) => setF({ ...f, amount: v })} /></Field>
                   <Field label="Details"><Input value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} placeholder="Auto to the client's site" /></Field>
                 </div>
+                {canadian && (
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5" data-slot="claim-canada">
+                    <Field label="Spent in" hint="The province decides GST or HST">
+                      <select value={f.province} onChange={(e) => setF({ ...f, province: e.target.value })} className={select} data-slot="claim-province">
+                        {PROVINCES.map((p) => <option key={p.code} value={p.code}>{p.name}</option>)}
+                      </select>
+                    </Field>
+                    <Field label="GST/HST on the receipts"><MoneyInput valuePaise={f.gst} onChangePaise={(v) => setF({ ...f, gst: v })} /></Field>
+                    {f.province === 'QC' && <Field label="QST on the receipts"><MoneyInput valuePaise={f.qst} onChangePaise={(v) => setF({ ...f, qst: v })} /></Field>}
+                  </div>
+                )}
                 <div className="flex gap-2">
                   <Button size="sm" className="w-fit gap-1.5" disabled={busy || !f.employeeId || !f.amount} onClick={() => void save()}>
                     {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />} {editing ? 'Save' : 'Record claim'}
@@ -156,7 +182,7 @@ export default function ClaimsPage() {
                   <tbody className="divide-y">
                     {d.claims.length === 0 && <tr><td colSpan={6} className="p-6 text-center text-muted-foreground">No claims yet.</td></tr>}
                     {d.claims.map((c) => {
-                      const settled = !!c.runStatus && c.runStatus !== 'draft';
+                      const settled = (!!c.runStatus && c.runStatus !== 'draft') || (!!c.caRun && c.caRun.status !== 'draft');
                       return (
                         <Fragment key={c.id}>
                           <tr className="cursor-pointer hover:bg-accent/40" onClick={() => setOpen(open === c.id ? null : c.id)}>
@@ -164,11 +190,17 @@ export default function ClaimsPage() {
                             <td className="px-3 py-2"><p className="font-medium">{c.name}</p><p className="text-xs text-muted-foreground">{c.code}</p></td>
                             <td className="px-3 py-2">
                               <p>{c.category}{c.description ? <span className="text-muted-foreground"> · {c.description}</span> : null}</p>
-                              <p className="text-xs text-muted-foreground">{new Date(`${c.claimDate}T00:00:00`).toLocaleDateString('en-IN')}</p>
+                              <p className="text-xs text-muted-foreground">{new Date(`${c.claimDate}T00:00:00`).toLocaleDateString(canadian ? 'en-CA' : 'en-IN')}
+                                {canadian && c.province ? ` · ${c.province}${c.gstPaise ? ` · GST/HST ${(c.gstPaise / 100).toFixed(2)}` : ''}${c.qstPaise ? ` · QST ${(c.qstPaise / 100).toFixed(2)}` : ''}` : ''}</p>
                             </td>
                             <td className="px-3 py-2 text-right"><Money value={c.amountPaise} /></td>
                             <td className="px-3 py-2">
                               <Badge variant="outline" className={cn('text-[10px] capitalize', TONE[c.status])}>{c.status === 'submitted' ? 'Waiting' : c.status}</Badge>
+                              {c.caRun && (
+                                <Link href="/payroll/canada" onClick={(e) => e.stopPropagation()} className="ml-2 text-xs text-primary hover:underline" data-slot="claim-ca-run">
+                                  {c.caRun.status !== 'draft' ? 'Repaid' : 'On'} the pay run of {c.caRun.payDate}
+                                </Link>
+                              )}
                               {c.runMonth && (
                                 <Link href={`/payroll/runs/${c.runId}`} onClick={(e) => e.stopPropagation()} className="ml-2 text-xs text-primary hover:underline">
                                   {settled ? 'Repaid' : 'On'} {c.runMonth} payroll

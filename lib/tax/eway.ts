@@ -13,6 +13,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import type { Paise } from '../types';
+import { currencySymbol, moneyLocale } from '../money';
 
 /** ₹50,000. The figure in the rule itself, and the floor everywhere. */
 export const BASE_THRESHOLD_PAISE: Paise = 50_000_00;
@@ -134,7 +135,7 @@ const daysBetween = (fromIso: string, toIso: string): number =>
   Math.floor((Date.parse(`${toIso}T00:00:00Z`) - Date.parse(`${fromIso}T00:00:00Z`)) / 86_400_000);
 
 const rupees = (paise: Paise): string =>
-  `₹${(paise / 100).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
+  `${currencySymbol()}${(paise / 100).toLocaleString(moneyLocale().locale, { maximumFractionDigits: 0 })}`;
 
 /**
  * Two movements need a bill whatever they are worth, because the threshold was

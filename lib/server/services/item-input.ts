@@ -17,6 +17,8 @@ export const ItemFields = z.object({
   purchasePricePaise: z.number().int().min(0),
   gstRatePct: z.number().min(0).max(50),
   taxPref: z.enum(['taxable', 'exempt', 'nil', 'non_gst']),
+  /** Canada (migration 140): no provincial sales tax (BC PST, MB RST, SK PST) reaches it. */
+  pstExempt: z.boolean().optional(),
   description: z.string().trim().max(1000).nullish(),
   /** Made or bought in India, or imported: IGST at customs (goods) or by reverse charge (a service). */
   origin: z.enum(['local', 'imported']).optional(),

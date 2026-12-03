@@ -38,6 +38,7 @@ import {
 } from '@/lib/api/client';
 import { useApi, useApiAction } from '@/lib/api/use-api';
 import { useAppStore } from '@/lib/store';
+import { useBranchCaRates } from '@/lib/tax/use-ca-rates';
 import { usePermission } from '@/lib/store/hooks';
 import { formatINR } from '@/lib/money';
 
@@ -88,9 +89,14 @@ export default function VendorCreditsPage() {
   const [mode, setMode] = useState<'amount' | 'goods'>('amount');
   const [goods, setGoods] = useState<GoodsLine[]>([]);
   const [pickItem, setPickItem] = useState('');
+  // A Canadian company (migration 140): the rates of the branch's province, as on the bill.
+  const caRates = useBranchCaRates(editing?.branchId ?? branchId, date);
+  useEffect(() => {
+    if (caRates && !caRates.options.some((o) => o.ratePct === gstRate)) setGstRate(caRates.full);
+  }, [caRates, gstRate]);
 
   const startNew = () => {
-    setEditing(null); setVendorId(''); setBillId(''); setReason(REASONS[0]); setAmount(0); setGstRate(18); setItcClaimed(true); setDate(today());
+    setEditing(null); setVendorId(''); setBillId(''); setReason(REASONS[0]); setAmount(0); setGstRate(caRates ? caRates.full : 18); setItcClaimed(true); setDate(today());
     setMode('amount'); setGoods([]); setPickItem('');
   };
   const startEdit = async (id: string) => {
@@ -314,7 +320,7 @@ export default function VendorCreditsPage() {
                         {billId ? 'Each item on the bill, with what came in. Enter how many go back: they leave stock out of this bill\'s FIFO layer.' : 'No bill named: the goods leave the newest layer received by the credit\'s date.'}
                       </p>
                       <table className="w-full text-[12.5px]">
-                        <thead className="text-[11px] uppercase text-muted-foreground"><tr><th className="py-1 text-left font-medium">Item</th><th className="py-1 text-right font-medium">Came in</th><th className="py-1 text-right font-medium">Qty back</th><th className="py-1 text-right font-medium">Rate</th><th className="py-1 text-right font-medium">GST</th></tr></thead>
+                        <thead className="text-[11px] uppercase text-muted-foreground"><tr><th className="py-1 text-left font-medium">Item</th><th className="py-1 text-right font-medium">Came in</th><th className="py-1 text-right font-medium">Qty back</th><th className="py-1 text-right font-medium">Rate</th><th className="py-1 text-right font-medium">{caRates ? 'Tax' : 'GST'}</th></tr></thead>
                         <tbody>
                           {goods.map((g, i) => (
                             <tr key={g.key} className="border-t" data-slot="vc-goods-row">
@@ -342,7 +348,7 @@ export default function VendorCreditsPage() {
                           <Button size="sm" variant="outline" data-slot="vc-add-item" disabled={!pickItem} onClick={() => {
                             const it = (stockItems.data?.items ?? []).find((x) => x.id === pickItem);
                             if (!it) return;
-                            setGoods([...goods, { key: `i${Date.now()}`, itemId: it.id, billLineId: null, name: it.name, cameIn: null, qty: 1, ratePaise: it.purchasePricePaise ?? 0, gstRatePct: it.gstRatePct ?? gstRate }]);
+                            setGoods([...goods, { key: `i${Date.now()}`, itemId: it.id, billLineId: null, name: it.name, cameIn: null, qty: 1, ratePaise: it.purchasePricePaise ?? 0, gstRatePct: caRates ? gstRate : it.gstRatePct ?? gstRate }]);
                             setPickItem('');
                           }}>Add</Button>
                         </div>
@@ -361,9 +367,9 @@ export default function VendorCreditsPage() {
                     <Field label="Taxable amount" required>
                       <MoneyInput valuePaise={amount} onChangePaise={setAmount} />
                     </Field>
-                    <Field label="GST rate" hint="Match the original bill">
+                    <Field label={caRates ? 'Tax rate' : 'GST rate'} hint="Match the original bill">
                       <Combobox
-                        options={RATE_OPTIONS}
+                        options={caRates ? caRates.options : RATE_OPTIONS}
                         value={String(gstRate)}
                         onChange={(v) => setGstRate(Number(v))}
                         showAvatar={false}
@@ -381,7 +387,7 @@ export default function VendorCreditsPage() {
                     <Switch checked={itcClaimed} onCheckedChange={setItcClaimed} />
                   </div>
                   <div className="flex items-center justify-between rounded-md border bg-muted/30 px-3 py-2 text-sm">
-                    <span className="text-muted-foreground">Credit incl. GST</span>
+                    <span className="text-muted-foreground">{caRates ? 'Credit incl. tax' : 'Credit incl. GST'}</span>
                     <Money
                       value={mode === 'goods' ? goodsTaxable + goodsTax : amount + Math.round((amount * gstRate) / 100)}
                       className="font-semibold"

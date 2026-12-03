@@ -4,6 +4,7 @@
 // currency; and what a customer buys. Filled from the GSTIN and the CIN, or typed.
 
 import { countryName } from '@/lib/countries';
+import { baseCurrency } from '@/lib/money';
 
 const day = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
 const BUYS: Record<string, string> = { goods: 'Goods only', service: 'Services only', both: 'Goods and services' };
@@ -15,7 +16,7 @@ export function RegistrationDetails({ c }: {
   };
 }) {
   const rows: [string, string][] = [];
-  if (c.country) rows.push(['Country', `${countryName(c.country)}${c.currency && c.currency !== 'INR' ? ` · invoiced in ${c.currency}` : ''}`]);
+  if (c.country) rows.push(['Country', `${countryName(c.country)}${c.currency && c.currency !== baseCurrency() ? ` · invoiced in ${c.currency}` : ''}`]);
   if (c.constitution) rows.push(['Kind of business', c.constitution]);
   if (c.gstRegisteredOn || c.gstStatus) rows.push(['GST registration', [c.gstStatus, c.gstRegisteredOn ? `since ${day(c.gstRegisteredOn)}` : null].filter(Boolean).join(', ')]);
   if (c.cin) rows.push(['CIN', c.cin]);

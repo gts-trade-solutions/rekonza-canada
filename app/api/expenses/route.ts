@@ -9,8 +9,8 @@ import { logAudit, auditMeta } from '@/lib/server/audit';
 import { ownedBy } from '@/lib/server/own-records';
 
 const ListQuery = z.object({
-  from: z.string().optional(),
-  to: z.string().optional(),
+  from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Give dates as yyyy-mm-dd.').optional(),
+  to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Give dates as yyyy-mm-dd.').optional(),
   accountId: z.string().optional(),
   /** A customer's billable expenses not yet re-charged on an invoice, outside any project. */
   unbilledFor: z.string().optional(),

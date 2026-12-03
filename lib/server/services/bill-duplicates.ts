@@ -33,6 +33,7 @@ import { canSee } from '../own-records';
 /** What another person's entry is called to someone who sees only their own records. */
 const OTHERS = "another person's entry";
 import { ApiError, badRequest } from '../http';
+import { currencySymbol, moneyLocale } from '../../money';
 
 export interface BillTwin {
   id: string;
@@ -137,7 +138,7 @@ export async function findBillDuplicates(ex: Executor, orgId: number, input: {
   return { exact, likely };
 }
 
-const rupees = (p: number) => `₹${(p / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`;
+const rupees = (p: number) => `${currencySymbol()}${(p / 100).toLocaleString(moneyLocale().locale, { minimumFractionDigits: 2 })}`;
 
 /**
  * The check a supplier's invoice passes before it is saved (a bill, or an

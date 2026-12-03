@@ -45,7 +45,7 @@ import 'server-only';
 import type { Paise } from '../../types';
 import { amount as cellAmount } from '../../bank-statement';
 
-export type BankFormat = 'generic' | 'hdfc' | 'icici' | 'sbi' | 'axis';
+export type BankFormat = 'generic' | 'hdfc' | 'icici' | 'sbi' | 'axis' | 'cpa005';
 
 export const BANK_FORMATS: { id: BankFormat; label: string; verified: boolean; note: string }[] = [
   { id: 'generic', label: 'NEFT / RTGS / IMPS (generic CSV)', verified: true, note: 'Rekonza\'s own layout with a heading row; most corporate portals map it.' },
@@ -53,6 +53,8 @@ export const BANK_FORMATS: { id: BankFormat; label: string; verified: boolean; n
   { id: 'icici', label: 'ICICI Bank CIB', verified: false, note: 'From ICICI Bank\'s CIB bulk payment template. Not checked against a live CIB account: compare it once with your bank\'s sample.' },
   { id: 'sbi', label: 'SBI CINB', verified: false, note: 'From SBI Corporate Internet Banking\'s bulk upload layout. Not checked against a live CINB account: compare it once with your bank\'s sample.' },
   { id: 'axis', label: 'Axis Bank CIB', verified: false, note: 'From Axis Bank\'s CIB bulk upload template. Not checked against a live account: compare it once with your bank\'s sample.' },
+  // A Canadian company's EFT file (migration 147, lib/eft/cpa005.ts), made by payment-batches.ts.
+  { id: 'cpa005', label: 'CPA-005 (Canadian EFT)', verified: false, note: 'Laid out as RBC\'s CPA-005 credit file specification, which the other Canadian banks share. Not checked against a live account: send one TEST file through your bank first, and use the transaction code and processing centre the bank gave you.' },
 ];
 
 export interface UploadTransfer {

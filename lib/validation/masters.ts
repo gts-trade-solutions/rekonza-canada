@@ -13,6 +13,7 @@
 
 import { GST_STATES, isValidGstin } from '../tax/gst';
 import { checkHsnCode, type HsnDigits } from '../tax/hsn';
+import { businessNumberProblem, isProvince, OUTSIDE_CANADA, postalCodeProblem } from '../tax/canada';
 
 export interface FieldProblem { field: string; value?: string | null; message: string }
 
@@ -62,7 +63,8 @@ const REGISTERED = ['registered', 'registered_composition', 'sez', 'sez_develope
 export function contactProblems(c: {
   gstin?: string | null; pan?: string | null; gstTreatment?: string | null; stateCode?: string | null; country?: string | null;
   email?: string | null; phone?: string | null; mobile?: string | null; pincode?: string | null; shippingPincode?: string | null;
-}): FieldProblem[] {
+}, opts: { canadian?: boolean } = {}): FieldProblem[] {
+  if (opts.canadian) return canadianContactProblems(c);
   const out: FieldProblem[] = [];
   const gstin = c.gstin?.trim().toUpperCase() || null;
   const pan = c.pan?.trim().toUpperCase() || null;
@@ -146,5 +148,44 @@ export function itemProblems(i: {
   if (i.openingQty != null && i.openingQty < 0) out.push({ field: 'Opening quantity', value: String(i.openingQty), message: `${i.openingQty} is negative: opening stock cannot be below nothing.` });
   if (i.salePricePaise != null && i.salePricePaise < 0) out.push({ field: 'Sale price', value: String(i.salePricePaise / 100), message: 'A price cannot be negative.' });
   if (i.purchasePricePaise != null && i.purchasePricePaise < 0) out.push({ field: 'Purchase price', value: String(i.purchasePricePaise / 100), message: 'A price cannot be negative.' });
+  return out;
+}
+
+/**
+ * A Canadian company's customer or vendor (migration 140): its province, or
+ * Outside Canada; its GST/HST number when it has one (123456789RT0001, which
+ * a vendor's invoice must show for its GST/HST to be claimed back); a
+ * Canadian postal code. No GSTIN, PAN or Indian PIN code.
+ */
+function canadianContactProblems(c: {
+  gstin?: string | null; gstTreatment?: string | null; stateCode?: string | null; country?: string | null;
+  email?: string | null; phone?: string | null; mobile?: string | null; pincode?: string | null; shippingPincode?: string | null;
+}): FieldProblem[] {
+  const out: FieldProblem[] = [];
+  const abroad = c.gstTreatment === 'overseas' || c.stateCode === OUTSIDE_CANADA;
+  if (c.gstTreatment === 'overseas' && c.stateCode && c.stateCode !== OUTSIDE_CANADA) {
+    out.push({ field: 'Province', value: c.stateCode, message: 'A party outside Canada has no province: choose Outside Canada, or another tax treatment.' });
+  }
+  if (c.gstTreatment && c.gstTreatment !== 'overseas' && c.stateCode === OUTSIDE_CANADA) {
+    out.push({ field: 'Province', value: c.stateCode, message: 'This party is in Canada: give its province.' });
+  }
+  if (c.stateCode && c.stateCode !== OUTSIDE_CANADA && !isProvince(c.stateCode)) {
+    out.push({ field: 'Province', value: c.stateCode, message: `${c.stateCode} is not a Canadian province or territory.` });
+  }
+  const bn = c.gstin?.trim() || null;
+  const bnProblem = businessNumberProblem(bn);
+  if (bnProblem) out.push({ field: 'GST/HST number', value: bn ?? '', message: bnProblem });
+  const e = emailProblem(c.email);
+  if (e) out.push(e);
+  for (const [v, f] of [[c.phone, 'Phone'], [c.mobile, 'Mobile']] as const) {
+    const p = phoneProblem(v, f);
+    if (p) out.push(p);
+  }
+  if (!abroad) {
+    for (const [v, f] of [[c.pincode, 'Postal code'], [c.shippingPincode, 'Shipping postal code']] as const) {
+      const p = postalCodeProblem(v);
+      if (p) out.push({ field: f, value: v ?? '', message: p });
+    }
+  }
   return out;
 }

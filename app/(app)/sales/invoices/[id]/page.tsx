@@ -40,7 +40,7 @@ import { EinvoicePanel } from '@/components/gst/einvoice-panel';
 import { usePermission } from '@/lib/store/hooks';
 import { invoices as invoiceApi, type InvoiceDetail } from '@/lib/api/client';
 import { useApi, useApiAction } from '@/lib/api/use-api';
-import { formatINR } from '@/lib/money';
+import { formatINR, currencySymbol, moneyLocale } from '@/lib/money';
 import { VoidedNote } from '@/components/shared/voided-note';
 import { InvoiceSendMenu, InvoiceShare, invoiceIsSent } from '@/components/sales/invoice-send-share';
 import { InvoiceDocument, invoiceFormat, invoiceModel } from '@/components/print/invoice-print';
@@ -184,7 +184,7 @@ export default function InvoiceDetailPage() {
                         <DropdownMenuItem
                           onClick={async () => {
                             const why = window.prompt(
-                              `Write off the ₹${(inv.balancePaise / 100).toLocaleString('en-IN')} still owed on ${inv.number} as a bad debt? ` +
+                              `Write off the ${currencySymbol()}${(inv.balancePaise / 100).toLocaleString(moneyLocale().locale)} still owed on ${inv.number} as a bad debt? ` +
                                 'It is charged to Bad Debts Written Off and the invoice is closed. Give the reason.',
                             );
                             if (!why) return;

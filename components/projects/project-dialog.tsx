@@ -19,6 +19,7 @@ import { Field, MoneyInput } from '@/components/shared/form-bits';
 import { projects as projectApi, type BillingMethod, type ProjectDetail } from '@/lib/api/client';
 import { useApiAction } from '@/lib/api/use-api';
 import { useAppStore } from '@/lib/store';
+import { useCanadian } from '@/lib/tax/use-ca-rates';
 import { userOptions } from '@/lib/options';
 
 export const METHOD_LABEL: Record<BillingMethod, string> = {
@@ -42,6 +43,7 @@ export function ProjectDialog({
 }) {
   const s = useAppStore();
   const people = useMemo(() => userOptions(s), [s]);
+  const canadian = useCanadian();
   const [f, setF] = useState({
     name: '', customerId: '', code: '', billingMethod: 'project_hours' as BillingMethod, ratePaise: 0, fixedAmountPaise: 0,
     budgetHours: '', sacCode: '', gstRatePct: 18, startDate: '', endDate: '', description: '',
@@ -117,6 +119,12 @@ export function ProjectDialog({
               {f.billingMethod === 'task_hours' ? 'Each task below carries its own rate.' : 'Each person below carries their own rate.'}
             </p>
           )}
+          {canadian ? (
+            // A Canadian company (migration 140): the invoice is charged the customer's province's tax.
+            <p className="self-end pb-2 text-xs text-muted-foreground sm:col-span-2" data-slot="project-ca-tax">
+              Sales tax: each invoice is charged the GST/HST, and any PST/QST, of the customer&apos;s province.
+            </p>
+          ) : (<>
           <Field label="SAC code" hint="A six-digit SAC beginning 99, such as 998311">
             <Input value={f.sacCode} onChange={(e) => setF({ ...f, sacCode: e.target.value.replace(/\D/g, '').slice(0, 8) })} placeholder="998311" />
           </Field>
@@ -124,6 +132,7 @@ export function ProjectDialog({
             <Combobox options={[0, 5, 12, 18, 28].map((r) => ({ value: String(r), label: `${r}%` }))} value={String(f.gstRatePct)}
               onChange={(v) => setF({ ...f, gstRatePct: Number(v) })} showAvatar={false} />
           </Field>
+          </>)}
           <Field label="Budget (hours)" hint="Optional">
             <Input type="number" min={0} value={f.budgetHours} onChange={(e) => setF({ ...f, budgetHours: e.target.value })} />
           </Field>

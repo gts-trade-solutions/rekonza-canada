@@ -29,6 +29,7 @@ import { JournalDialog } from '@/components/sales/sales-doc-record';
 import { integration, type IntegrationCheckData } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
 import { downloadWorkbook } from '@/lib/xlsx';
+import { currencySymbol, moneyLocale } from '@/lib/money';
 
 const th = 'px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground';
 const td = 'px-3 py-1.5';
@@ -131,7 +132,7 @@ export default function IntegrationCheckPage() {
                           </tr>,
                           open === key && (
                             <tr key={`${key}-d`} className="border-b bg-muted/20"><td colSpan={8} className="px-4 py-2">
-                              {r.components.length > 0 && <p className="mb-1 text-muted-foreground">Gross by component: {r.components.map((c) => `${c.label} ₹${(c.amountPaise / 100).toLocaleString('en-IN')}`).join(' · ')}</p>}
+                              {r.components.length > 0 && <p className="mb-1 text-muted-foreground">Gross by component: {r.components.map((c) => `${c.label} ${currencySymbol()}${(c.amountPaise / 100).toLocaleString(moneyLocale().locale)}`).join(' · ')}</p>}
                               <table className="w-full"><thead><tr className="text-[10px] uppercase text-muted-foreground"><th className="py-1 text-left">Account</th><th className="py-1 text-right">Register</th><th className="py-1 text-right">Ledger</th><th className="py-1 text-right">Difference</th><th /></tr></thead>
                                 <tbody>{r.lines.map((l) => (
                                   <tr key={l.label} className="border-t" data-slot="ic-run-line"><td className="py-1">{l.label}</td><td className="py-1 text-right"><Money value={l.registerPaise} /></td><td className="py-1 text-right"><Money value={l.ledgerPaise} /></td>

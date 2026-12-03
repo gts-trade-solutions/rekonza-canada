@@ -34,6 +34,7 @@ import { bankLineMatched, plain, recordDeletion, reverseForChange, unlinkDocumen
 import { jobWorkLines } from '../services/job-work';
 import { usedUnder } from '../tax/tds-certificates';
 import { monthLabel } from '../../date-range';
+import { currencySymbol, moneyLocale } from '../../money';
 
 const p = toPaiseFromSql;
 const day = (v: unknown) => (v ? String(v).slice(0, 10) : null);
@@ -165,7 +166,7 @@ export async function updateLowerCertificate(trx: Trx, orgId: number, id: number
     if (input.contactId !== c.contact_id || input.sectionCode !== c.section_code || input.ratePct !== Number(c.rate_pct)) {
       throw conflict(`${bills} bill(s) were deducted under it at ${Number(c.rate_pct)}%, so its vendor, section and rate stay. Withdraw it and add the right one for later bills.`);
     }
-    if (input.limitPaise != null && input.limitPaise < used) throw badRequest(`₹${(used / 100).toLocaleString('en-IN')} has been used under it; the limit cannot be less.`);
+    if (input.limitPaise != null && input.limitPaise < used) throw badRequest(`${currencySymbol()}${(used / 100).toLocaleString(moneyLocale().locale)} has been used under it; the limit cannot be less.`);
   }
   const overlap = await trx.selectFrom('tds_lower_certificates').select('certificate_no')
     .where('org_id', '=', orgId).where('contact_id', '=', input.contactId).where('section_code', '=', input.sectionCode)

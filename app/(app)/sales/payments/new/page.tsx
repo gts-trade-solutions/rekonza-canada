@@ -41,6 +41,7 @@ import { cn } from '@/lib/utils';
 import { NextNumberField } from '@/components/forms/next-number-field';
 import type { PaymentMode } from '@/lib/types';
 import { advanceGstField, advanceProblem, advanceQuestionApplies, advanceTaxPaise, defaultAdvanceFor, type AdvanceFor } from '@/lib/gst/advance-for';
+import { baseCurrency, currencySymbol } from '@/lib/money';
 
 const MODES: { value: PaymentMode; label: string }[] = [
   { value: 'cash', label: 'Cash' }, { value: 'neft', label: 'Bank Transfer (NEFT)' }, { value: 'upi', label: 'UPI' },
@@ -96,7 +97,7 @@ function NewPaymentInner() {
   const customer = custList.find((c) => c.id === customerId);
   // A customer invoiced in another currency pays in it: amounts are in that
   // currency, and the rupees the bank credited are entered separately.
-  const fxCurrency = customer?.currency && customer.currency !== 'INR' ? customer.currency : null;
+  const fxCurrency = customer?.currency && customer.currency !== baseCurrency() ? customer.currency : null;
   const [rupeesCredited, setRupeesCredited] = useState(0);
 
   useEffect(() => {
@@ -116,7 +117,7 @@ function NewPaymentInner() {
       .map((a) => [a.targetType === 'opening' ? `opening:${a.targetId}` : a.targetId, a.foreignAmountPaise ?? a.amountPaise]));
     setSelected(sel);
     const applied = Object.values(sel).reduce((t, v) => t + v, 0);
-    if (editing.currency && editing.currency !== 'INR') {
+    if (editing.currency && editing.currency !== baseCurrency()) {
       setAmountPaise(applied + editing.unappliedPaise);
       setRupeesCredited(editing.amountPaise);
     } else {
@@ -194,7 +195,8 @@ function NewPaymentInner() {
   const excess = settles - allocated;
   const cashReceived = fxCurrency ? rupeesCredited : received - chargesPaise;
   const impliedRate = fxCurrency && settles > 0 ? rupeesCredited / settles : 0;
-  const advanceCtx = { excessPaise: excess, foreign: !!fxCurrency, gstRegistration: s.org?.gstRegistrationType, advanceFor, ratePct: advanceRate };
+  // India's GST on an advance for services (CGST Act s.13(2)); a Canadian company (migration 140) is not asked.
+  const advanceCtx = { excessPaise: excess, foreign: !!fxCurrency, gstRegistration: s.org?.country === 'CA' ? null : s.org?.gstRegistrationType, advanceFor, ratePct: advanceRate };
   const askAdvance = advanceQuestionApplies(advanceCtx);
   const advanceTax = advanceForServices && excess > 0 ? advanceTaxPaise(excess, advanceRate) : 0;
 
@@ -304,7 +306,7 @@ function NewPaymentInner() {
           <MoneyInput valuePaise={received} onChangePaise={(p) => { setAmountTyped(true); setAmountPaise(p); }} data-slot="amount-received" />
         </FormRow>
         {fxCurrency && (
-          <FormRow label="Rupees credited by the bank" required width="lg" hint={impliedRate > 0 ? `₹${impliedRate.toFixed(4)} per ${fxCurrency}; the difference from each invoice's rate is an exchange gain or loss.` : undefined}>
+          <FormRow label="Rupees credited by the bank" required width="lg" hint={impliedRate > 0 ? `${currencySymbol()}${impliedRate.toFixed(4)} per ${fxCurrency}; the difference from each invoice's rate is an exchange gain or loss.` : undefined}>
             <MoneyInput valuePaise={rupeesCredited} onChangePaise={setRupeesCredited} />
           </FormRow>
         )}

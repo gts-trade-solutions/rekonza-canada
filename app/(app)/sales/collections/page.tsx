@@ -23,7 +23,7 @@ import { Field, MoneyInput } from '@/components/shared/form-bits';
 import { api } from '@/lib/api/client';
 import { useApi, useApiAction } from '@/lib/api/use-api';
 import { usePermission } from '@/lib/store/hooks';
-import { formatINRCompact } from '@/lib/money';
+import { formatINRCompact, currencySymbol, moneyLocale } from '@/lib/money';
 import { DeleteConfirmDialog, RowActions } from '@/components/shared/row-actions';
 
 interface Row {
@@ -213,7 +213,7 @@ function FollowUpHistory({ customer, canEdit, onClose, onChanged }: { customer: 
                     <p className="whitespace-pre-line">{x.note}</p>
                     <p className="text-xs text-muted-foreground">
                       <span className="capitalize">{x.kind}</span> · {new Date(x.at).toLocaleDateString('en-IN')}{x.by ? ` · ${x.by}` : ''}{x.invoiceNumber ? ` · ${x.invoiceNumber}` : ''}
-                      {x.promisedDate ? ` · promised ${x.promisedPaise ? `₹${(x.promisedPaise / 100).toLocaleString('en-IN')} ` : ''}by ${new Date(x.promisedDate).toLocaleDateString('en-IN')}` : ''}
+                      {x.promisedDate ? ` · promised ${x.promisedPaise ? `${currencySymbol()}${(x.promisedPaise / 100).toLocaleString(moneyLocale().locale)} ` : ''}by ${new Date(x.promisedDate).toLocaleDateString('en-IN')}` : ''}
                       {x.nextFollowup ? ` · chase ${new Date(x.nextFollowup).toLocaleDateString('en-IN')}` : ''}
                     </p>
                   </div>

@@ -47,6 +47,7 @@ import { CODE } from '../ledger/chart-of-accounts';
 import { balanceSheet, isDebitNormal, profitAndLoss, type AccountBalance, type ReportBasis } from './statements';
 import { dayBefore } from './stock';
 import { defaultLine as scheduleIIIDefault, overrides as scheduleIIIOverrides } from './schedule-iii';
+import { LEASE_ACCOUNTS, leaseCashFlows, leaseCurrentPortion } from '../services/leases';
 
 // ── Lines ────────────────────────────────────────────────────────────────────
 
@@ -61,6 +62,7 @@ export const GAAP_BS_LINES = {
   ppe_net: { section: 'noncurrent_assets', label: 'Property and equipment, net of accumulated depreciation' },
   construction_in_progress: { section: 'noncurrent_assets', label: 'Construction in progress' },
   intangible_assets: { section: 'noncurrent_assets', label: 'Intangible assets, net' },
+  rou_assets: { section: 'noncurrent_assets', label: 'Right-of-use assets, net' },
   long_term_investments: { section: 'noncurrent_assets', label: 'Long-term investments' },
   deferred_tax_assets: { section: 'noncurrent_assets', label: 'Deferred tax assets' },
   other_noncurrent_assets: { section: 'noncurrent_assets', label: 'Other non-current assets' },
@@ -69,7 +71,9 @@ export const GAAP_BS_LINES = {
   accrued_liabilities: { section: 'current_liabilities', label: 'Accrued expenses and other current liabilities' },
   taxes_payable: { section: 'current_liabilities', label: 'Income and other taxes payable' },
   deferred_revenue: { section: 'current_liabilities', label: 'Deferred revenue' },
+  lease_liabilities_current: { section: 'current_liabilities', label: 'Lease liabilities, current portion' },
   long_term_debt: { section: 'noncurrent_liabilities', label: 'Long-term debt' },
+  lease_liabilities: { section: 'noncurrent_liabilities', label: 'Lease liabilities, non-current' },
   deferred_tax_liabilities: { section: 'noncurrent_liabilities', label: 'Deferred tax liabilities' },
   other_long_term_liabilities: { section: 'noncurrent_liabilities', label: 'Other long-term liabilities' },
   paid_in_capital: { section: 'equity', label: 'Common stock and additional paid-in capital' },
@@ -156,6 +160,8 @@ export function defaultGaapLine(a: { code: string; name: string; type: AccountBa
       if (a.subtype === 'fixed_asset') return 'ppe_net';
       if (a.subtype === 'cwip') return 'construction_in_progress';
       if (a.subtype === 'intangible') return 'intangible_assets';
+      // Leased assets (services/leases.ts), net of their depreciation and amortization.
+      if (a.subtype === 'right_of_use') return 'rou_assets';
       if (a.subtype === 'investment') return 'long_term_investments';
       if (isDeferredTax(a.name)) return 'deferred_tax_assets';
       // Security deposits are recovered when the lease or connection ends, not within the year.
@@ -167,6 +173,9 @@ export function defaultGaapLine(a: { code: string; name: string; type: AccountBa
       // A bank overdraft is a borrowing under US GAAP, not negative cash.
       if (a.subtype === 'credit_card' || a.subtype === 'bank_od') return 'short_term_debt';
       if (a.subtype === 'loan') return 'long_term_debt';
+      // The part due within twelve months is moved to current on the date (position, below).
+      if (a.subtype === 'lease') return 'lease_liabilities';
+      if (a.subtype === 'deferred_revenue') return 'deferred_revenue';
       if (isDeferredTax(a.name)) return 'deferred_tax_liabilities';
       if (a.subtype === 'tax' || a.code === CODE.INCOME_TAX_PROVISION) return 'taxes_payable';
       if (a.code === CODE.UNEARNED) return 'deferred_revenue';
@@ -279,6 +288,16 @@ async function position(
     if (!line) continue;
     const debitLine = line.section.endsWith('assets');
     addAccount(line, 'currentPaise', r, signed(r, debitLine));
+  }
+  // Lease liabilities paid off within twelve months of the date are current
+  // (ASC 842-20-45-1); the lease schedules say how much that is.
+  const leases = lines.get('lease_liabilities')!;
+  if (leases.currentPaise) {
+    const due = Math.min(await leaseCurrentPortion(ex, orgId, asOf, branchId), leases.currentPaise);
+    if (due) {
+      addAccount(lines.get('lease_liabilities_current')!, 'currentPaise', { accountId: 'lease-current', code: LEASE_ACCOUNTS.liability.code, name: 'Lease payments due within twelve months, less interest' }, due);
+      addAccount(leases, 'currentPaise', { accountId: 'lease-current-less', code: LEASE_ACCOUNTS.liability.code, name: 'Less: current portion' }, -due);
+    }
   }
   // Earnings are not posted to any account (statements.ts works them out), so
   // they are shown as their own rows under retained earnings.
@@ -560,6 +579,16 @@ async function flowsFor(
   const depreciation = is('depreciation');
   const disposal = is('disposal_loss');
   const creditLosses = is('credit_losses');
+  // Leases (services/leases.ts). A new lease moves no cash: its right-of-use
+  // asset and liability are left out. Finance-lease principal is financing;
+  // an operating lease's payments stay in operating activities, as its
+  // amortization added back and the change in its liability.
+  const lease = await leaseCashFlows(ex, orgId, from, to, branchId);
+  const rouDepreciation = perf.lines.get('depreciation')!.accounts
+    .filter((a) => a.code === LEASE_ACCOUNTS.depreciation.code).reduce((t, a) => t + a.currentPaise, 0);
+  const leaseLiabilityChange = d('lease_liabilities') + d('lease_liabilities_current');
+  const operatingLeaseAmortization = lease.newLeasesPaise - d('rou_assets') - rouDepreciation;
+  const operatingLeaseLiabilities = leaseLiabilityChange - lease.newLeasesPaise - lease.financePrincipalPaise;
 
   return {
     operating: [
@@ -567,6 +596,7 @@ async function flowsFor(
       { key: 'depreciation', label: 'Depreciation and amortization', v: depreciation },
       { key: 'credit_losses', label: 'Provision for credit losses', v: creditLosses },
       { key: 'disposal_loss', label: 'Loss (gain) on disposal of assets', v: disposal },
+      { key: 'operating_lease_amortization', label: 'Amortization of operating lease right-of-use assets', v: operatingLeaseAmortization },
       // Receivables before the credit losses charged against them, which are added back above.
       { key: 'accounts_receivable', label: 'Accounts receivable', v: -d('accounts_receivable') - creditLosses, change: true },
       { key: 'inventories', label: 'Inventories', v: -d('inventories'), change: true },
@@ -578,6 +608,7 @@ async function flowsFor(
       { key: 'deferred_revenue', label: 'Deferred revenue', v: d('deferred_revenue'), change: true },
       { key: 'deferred_tax_liabilities', label: 'Deferred tax liabilities', v: d('deferred_tax_liabilities'), change: true },
       { key: 'other_long_term_liabilities', label: 'Other long-term liabilities', v: d('other_long_term_liabilities'), change: true },
+      { key: 'operating_lease_liabilities', label: 'Operating lease liabilities', v: operatingLeaseLiabilities, change: true },
     ],
     investing: [
       // The change in the net carrying amount, with this period's depreciation
@@ -585,7 +616,8 @@ async function flowsFor(
       {
         key: 'capex',
         label: 'Purchases of property, equipment and intangible assets, net of disposal proceeds',
-        v: -(d('ppe_net') + d('construction_in_progress') + d('intangible_assets')) - depreciation - disposal,
+        // Depreciation of right-of-use assets is not property and equipment's: it is taken out with the leases.
+        v: -(d('ppe_net') + d('construction_in_progress') + d('intangible_assets')) - (depreciation - rouDepreciation) - disposal,
       },
       { key: 'investments', label: 'Purchases of investments, net of sales and maturities', v: -(d('short_term_investments') + d('long_term_investments')) },
       { key: 'other_noncurrent_assets', label: 'Deposits and other non-current assets', v: -d('other_noncurrent_assets') },
@@ -593,6 +625,7 @@ async function flowsFor(
     financing: [
       { key: 'short_term_debt', label: 'Net change in short-term borrowings', v: d('short_term_debt') },
       { key: 'long_term_debt', label: 'Proceeds from (repayment of) long-term debt, net', v: d('long_term_debt') },
+      { key: 'finance_lease_principal', label: 'Principal payments on finance lease liabilities', v: lease.financePrincipalPaise },
       { key: 'paid_in_capital', label: 'Capital contributed (withdrawn), net', v: d('paid_in_capital') },
       // Balances taken on when the book was opened: no money moved, but the
       // accounts they were entered against (a bank, say) did.
@@ -619,7 +652,8 @@ export async function usGaapCashFlows(
     flowsFor(ex, orgId, previous.from, previous.to, branchId, basis, over),
   ]);
   const zip = <T extends { key: string; label: string; v: Paise; change?: boolean }>(xs: T[], ys: T[]): GaapCashFlowLine[] =>
-    xs.map((x, i) => ({ key: x.key, label: x.label, currentPaise: x.v, previousPaise: ys[i].v, ...(x.change ? { change: true } : {}) }));
+    // `|| 0` turns a negated nothing (-0) into 0, so it never prints as "-0.00".
+    xs.map((x, i) => ({ key: x.key, label: x.label, currentPaise: x.v || 0, previousPaise: ys[i].v || 0, ...(x.change ? { change: true } : {}) }));
   const sum = (xs: { v: Paise }[]) => xs.reduce((t, x) => t + x.v, 0);
   const operating: Pair = [sum(a.operating), sum(b.operating)];
   const investing: Pair = [sum(a.investing), sum(b.investing)];

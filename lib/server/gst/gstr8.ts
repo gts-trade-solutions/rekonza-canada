@@ -40,9 +40,10 @@ import {
   saveAmendments, updateWithholdingPayment, deleteWithholdingPayment,
   type Amendment, type AmendmentValues, type InterestLateFee, type WithholdingPaymentInput, type WithholdingPaymentView,
 } from './withholding-common';
+import { currencySymbol, moneyLocale } from '../../money';
 
 const because = (reason?: string | null) => (reason?.trim() ? ` — ${reason.trim()}` : '');
-const rupees = (paise: number) => `₹${(paise / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const rupees = (paise: number) => `${currencySymbol()}${(paise / 100).toLocaleString(moneyLocale().locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const OFF = 'This company is not set up as an e-commerce operator. Turn it on in Settings → Statutory → E-commerce operator (GSTR-8) first.';
 
 export type EcoSection = '52' | '9_5';

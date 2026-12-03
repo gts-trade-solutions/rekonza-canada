@@ -13,9 +13,10 @@ import { logAudit, auditMeta } from '@/lib/server/audit';
 import { ownedBy } from '@/lib/server/own-records';
 import { assertOwnedRow } from '@/lib/server/own-rows';
 
+// Dates are checked here: a malformed one is the caller's mistake (400), not a database error (security scan, 2026-12-03).
 const ListQuery = z.object({
-  from: z.string().optional(),
-  to: z.string().optional(),
+  from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Give dates as yyyy-mm-dd.').optional(),
+  to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Give dates as yyyy-mm-dd.').optional(),
   status: z.string().optional(),
   /** Issued and not yet fully settled — what a payment screen can be applied to. */
   open: z.coerce.boolean().optional(),
@@ -170,7 +171,7 @@ export const GET = route(
           r.status === 'void' ? 0 : toPaiseFromSql(r.total) - toPaiseFromSql(r.amount_paid),
         currency: r.currency,
         // In the invoice's own currency, for one priced in another.
-        fcBalancePaise: r.currency === 'INR' || r.status === 'void' ? null : toPaiseFromSql(r.fc_total ?? '0') - toPaiseFromSql(r.fc_amount_paid),
+        fcBalancePaise: r.fc_total === null || r.fc_total === undefined || r.status === 'void' ? null : toPaiseFromSql(r.fc_total ?? '0') - toPaiseFromSql(r.fc_amount_paid),
         einvoice: {
           status: markBy.get(r.id)?.status ?? 'not_applicable',
           irn: markBy.get(r.id)?.irn ?? null,

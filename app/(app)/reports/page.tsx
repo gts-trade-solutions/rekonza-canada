@@ -28,10 +28,12 @@ interface ReportDef {
   description: string;
   /** Not yet built — shown but not linked. */
   soon?: boolean;
+  /** Only in a company of this country (migration 140): India's GST reports, Canada's returns. */
+  country?: 'IN' | 'CA';
 }
 
 /** Zoho's categories, in Zoho's order. */
-const CATALOGUE: { group: string; blurb: string; reports: ReportDef[] }[] = [
+const CATALOGUE: { group: string; blurb: string; blurbCA?: string; reports: ReportDef[] }[] = [
   {
     group: 'Business Overview',
     blurb: 'How the business performed, and what it is worth.',
@@ -84,7 +86,7 @@ const CATALOGUE: { group: string; blurb: string; reports: ReportDef[] }[] = [
       { title: 'Sales by Item', href: '/reports/sales-by-item', description: 'What actually sells, by value and quantity.' },
       { title: 'Sales by Salesperson', href: '/reports/sales-by-salesperson', description: 'Who booked it, and how much they collected.' },
       { title: 'Sales Summary', href: '/reports/sales-summary', description: 'Month by month: invoices, credit notes, net sales and GST charged.' },
-      { title: 'Sales by Supply', href: '/reports/sales-by-supply', description: 'Domestic and international, goods and services separately; exports under LUT (IGST nil) and with IGST paid.' },
+      { title: 'Sales by Supply', href: '/reports/sales-by-supply', description: 'Domestic and international, goods and services separately; exports under LUT (IGST nil) and with IGST paid.', country: 'IN' },
     ],
   },
   {
@@ -171,18 +173,27 @@ const CATALOGUE: { group: string; blurb: string; reports: ReportDef[] }[] = [
       { title: 'Budget vs Actual', href: '/accountant/budgets', description: 'Each account against its budget, with the variance and the pace.' },
       { title: 'Cost Centre Profit and Loss', href: '/accountant/cost-centres', description: 'Income and expense by cost centre.' },
       { title: 'Profit by Reporting Tag', href: '/reports/profit-by-tag', description: 'Income, expense and profit under each value of a tag: region, channel, product line.' },
-      { title: 'Payroll Register', href: '/payroll/runs', description: 'Each month’s salaries, deductions and payslips.' },
+      { title: 'Payroll Register', href: '/payroll/runs', description: 'Each month’s salaries, deductions and payslips.', country: 'IN' },
+      { title: 'Payroll Register', href: '/payroll/canada', description: 'Each pay run: gross pay, CPP/QPP, EI, QPIP and income tax held back, and the remittances.', country: 'CA' },
     ],
   },
   {
     group: 'Taxes',
     blurb: 'Everything the GST portal and your CA will ask for.',
+    blurbCA: 'Everything the CRA, Revenu Québec and the provinces will ask for.',
     reports: [
-      { title: 'GSTR-1 Summary', href: '/gst/gstr1', description: 'Outward supplies, section by section.' },
-      { title: 'GSTR-3B Summary', href: '/gst/gstr3b', description: 'Monthly liability with input credit set-off.' },
-      { title: 'ITC Reconciliation', href: '/gst/itc-reconciliation', description: "Your books against the government's GSTR-2B." },
-      { title: 'TDS & TCS', href: '/gst/tds-tcs', description: 'Tax withheld, by section and party.' },
-      { title: 'E-invoice Register', href: '/gst/einvoices', description: 'IRN status and the 30-day reporting window.' },
+      { title: 'GSTR-1 Summary', href: '/gst/gstr1', description: 'Outward supplies, section by section.', country: 'IN' },
+      { title: 'GSTR-3B Summary', href: '/gst/gstr3b', description: 'Monthly liability with input credit set-off.', country: 'IN' },
+      { title: 'ITC Reconciliation', href: '/gst/itc-reconciliation', description: "Your books against the government's GSTR-2B.", country: 'IN' },
+      { title: 'TDS & TCS', href: '/gst/tds-tcs', description: 'Tax withheld, by section and party.', country: 'IN' },
+      { title: 'E-invoice Register', href: '/gst/einvoices', description: 'IRN status and the 30-day reporting window.', country: 'IN' },
+      { title: 'GST/HST Return', href: '/sales-tax', description: 'The GST34 lines for the period: GST/HST collected, input tax credits, net tax and when it is due.', country: 'CA' },
+      { title: 'QST Return (Quebec)', href: '/sales-tax?tab=qst', description: 'QST collected and input tax refunds, for Revenu Québec.', country: 'CA' },
+      { title: 'PST Returns', href: '/sales-tax?tab=pst', description: 'British Columbia PST, Manitoba RST and Saskatchewan PST collected, by province.', country: 'CA' },
+      { title: 'T5018 Contract Payments', href: '/tax-returns', description: 'Construction subcontractors paid more than $500, and their slips.', country: 'CA' },
+      { title: 'NR4 Non-Residents', href: '/tax-returns?tab=nr4', description: 'Part XIII tax held back from non-residents, the slips and the monthly remittances.', country: 'CA' },
+      { title: 'CCA (Schedule 8)', href: '/tax-returns?tab=cca', description: 'Capital cost allowance by class from the fixed-asset register.', country: 'CA' },
+      { title: 'GIFI (T2)', href: '/tax-returns?tab=gifi', description: 'Schedules 100 and 125 under CRA codes, checked against the books.', country: 'CA' },
     ],
   },
   {
@@ -202,6 +213,8 @@ const needs = (href: string) =>
   href === '/reports/scheduled' ? 'reports'
     : href.startsWith('/reports/stock-') || href.startsWith('/inventory/') ? 'inventory'
     : href.startsWith('/payroll/') ? 'payroll'
+    : href.startsWith('/sales-tax') ? 'gst'
+    : href.startsWith('/tax-returns') ? 'reports'
     : href.startsWith('/reports/') ? reportModule(href.slice('/reports/'.length)) : href.startsWith('/gst/') ? 'gst' : 'accountant';
 const VISIT_KEY = 'rekonza.reports.visited';
 const FAV_KEY = 'rekonza-report-favourites';
@@ -219,9 +232,10 @@ export default function ReportsPage() {
   const [favourites, setFavourites] = useState<string[]>([]);
   // Report-level rights: a custom role may see some groups of reports and not others.
   const role = useAppStore((s) => s.session?.role);
+  const country = useAppStore((s) => s.org?.country) ?? 'IN';
   const catalogue = useMemo(() => CATALOGUE
-    .map((g) => ({ ...g, reports: g.reports.filter((r) => hasPermission(role, needs(r.href), 'view') && (!restricted || !isCompanyWideScreen(r.href))) }))
-    .filter((g) => g.reports.length), [role, restricted]);
+    .map((g) => ({ ...g, blurb: country === 'CA' && g.blurbCA ? g.blurbCA : g.blurb, reports: g.reports.filter((r) => (r.country ?? country) === country && hasPermission(role, needs(r.href), 'view') && (!restricted || !isCompanyWideScreen(r.href))) }))
+    .filter((g) => g.reports.length), [role, restricted, country]);
   const ALL = useMemo(() => catalogue.flatMap((g) => g.reports.map((r) => ({ ...r, group: g.group }))), [catalogue]);
 
   // Favourites are a per-viewer convenience, so local storage is the right home.

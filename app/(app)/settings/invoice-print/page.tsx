@@ -28,6 +28,7 @@ import { useApi } from '@/lib/api/use-api';
 import { usePermission } from '@/lib/store/hooks';
 import { isValidVpa, upiPayUri } from '@/lib/billing/upi';
 import { layoutFor, templateInfo, type PrintTemplate } from '@/lib/print-template';
+import { useCanadian } from '@/lib/tax/use-ca-rates';
 
 const NONE = 'none';
 
@@ -86,6 +87,8 @@ export default function InvoicePrintPage() {
 
 function PrintForm({ data, onSaved }: { data: InvoicePrintSettings; onSaved: () => void }) {
   const canEdit = usePermission('settings', 'edit');
+  // A Canadian company prints its institution and transit numbers, and no UPI code.
+  const canadian = useCanadian();
   const [f, setF] = useState<Form>(() => toForm(data));
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -207,9 +210,16 @@ function PrintForm({ data, onSaved }: { data: InvoicePrintSettings; onSaved: () 
                 hint={chosen?.last4 ? `Must end ${chosen.last4}, as recorded for this account.` : undefined}>
                 <Input value={f.accountNumber} onChange={(e) => set('accountNumber', e.target.value)} disabled={!canEdit} inputMode="numeric" />
               </Field>
-              <Field label="IFSC" required>
-                <Input value={f.ifsc} onChange={(e) => set('ifsc', e.target.value.toUpperCase())} disabled={!canEdit} />
-              </Field>
+              {canadian ? (
+                <Field label="Institution and transit" required hint="As on a void cheque: 003-01234">
+                  <Input value={/^0\d{8}$/.test(f.ifsc) ? `${f.ifsc.slice(1, 4)}-${f.ifsc.slice(4)}` : f.ifsc} placeholder="003-01234"
+                    onChange={(e) => set('ifsc', e.target.value.replace(/[^\d-]/g, '').slice(0, 9))} disabled={!canEdit} data-slot="print-transit" />
+                </Field>
+              ) : (
+                <Field label="IFSC" required>
+                  <Input value={f.ifsc} onChange={(e) => set('ifsc', e.target.value.toUpperCase())} disabled={!canEdit} />
+                </Field>
+              )}
               <Field label="Account holder" hint={`Blank prints ${data.orgName}.`}>
                 <Input value={f.accountHolder} onChange={(e) => set('accountHolder', e.target.value)} disabled={!canEdit} />
               </Field>
@@ -220,7 +230,7 @@ function PrintForm({ data, onSaved }: { data: InvoicePrintSettings; onSaved: () 
           )}
         </Card>
 
-        <Card className="space-y-4 p-5">
+        {!canadian && <Card className="space-y-4 p-5">
           <div className="flex items-center justify-between gap-3">
             <h3 className="text-sm font-semibold">UPI</h3>
             <label className="flex items-center gap-2 text-sm">
@@ -241,7 +251,7 @@ function PrintForm({ data, onSaved }: { data: InvoicePrintSettings; onSaved: () 
             wrong amount and the receipt can be matched to the invoice. It is left off paid and cancelled
             invoices and exports.
           </p>
-        </Card>
+        </Card>}
 
         <Card className="space-y-4 p-5">
           <h3 className="text-sm font-semibold">Standard wording</h3>
@@ -285,7 +295,7 @@ function PrintForm({ data, onSaved }: { data: InvoicePrintSettings; onSaved: () 
         )}
       </div>
 
-      <Card className="h-fit space-y-3 p-5 text-center">
+      {!canadian && <Card className="h-fit space-y-3 p-5 text-center">
         <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">How the UPI code prints</p>
         {f.upiId && upiOk && f.showUpiQr ? (
           <>
@@ -302,7 +312,7 @@ function PrintForm({ data, onSaved }: { data: InvoicePrintSettings; onSaved: () 
         ) : (
           <p className="text-xs text-muted-foreground">Add a UPI ID to see the code.</p>
         )}
-      </Card>
+      </Card>}
     </div>
   );
 }

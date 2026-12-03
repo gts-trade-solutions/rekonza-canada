@@ -22,6 +22,7 @@ import {
 import { challanFromSalesOrder, invoiceFromChallan, invoiceFromSalesOrder } from '@/lib/server/services/order-flow';
 import { salesDocLinks } from '@/lib/server/services/sales-doc-links';
 import { raiseProforma, setOrderStage, STAGE_LABEL } from '@/lib/server/services/order-stages';
+import { currencySymbol, moneyLocale } from '@/lib/money';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // One endpoint for the five documents that surround an invoice.
@@ -36,8 +37,8 @@ type Kind = (typeof KINDS)[number];
 
 const ListQuery = z.object({
   kind: z.enum(KINDS),
-  from: z.string().optional(),
-  to: z.string().optional(),
+  from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Give dates as yyyy-mm-dd.').optional(),
+  to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Give dates as yyyy-mm-dd.').optional(),
   status: z.string().optional(),
   customerId: z.string().optional(),
   search: z.string().optional(),
@@ -442,7 +443,7 @@ export const PATCH = route(
           const out = await applyCreditNote(trx, orgId, user.userId, id, { date: input.date, allocations: input.allocations });
           await logAudit({
             trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'update', targetType: 'credit_note', targetId: id,
-            detail: `Applied ₹${(out.appliedPaise / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })} to ${input.allocations.filter((a) => a.amountPaise > 0).length} invoice(s)`,
+            detail: `Applied ${currencySymbol()}${(out.appliedPaise / 100).toLocaleString(moneyLocale().locale, { minimumFractionDigits: 2 })} to ${input.allocations.filter((a) => a.amountPaise > 0).length} invoice(s)`,
             payload: { before, after: await headRow(trx, 'credit_notes', orgId, id) }, ...auditMeta(req),
           });
           return out;

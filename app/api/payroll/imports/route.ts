@@ -6,6 +6,7 @@ import { changeReason } from '@/lib/server/request-context';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import { importPayroll, listImports, reverseImport } from '@/lib/server/payroll/payroll-import';
 import { monthLabel } from '@/lib/date-range';
+import { currencySymbol, moneyLocale } from '@/lib/money';
 
 // Payroll run in another system, imported as the month's salary register: it
 // posts the salary journal (and its payment, when given). See
@@ -38,7 +39,7 @@ export const POST = route(
       const r = await importPayroll(trx, orgId, user.userId, input, input.dryRun);
       if (r.posted) {
         await logAudit({ trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'import', targetType: 'payroll_import', targetId: r.importId!,
-          targetLabel: `Payroll ${input.month}`, detail: `Salary register for ${monthLabel(input.month)} imported${input.sourceSystem ? ` from ${input.sourceSystem}` : ''}: ${r.totals.employees} employees, gross ₹${(r.totals.grossPaise / 100).toLocaleString('en-IN')}, net ₹${(r.totals.netPaise / 100).toLocaleString('en-IN')}`,
+          targetLabel: `Payroll ${input.month}`, detail: `Salary register for ${monthLabel(input.month)} imported${input.sourceSystem ? ` from ${input.sourceSystem}` : ''}: ${r.totals.employees} employees, gross ${currencySymbol()}${(r.totals.grossPaise / 100).toLocaleString(moneyLocale().locale)}, net ${currencySymbol()}${(r.totals.netPaise / 100).toLocaleString(moneyLocale().locale)}`,
           ...auditMeta(req) });
       }
       return { ...r, importId: r.importId ? String(r.importId) : null };

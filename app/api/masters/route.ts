@@ -1,4 +1,5 @@
 import { db } from '@/lib/server/db';
+import { readProvincialRegistrations } from '@/lib/server/services/tax-profile';
 import { route, asId } from '@/lib/server/http';
 import { ownerScope } from '@/lib/server/own-records';
 import { toPaiseFromSql } from '@/lib/server/money-sql';
@@ -29,7 +30,7 @@ export const GET = route(
         .select([
           'id', 'kind', 'display_name', 'gstin', 'pan', 'gst_treatment', 'state_code',
           'email', 'phone', 'payment_terms', 'is_msme', 'tds_section', 'billing_address', 'currency', 'bill_wise',
-          'country', 'supplies',
+          'country', 'supplies', 'ca_marketplace_collects',
         ])
         .where('org_id', '=', orgId)
         .where('is_archived', '=', 0)
@@ -39,7 +40,7 @@ export const GET = route(
         .selectFrom('items')
         .select([
           'id', 'kind', 'name', 'sku', 'hsn_sac', 'uqc', 'sale_price',
-          'purchase_price', 'gst_rate_pct', 'tax_pref', 'track_inventory', 'track_batches', 'track_serials', 'alt_uqc', 'alt_factor', 'mrp', 'origin',
+          'purchase_price', 'gst_rate_pct', 'tax_pref', 'pst_exempt', 'track_inventory', 'track_batches', 'track_serials', 'alt_uqc', 'alt_factor', 'mrp', 'origin',
           'description', 'purchase_description', 'item_type', 'preferred_vendor_id',
         ])
         .where('org_id', '=', orgId)
@@ -135,6 +136,11 @@ export const GET = route(
         fiscalYearStart: `${fyStartYear}-${String(fyStartMonth).padStart(2, '0')}-01`,
         fiscalYearEnd: fyEnd.toISOString().slice(0, 10),
         baseCurrency: org.base_currency,
+        // India or Canada (migration 140), and a Canadian company's provincial
+        // registrations and GST/HST reporting period.
+        country: org.country === 'CA' ? 'CA' : 'IN',
+        provincialRegistrations: readProvincialRegistrations(org.provincial_registrations),
+        filingFrequency: org.gst_filing_frequency,
         address: org.address,
         email: org.email,
         phone: org.phone,
@@ -169,6 +175,8 @@ export const GET = route(
         billingAddress: c.billing_address,
         country: c.country,
         supplies: c.supplies,
+        // A Canadian marketplace that collects the sales tax itself (migration 147).
+        caMarketplaceCollects: c.ca_marketplace_collects,
       })),
       items: items.map((i) => ({
         id: asId(i.id),
@@ -182,6 +190,7 @@ export const GET = route(
         purchasePricePaise: toPaiseFromSql(i.purchase_price),
         gstRatePct: Number(i.gst_rate_pct),
         taxPref: i.tax_pref,
+        pstExempt: !!i.pst_exempt,
         trackInventory: !!i.track_inventory,
         trackBatches: !!i.track_batches,
         trackSerials: !!i.track_serials,

@@ -12,6 +12,7 @@ import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Field, MoneyInput } from '@/components/shared/form-bits';
 import { api } from '@/lib/api/client';
+import { useCanadian } from '@/lib/tax/use-ca-rates';
 
 export function ItemGroupDialog({ open, onOpenChange, onCreated }: { open: boolean; onOpenChange: (o: boolean) => void; onCreated: () => void }) {
   const [name, setName] = useState('');
@@ -19,6 +20,8 @@ export function ItemGroupDialog({ open, onOpenChange, onCreated }: { open: boole
   const [hsn, setHsn] = useState('');
   const [uqc, setUqc] = useState('NOS');
   const [gst, setGst] = useState(18);
+  // A Canadian company (migration 140): no HSN and no rate on the item; each document charges its province's tax.
+  const canadian = useCanadian();
   const [sale, setSale] = useState(0);
   const [cost, setCost] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -30,7 +33,7 @@ export function ItemGroupDialog({ open, onOpenChange, onCreated }: { open: boole
     setBusy(true);
     try {
       const r = await api.post<{ id: string; variants: number }>('/api/item-groups', {
-        name: name.trim(), attributes: parsed, hsnSac: hsn || null, uqc, gstRatePct: gst, salePricePaise: sale, purchasePricePaise: cost,
+        name: name.trim(), attributes: parsed, hsnSac: canadian ? null : hsn || null, uqc, gstRatePct: canadian ? 0 : gst, salePricePaise: sale, purchasePricePaise: cost,
       });
       toast.success(`${r.variants} variants made`, { description: 'Each is an item of its own: set its own price or stock as needed.' });
       onCreated();
@@ -63,15 +66,15 @@ export function ItemGroupDialog({ open, onOpenChange, onCreated }: { open: boole
             {attrs.length < 3 && <Button size="sm" variant="ghost" onClick={() => setAttrs([...attrs, { name: 'Colour', values: '' }])} className="gap-1"><Plus className="size-3.5" /> Attribute</Button>}
             <p className="text-xs text-muted-foreground">{count ? `${count} variant${count === 1 ? '' : 's'} will be made.` : 'Add values to see the variants.'}{count > 100 ? ' A group holds at most 100.' : ''}</p>
           </div>
-          <Field label="HSN code"><Input value={hsn} onChange={(e) => setHsn(e.target.value.replace(/\D/g, '').slice(0, 8))} /></Field>
+          {!canadian && <Field label="HSN code"><Input value={hsn} onChange={(e) => setHsn(e.target.value.replace(/\D/g, '').slice(0, 8))} /></Field>}
           <Field label="Unit"><Input value={uqc} onChange={(e) => setUqc(e.target.value.toUpperCase().slice(0, 8))} /></Field>
           <Field label="Selling price"><MoneyInput valuePaise={sale} onChangePaise={setSale} /></Field>
           <Field label="Cost price"><MoneyInput valuePaise={cost} onChangePaise={setCost} /></Field>
-          <Field label="GST rate">
+          {canadian ? <p className="self-end pb-2 text-xs text-muted-foreground">Taxed by the province on each document.</p> : <Field label="GST rate">
             <select value={gst} onChange={(e) => setGst(Number(e.target.value))} className="h-9 rounded-md border bg-background px-2 text-sm">
               {[0, 5, 12, 18, 28].map((r) => <option key={r} value={r}>{r}%</option>)}
             </select>
-          </Field>
+          </Field>}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>

@@ -9,7 +9,7 @@
 // stockholders' equity, each with the previous period beside it. The lines and
 // why each account lands where it does are in lib/server/reports/us-gaap.ts.
 //
-// Amounts are in rupees with thousands grouping and negatives in brackets, as
+// Amounts are in the company's currency with thousands grouping and negatives in brackets, as
 // US statements are read; every account line opens its ledger.
 
 import { useEffect, useState } from 'react';
@@ -24,7 +24,7 @@ import {
   type UsGaapEquityReport, type UsGaapIncomeStatementReport, type UsGaapLine,
 } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
-import { toRupees } from '@/lib/money';
+import { currencySymbol, toRupees } from '@/lib/money';
 import { FormatSwitch } from '@/components/reports/statement-formats';
 import { ledgerHref } from '@/lib/source-links';
 import { cn } from '@/lib/utils';
@@ -38,8 +38,8 @@ const period = (from: string, to: string) => `${fmt(from)} – ${fmt(to)}`;
 const th = 'px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground';
 
 const num = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-/** ₹1,234,567.00, and (₹1,234.00) for a negative, as US statements show a deduction. */
-const gaapText = (paise: number) => (paise < 0 ? `(₹${num.format(-paise / 100)})` : `₹${num.format(paise / 100)}`);
+/** $1,234,567.00 (or ₹ for an Indian company), and ($1,234.00) for a negative, as US statements show a deduction. */
+const gaapText = (paise: number) => (paise < 0 ? `(${currencySymbol()}${num.format(-paise / 100)})` : `${currencySymbol()}${num.format(paise / 100)}`);
 
 function Amt({ value, dim, blank }: { value: number; dim?: boolean; blank?: boolean }) {
   if (blank && value === 0) return <span className="num text-muted-foreground">—</span>;

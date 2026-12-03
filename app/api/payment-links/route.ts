@@ -6,6 +6,7 @@ import { logAudit, auditMeta } from '@/lib/server/audit';
 import { siteUrl } from '@/lib/server/mail/mailer';
 import { createPaymentLink, deletePaymentLink, gatewayStatus, onlinePayments, removeGateway, saveGateway } from '@/lib/server/services/payment-links';
 import { assertOwnedRow } from '@/lib/server/own-rows';
+import { currencySymbol } from '@/lib/money';
 
 // Online payments: whether this company's Razorpay is connected, connecting
 // it, and a payment link for an invoice (services/payment-links.ts).
@@ -49,7 +50,7 @@ export const POST = route(async ({ orgId, user, role, req }) => {
   // A payment link is for one's own invoice only, for someone who sees only their own records (own-rows.ts).
   await assertOwnedRow(db, 'invoices', orgId, Number(input.invoiceId), 'invoice');
   const r = await transaction((trx) => createPaymentLink(trx, orgId, user.userId, Number(input.invoiceId)));
-  if (!r.reused) await logAudit({ orgId, actorUserId: user.userId, actorName: user.name, action: 'send', targetType: 'invoice', targetId: Number(input.invoiceId), detail: `Payment link for ₹${(r.amountPaise / 100).toFixed(2)}`, ...auditMeta(req) });
+  if (!r.reused) await logAudit({ orgId, actorUserId: user.userId, actorName: user.name, action: 'send', targetType: 'invoice', targetId: Number(input.invoiceId), detail: `Payment link for ${currencySymbol()}${(r.amountPaise / 100).toFixed(2)}`, ...auditMeta(req) });
   return r;
 });
 

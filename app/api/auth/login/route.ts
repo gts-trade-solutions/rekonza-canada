@@ -7,6 +7,7 @@ import { route, body, ApiError, asId } from '@/lib/server/http';
 import { logAudit } from '@/lib/server/audit';
 import { createChallenge, LOCKOUT_MINUTES, MAX_ATTEMPTS } from '@/lib/server/auth/mfa';
 import { afterSignIn, assertSignInAllowed, knownDevice } from '@/lib/server/auth/sign-in-rules';
+import { passwordRefused } from '@/lib/server/auth/oidc';
 import { bucket, clear, count, overLimit } from '@/lib/server/auth/throttle';
 
 /** Failed sign-ins from one address in a window, whatever the accounts: stops one password tried across many. */
@@ -116,6 +117,13 @@ export const POST = route(
 
     if (!user.is_active) {
       throw new ApiError(403, 'This account has been disabled.', 'disabled');
+    }
+    // The company signs in through its own identity provider (migration 147):
+    // a password is refused to all but an admin, who keeps a way in when the
+    // provider is down. Asked only after the password was right, so it says
+    // nothing about who has an account.
+    if (await passwordRefused(db, user.org_id, user.role)) {
+      throw new ApiError(403, 'This company signs in through single sign-on. Use "Sign in with single sign-on" below.', 'sso_required');
     }
     // The book's own limits: where from.
     const who = { id: user.id, orgId: user.org_id, name: user.name, role: user.role };

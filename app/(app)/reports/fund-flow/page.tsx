@@ -43,7 +43,7 @@ export default function FundFlowPage() {
               {([['Sources of funds', d.sources, d.totalSourcesPaise], ['Applications of funds', d.applications, d.totalApplicationsPaise]] as const).map(([title, lines, total]) => (
                 <ReportTable key={title}>
                   <thead className="bg-muted/40 text-xs text-muted-foreground">
-                    <tr><th className="px-3 py-2 text-left font-medium">{title}</th><th className="px-3 py-2 text-right font-medium">₹</th></tr>
+                    <tr><th className="px-3 py-2 text-left font-medium">{title}</th><th className="px-3 py-2 text-right font-medium">Amount</th></tr>
                   </thead>
                   <tbody>
                     {lines.map((l) => (

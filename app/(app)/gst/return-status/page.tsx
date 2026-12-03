@@ -38,6 +38,7 @@ import { usePermission } from '@/lib/store/hooks';
 import { FILING_RETURNS, type FilingReturn } from '@/lib/gst/filing';
 import { returnHref } from '@/lib/gst/url-period';
 import { cn } from '@/lib/utils';
+import { currencySymbol, moneyLocale } from '@/lib/money';
 
 type Status = 'done' | 'late' | 'overdue' | 'due_soon' | 'upcoming';
 interface Row {
@@ -52,7 +53,7 @@ const PAYROLL_BY = 'Payroll → Statutory Reports';
 const fromPayroll = (r: Row) => r.done?.by === PAYROLL_BY;
 /** A payment is paid, a return is filed. */
 const doneLabel = (r: Row, st: Status) => (fromPayroll(r) && r.key !== 'salary-tds-return' ? (st === 'late' ? 'Paid late' : 'Paid') : LOOK[st].label);
-const rupees = (p: number) => `₹${(p / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`;
+const rupees = (p: number) => `${currencySymbol()}${(p / 100).toLocaleString(moneyLocale().locale, { minimumFractionDigits: 2 })}`;
 
 const AREAS: [string, string][] = [['gst', 'GST'], ['tds', 'TDS / TCS'], ['payroll', 'Payroll (PF, ESI, PT)'], ['income_tax', 'Income tax'], ['roc', 'ROC'], ['msme', 'MSME']];
 const MON = ['Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec', 'Jan', 'Feb', 'Mar'];

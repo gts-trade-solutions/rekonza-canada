@@ -21,6 +21,7 @@ import 'server-only';
 import { isValidGstin, GST_STATES } from '../../../tax/gst';
 import type { EinvoiceSource, EinvoiceLine } from './einvoice-payload';
 import { isServiceLine } from './einvoice-payload';
+import { currencySymbol } from '../../../money';
 
 export type Severity = 'error' | 'warning';
 
@@ -335,7 +336,7 @@ function checkTaxDirection(
     // edited one of them, and the portal recomputes and rejects.
     err(
       'lines.tax',
-      `CGST (₹${(cgst / 100).toFixed(2)}) and SGST (₹${(sgst / 100).toFixed(2)}) differ. They are always ` +
+      `CGST (${currencySymbol()}${(cgst / 100).toFixed(2)}) and SGST (${currencySymbol()}${(sgst / 100).toFixed(2)}) differ. They are always ` +
         'the same half of the tax.',
     );
   }
@@ -440,8 +441,8 @@ function checkLineArithmetic(
   if (Math.abs(l.lineTotalPaise - expected) > TOLERANCE_PAISE) {
     err(
       `${at}.lineTotal`,
-      `"${what}" totals ₹${(l.lineTotalPaise / 100).toFixed(2)} but its taxable value plus tax comes to ` +
-        `₹${(expected / 100).toFixed(2)}. The portal recomputes this and will reject the difference.`,
+      `"${what}" totals ${currencySymbol()}${(l.lineTotalPaise / 100).toFixed(2)} but its taxable value plus tax comes to ` +
+        `${currencySymbol()}${(expected / 100).toFixed(2)}. The portal recomputes this and will reject the difference.`,
     );
   }
 
@@ -453,8 +454,8 @@ function checkLineArithmetic(
     if (charged > 0 && Math.abs(charged - expectedTax) > TOLERANCE_PAISE) {
       err(
         `${at}.gstRatePct`,
-        `"${what}" is marked ${l.gstRatePct}% but carries ₹${(charged / 100).toFixed(2)} of tax on a ` +
-          `taxable value of ₹${(l.taxablePaise / 100).toFixed(2)}, which is ₹${(expectedTax / 100).toFixed(2)} ` +
+        `"${what}" is marked ${l.gstRatePct}% but carries ${currencySymbol()}${(charged / 100).toFixed(2)} of tax on a ` +
+          `taxable value of ${currencySymbol()}${(l.taxablePaise / 100).toFixed(2)}, which is ${currencySymbol()}${(expectedTax / 100).toFixed(2)} ` +
           'at that rate.',
       );
     }
@@ -475,10 +476,10 @@ function checkTotals(src: EinvoiceSource, err: (f: string, m: string) => void) {
   if (Math.abs(src.totalPaise - expected) > TOLERANCE_PAISE) {
     err(
       'total',
-      `The invoice total is ₹${(src.totalPaise / 100).toFixed(2)} but its parts add up to ` +
-        `₹${(expected / 100).toFixed(2)} — taxable ₹${(assessable / 100).toFixed(2)}, tax ` +
-        `₹${(taxes / 100).toFixed(2)}, other charges ₹${(other / 100).toFixed(2)}, rounding ` +
-        `₹${(src.roundOffPaise / 100).toFixed(2)}. The portal allows a rupee of difference, not this.`,
+      `The invoice total is ${currencySymbol()}${(src.totalPaise / 100).toFixed(2)} but its parts add up to ` +
+        `${currencySymbol()}${(expected / 100).toFixed(2)} — taxable ${currencySymbol()}${(assessable / 100).toFixed(2)}, tax ` +
+        `${currencySymbol()}${(taxes / 100).toFixed(2)}, other charges ${currencySymbol()}${(other / 100).toFixed(2)}, rounding ` +
+        `${currencySymbol()}${(src.roundOffPaise / 100).toFixed(2)}. The portal allows a rupee of difference, not this.`,
     );
   }
 

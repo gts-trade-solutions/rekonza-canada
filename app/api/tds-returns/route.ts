@@ -6,6 +6,7 @@ import { toPaiseFromSql } from '@/lib/server/money-sql';
 import { quarterReturn, recordChallan, type Quarter } from '@/lib/server/tax/tds-returns';
 import { deleteChallan, updateChallan } from '@/lib/server/gst/changes';
 import { changeReason } from '@/lib/server/request-context';
+import { currencySymbol, moneyLocale } from '@/lib/money';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // TDS and TCS returns, and the challans that deposit the tax.
@@ -80,7 +81,7 @@ export const POST = route(
     await logAudit({
       orgId, actorUserId: user.userId, actorName: user.name, action: 'create',
       targetType: 'tds_challan', targetId: result.id, targetLabel: `${input.bsrCode}/${input.serial}`,
-      detail: `${input.kind.toUpperCase()} challan for ${input.forMonth}: ₹${(result.totalPaise / 100).toLocaleString('en-IN')}`,
+      detail: `${input.kind.toUpperCase()} challan for ${input.forMonth}: ${currencySymbol()}${(result.totalPaise / 100).toLocaleString(moneyLocale().locale)}`,
       ...auditMeta(req),
     });
     return { id: asId(result.id), journalEntryId: asId(result.journalEntryId) };
@@ -97,7 +98,7 @@ export const PUT = route(
       await logAudit({
         trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'update',
         targetType: 'tds_challan', targetId: input.id, targetLabel: `${input.bsrCode}/${input.serial}`,
-        detail: `${input.kind.toUpperCase()} challan for ${input.forMonth} changed to ₹${(r.totalPaise / 100).toLocaleString('en-IN')}; its entry reversed and posted again`,
+        detail: `${input.kind.toUpperCase()} challan for ${input.forMonth} changed to ${currencySymbol()}${(r.totalPaise / 100).toLocaleString(moneyLocale().locale)}; its entry reversed and posted again`,
         ...auditMeta(req),
       });
       return { id: asId(input.id), journalEntryId: asId(r.journalEntryId) };

@@ -6,6 +6,7 @@ import { changeReason } from '@/lib/server/request-context';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import { paySalaries, reverseSalaryPayment, salaryBankFile, salaryPayments } from '@/lib/server/payroll/salary-payments';
 import { monthLabel } from '@/lib/date-range';
+import { currencySymbol, moneyLocale } from '@/lib/money';
 
 // One month's salary payments, employee by employee: who is paid and who is
 // not, paying some or all, the bank's bulk-transfer file, and taking one
@@ -45,13 +46,13 @@ export const POST = route(
       if (input.action === 'pay') {
         const r = await paySalaries(trx, orgId, user.userId, runId, { bankAccountId: input.bankAccountId, date: input.date, employeeIds: input.employeeIds ?? null, reference: input.reference });
         await logAudit({ trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'update', targetType: 'payroll', targetId: runId,
-          targetLabel: `Payroll ${runId}`, detail: `Salaries paid on ${input.date} to ${r.employees} employee(s): ₹${(r.paidPaise / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })}${r.fullyPaid ? '; everyone is paid' : ''}`, ...auditMeta(req) });
+          targetLabel: `Payroll ${runId}`, detail: `Salaries paid on ${input.date} to ${r.employees} employee(s): ${currencySymbol()}${(r.paidPaise / 100).toLocaleString(moneyLocale().locale, { minimumFractionDigits: 2 })}${r.fullyPaid ? '; everyone is paid' : ''}`, ...auditMeta(req) });
         return { entryId: String(r.entryId), paidPaise: r.paidPaise, employees: r.employees, fullyPaid: r.fullyPaid };
       }
       const reason = input.reason ?? changeReason();
       const r = await reverseSalaryPayment(trx, orgId, user.userId, input.paymentId, reason);
       await logAudit({ trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'void', targetType: 'payroll', targetId: r.runId,
-        targetLabel: `Payroll ${r.month}`, detail: `Salary payment of ₹${(r.amountPaise / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })} to ${r.name} for ${monthLabel(r.month)} taken back${reason ? `: ${reason}` : ''}`, ...auditMeta(req) });
+        targetLabel: `Payroll ${r.month}`, detail: `Salary payment of ${currencySymbol()}${(r.amountPaise / 100).toLocaleString(moneyLocale().locale, { minimumFractionDigits: 2 })} to ${r.name} for ${monthLabel(r.month)} taken back${reason ? `: ${reason}` : ''}`, ...auditMeta(req) });
       return { ok: true, reversalEntryId: String(r.reversalEntryId) };
     });
   },

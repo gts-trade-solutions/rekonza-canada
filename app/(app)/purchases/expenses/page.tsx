@@ -38,8 +38,9 @@ import { usePermission } from '@/lib/store/hooks';
 import { useSession } from '@/components/layout/session-provider';
 import { ALL_TIME, type RangeValue } from '@/lib/date-range';
 import { today } from '@/lib/selectors';
-import { formatINRCompact } from '@/lib/money';
+import { formatINRCompact, currencySymbol, moneyLocale } from '@/lib/money';
 import { GST_RATES } from '@/lib/tax/gst';
+import { useBranchCaRates } from '@/lib/tax/use-ca-rates';
 import { api, expenses as expenseApi, projects, type ExpenseListItem } from '@/lib/api/client';
 import { useApi, useApiAction } from '@/lib/api/use-api';
 import { CostCentrePicker } from '@/components/forms/cost-centre-picker';
@@ -77,6 +78,11 @@ export default function ExpensesPage() {
   const [range, setRange] = useState<RangeValue>(() => ({ ...ALL_TIME, mode: 'all' }));
   const [open, setOpen] = useState(false);
   const [f, setF] = useState(BLANK);
+  // A Canadian company (migration 140): the rates of the branch's province — HST, or GST with or without PST/QST.
+  const caRates = useBranchCaRates(session.user.branchId ?? session.branches[0]?.id, f.date || today());
+  useEffect(() => {
+    if (caRates && !caRates.options.some((o) => o.ratePct === f.gst)) setF((x) => ({ ...x, gst: caRates.full }));
+  }, [caRates, f.gst]);
   const [costCentreId, setCostCentreId] = useState('');
   const [tagging, setTagging] = useState<ExpenseListItem | null>(null);
   // Zoho's Edit and Delete on an expense.
@@ -288,7 +294,7 @@ export default function ExpensesPage() {
                       <NextNumberField kind="expense" date={f.date || today()} existing={editing ? editing.number : null} />
                     </Field>
                     <label className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm sm:col-span-2">
-                      <span>Mileage<span className="block text-xs text-muted-foreground">A journey claimed by the kilometre: the distance times the rate, with no GST.</span></span>
+                      <span>Mileage<span className="block text-xs text-muted-foreground">A journey claimed by the kilometre: the distance times the rate, with no {caRates ? 'sales tax' : 'GST'}.</span></span>
                       <Switch checked={f.mileage} onCheckedChange={(v) => setF({ ...f, mileage: v })} data-slot="mileage-switch" />
                     </label>
                     <Field label="Category" required className="sm:col-span-2">
@@ -306,18 +312,18 @@ export default function ExpensesPage() {
                         <Field label="Distance (km)" required>
                           <Input type="number" min={0} step="0.1" value={f.km || ''} onChange={(e) => setF({ ...f, km: Number(e.target.value) || 0 })} />
                         </Field>
-                        <Field label="Rate a km" required hint={f.km && f.ratePerKm ? `Comes to ₹${(Math.round(f.km * f.ratePerKm) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })}` : undefined}>
+                        <Field label="Rate a km" required hint={f.km && f.ratePerKm ? `Comes to ${currencySymbol()}${(Math.round(f.km * f.ratePerKm) / 100).toLocaleString(moneyLocale().locale, { minimumFractionDigits: 2 })}` : undefined}>
                           <MoneyInput valuePaise={f.ratePerKm} onChangePaise={(p) => setF({ ...f, ratePerKm: p })} />
                         </Field>
                       </>
                     ) : (
-                    <Field label="Amount paid" required hint="Including GST — the tax is extracted from it">
+                    <Field label="Amount paid" required hint={caRates ? 'Including the sales tax — it is extracted from it' : 'Including GST — the tax is extracted from it'}>
                       <MoneyInput valuePaise={f.amount} onChangePaise={(p) => setF({ ...f, amount: p })} />
                     </Field>
                     )}
-                    {!f.mileage && <Field label="GST rate">
+                    {!f.mileage && <Field label={caRates ? 'Tax rate' : 'GST rate'}>
                       <Combobox
-                        options={GST_RATES.map((r) => ({ value: String(r), label: `${r}%` }))}
+                        options={caRates ? caRates.options : GST_RATES.map((r) => ({ value: String(r), label: `${r}%` }))}
                         value={String(f.gst)}
                         onChange={(v) => setF({ ...f, gst: Number(v) })}
                         showAvatar={false}

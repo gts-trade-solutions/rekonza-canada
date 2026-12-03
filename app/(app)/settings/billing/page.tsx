@@ -34,14 +34,14 @@ import {
   REPORT_DOWNLOAD_CREDITS, REPORT_MARKUP_PCT, TYPICAL_CREDITS_PER_QUESTION, formatCredits,
   type BillingPeriod, type PackCode, type PlanCode,
 } from '@/lib/billing/catalog';
-import { formatINR } from '@/lib/money';
+import { formatRupees, RUPEE } from '@/lib/money';
 import { usePermission } from '@/lib/store/hooks';
 import { cn } from '@/lib/utils';
 
 const day = (iso: string | null) =>
   iso ? new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
 const whole = (paise: number) =>
-  `₹${(paise / 100).toLocaleString('en-IN', { maximumFractionDigits: paise % 100 ? 2 : 0, minimumFractionDigits: paise % 100 ? 2 : 0 })}`;
+  `${RUPEE}${(paise / 100).toLocaleString('en-IN', { maximumFractionDigits: paise % 100 ? 2 : 0, minimumFractionDigits: paise % 100 ? 2 : 0 })}`;
 
 const SOURCE_LABEL: Record<string, string> = {
   trial: 'Free trial',
@@ -220,7 +220,7 @@ function Billing({ d, refresh }: { d: BillingOverview; refresh: () => void }) {
                 </Badge>
               </div>
               <p className="mt-1 text-sm text-muted-foreground">
-                {formatINR(sub.amountPaise)} a {sub.period === 'yearly' ? 'year' : 'month'}, GST included
+                {formatRupees(sub.amountPaise)} a {sub.period === 'yearly' ? 'year' : 'month'}, GST included
               </p>
               <p className="mt-3 flex items-center gap-1.5 text-xs text-muted-foreground">
                 <CalendarClock className="size-3.5" />
@@ -356,7 +356,7 @@ function Billing({ d, refresh }: { d: BillingOverview; refresh: () => void }) {
                       <span className="text-sm font-normal text-muted-foreground">/{period === 'yearly' ? 'year' : 'month'}</span>
                     </p>
                     <p className="text-[11px] text-muted-foreground">
-                      {formatINR(withGst)} with GST · ₹{(perCredit / 100).toFixed(2)} a credit
+                      {formatRupees(withGst)} with GST · ₹{(perCredit / 100).toFixed(2)} a credit
                     </p>
                     <ul className="mt-3 flex-1 space-y-1 text-xs">
                       {p.highlights.map((h) => (
@@ -421,7 +421,7 @@ function Billing({ d, refresh }: { d: BillingOverview; refresh: () => void }) {
                   </p>
                   <p className="mt-3 text-xl font-semibold tabular-nums">{whole(p.pricePaise)}</p>
                   <p className="text-[11px] text-muted-foreground">
-                    {formatINR(p.withGstPaise)} with GST · ₹{(p.pricePaise / p.credits / 100).toFixed(2)} a credit
+                    {formatRupees(p.withGstPaise)} with GST · ₹{(p.pricePaise / p.credits / 100).toFixed(2)} a credit
                   </p>
                   <Button
                     size="sm"
@@ -474,7 +474,7 @@ function Billing({ d, refresh }: { d: BillingOverview; refresh: () => void }) {
                       <p className="text-sm">{p.description}</p>
                       {p.failureReason && <p className="text-xs text-destructive">{p.failureReason}</p>}
                     </td>
-                    <td className="whitespace-nowrap px-4 py-2.5 text-right tabular-nums">{formatINR(p.amountPaise)}</td>
+                    <td className="whitespace-nowrap px-4 py-2.5 text-right tabular-nums">{formatRupees(p.amountPaise)}</td>
                     <td className="px-4 py-2.5">
                       <Badge variant="outline" className={cn('text-[10px]', PAYMENT_STATUS[p.status]?.tone)}>
                         {PAYMENT_STATUS[p.status]?.label ?? p.status}

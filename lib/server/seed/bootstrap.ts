@@ -15,6 +15,7 @@ import 'server-only';
 
 import type { Trx } from '../db';
 import { installChartOfAccounts, accountIds, CODE, requireAccount } from '../ledger/chart-of-accounts';
+import { canadianiseChart } from '../ledger/chart-canada';
 import { postEntry, type DraftLine } from '../ledger/posting';
 import { hashPassword } from '../auth/password';
 import { SEED_ORG, SEED_BRANCHES, SEED_USERS } from '../../mock/seed/org';
@@ -54,6 +55,14 @@ export interface BootstrapOptions {
     email?: string | null;
     phone?: string | null;
     gstRegistrationType?: 'regular' | 'composition' | 'unregistered';
+    /**
+     * Canada (migration 140): books in CAD from 1 January, the provincial sales
+     * taxes it is registered for, and its GST/HST reporting period. India when
+     * left out, as every company was before.
+     */
+    country?: 'IN' | 'CA';
+    provincialRegistrations?: Record<string, string> | null;
+    filingFrequency?: 'monthly' | 'quarterly' | 'annual';
   };
   /**
    * The first GST registration. A branch here is a registration, not an office,
@@ -81,8 +90,13 @@ export async function bootstrap(trx: Trx, options: BootstrapOptions = {}): Promi
       // banners in front of somebody who does not need them. It starts false
       // and is set in settings.
       aato_above_5cr: options.org ? 0 : SEED_ORG.aatoAbove5Cr ? 1 : 0,
-      fiscal_year_start_month: 4,
-      base_currency: 'INR',
+      country: options.org?.country ?? 'IN',
+      fiscal_year_start_month: options.org?.country === 'CA' ? 1 : 4,
+      base_currency: options.org?.country === 'CA' ? 'CAD' : 'INR',
+      provincial_registrations: options.org?.provincialRegistrations ? JSON.stringify(options.org.provincialRegistrations) : null,
+      gst_filing_frequency: options.org?.filingFrequency ?? 'monthly',
+      // The Indian export defaults mean nothing to a Canadian company.
+      ...(options.org?.country === 'CA' ? { trade_scope: 'domestic' as const } : {}),
       address: options.org ? null : SEED_ORG.address,
       email: options.org?.email ?? SEED_ORG.email,
       phone: options.org?.phone ?? SEED_ORG.phone,
@@ -133,6 +147,7 @@ export async function bootstrap(trx: Trx, options: BootstrapOptions = {}): Promi
   }
 
   await installChartOfAccounts(trx, orgId);
+  if (options.org?.country === 'CA') await canadianiseChart(trx, orgId);
   const accounts = await accountIds(trx, orgId);
 
   // ── Users ──────────────────────────────────────────────────────────────────

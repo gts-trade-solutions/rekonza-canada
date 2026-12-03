@@ -35,7 +35,8 @@ import { downloadWorkbook } from '@/lib/xlsx';
 import { cellText, readGrid } from '@/lib/imports/read-file';
 import { readTallyReportGrid } from '@/lib/tally/reports';
 import { findHeader } from '@/lib/imports/header';
-import { columnFor, MAX_IMPORT_ROWS, TEMPLATES, templateCsv, templateSheets, type ColumnSpec } from '@/lib/imports/templates';
+import { CANADIAN_IMPORT_NOTE, columnFor, MAX_IMPORT_ROWS, templateFor, templateCsv, templateSheets, type ColumnSpec } from '@/lib/imports/templates';
+import { useCanadian } from '@/lib/tax/use-ca-rates';
 import { ENCODINGS, importModule, type ImportModule } from '@/lib/imports/modules';
 
 const MAX_BYTES = 25 * 1024 * 1024;
@@ -67,7 +68,8 @@ export default function ImportPage() {
 function Wizard({ m }: { m: ImportModule }) {
   const router = useRouter();
   const canImport = usePermission(m.module, 'create');
-  const t = TEMPLATES[m.kind];
+  const canadian = useCanadian();
+  const t = templateFor(m.kind, canadian ? 'CA' : 'IN');
   const fields = useMemo(() => t.columns.filter((c) => !m.fixed || !(c.key in m.fixed)), [t, m]);
   const [step, setStep] = useState<Step>(1);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
@@ -146,6 +148,7 @@ function Wizard({ m }: { m: ImportModule }) {
       <header className="relative border-b px-6 pb-4 pt-5 text-center">
         <h1 className="text-[18px] font-normal" data-slot="import-title">{step === 1 ? `${m.title} - Select File` : step === 2 ? 'Map Fields' : 'Preview'}</h1>
         <Stepper step={step} />
+        {canadian && <p className="mx-auto mt-2 max-w-2xl text-xs text-muted-foreground" data-slot="import-ca-note">{CANADIAN_IMPORT_NOTE}</p>}
         <button type="button" onClick={() => router.push(m.back)} aria-label="Close" className="absolute right-6 top-5 text-[#e85b4f] hover:opacity-80"><X className="size-5" /></button>
       </header>
 
@@ -226,10 +229,12 @@ function Configure({ m, loaded, encoding, onDuplicate, onFile, onRemove, onEncod
 }) {
   const input = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
+  // A Canadian company's sample has its own headings (lib/imports/templates.ts).
+  const country = useCanadian() ? 'CA' as const : 'IN' as const;
   const sampleCsv = () => {
-    const lines = templateCsv(m.kind).split('\n').map((l) => Papa.parse<string[]>(l).data[0]);
+    const lines = templateCsv(m.kind, country).split('\n').map((l) => Papa.parse<string[]>(l).data[0]);
     const fixed = Object.keys(m.fixed ?? {});
-    const keep = TEMPLATES[m.kind].columns.map((c, i) => (fixed.includes(c.key) ? -1 : i)).filter((i) => i >= 0);
+    const keep = templateFor(m.kind, country).columns.map((c, i) => (fixed.includes(c.key) ? -1 : i)).filter((i) => i >= 0);
     downloadCsv(`${m.slug}-sample.csv`, lines.map((l) => keep.map((i) => l[i])));
   };
   return (
@@ -264,7 +269,7 @@ function Configure({ m, loaded, encoding, onDuplicate, onFile, onRemove, onEncod
 
       <p className="text-[13px] leading-relaxed">
         Download a <button type="button" className="text-link hover:underline" onClick={sampleCsv} data-slot="sample-csv">sample csv file</button> or{' '}
-        <button type="button" className="text-link hover:underline" onClick={() => downloadWorkbook(`${m.slug}-sample.xlsx`, templateSheets(m.kind))} data-slot="sample-xls">sample xls file</button>{' '}
+        <button type="button" className="text-link hover:underline" onClick={() => downloadWorkbook(`${m.slug}-sample.xlsx`, templateSheets(m.kind, country))} data-slot="sample-xls">sample xls file</button>{' '}
         and compare it to your import file to ensure you have the file perfect for the import.
       </p>
 

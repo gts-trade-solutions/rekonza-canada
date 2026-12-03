@@ -62,6 +62,7 @@ import { registerInvoice } from '../integrations/gst/einvoice-service';
 import { categoriseTransaction, matchToPayment } from '../services/banking';
 import { queueReminders } from '../services/reminders';
 import { monthLabel } from '../../date-range';
+import { currencySymbol, moneyLocale } from '../../money';
 
 const R = (rupees: number) => Math.round(rupees * 100);
 const iso = (v: unknown) => String(v instanceof Date ? v.toISOString() : v).slice(0, 10);
@@ -526,7 +527,7 @@ export async function seedDemoHistory(trx: Trx, ids: IdMap): Promise<{ reminders
     const who = by ?? fallback;
     rows.push({ org_id: org, actor_user_id: who, actor_name: names.get(who) ?? null, action, target_type: type, target_id: String(id), target_label: label, detail, created_at: at(day, rows.length) });
   };
-  const inr = (v: unknown) => `₹${Number(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const inr = (v: unknown) => `${currencySymbol()}${Number(v).toLocaleString(moneyLocale().locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
   for (const r of (await sql<{ id: number; number: string; doc_kind: string; invoice_date: string; total: string; created_by_user_id: number | null; name: string }>`
     SELECT i.id, i.number, i.doc_kind, i.invoice_date, i.total, i.created_by_user_id, c.display_name AS name FROM invoices i JOIN contacts c ON c.id = i.customer_id WHERE i.org_id = ${org}`.execute(trx)).rows) {

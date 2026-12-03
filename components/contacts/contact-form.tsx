@@ -58,6 +58,9 @@ import { TDS_SECTIONS } from '@/lib/tax/tds';
 import { companyTypeFrom } from '@/lib/company-profile';
 import type { SupplyKind } from '@/lib/types';
 import { cn } from '@/lib/utils';
+import { baseCurrency } from '@/lib/money';
+import { businessNumberProblem, postalCodeProblem, PROVINCES } from '@/lib/tax/canada';
+import { NR4_CODES, NR4_RECIPIENT_TYPES, PART_XIII_RATE } from '@/lib/tax/canada-t2';
 
 type Side = 'customer' | 'vendor';
 type Treatment = ContactRow['gstTreatment'];
@@ -83,6 +86,18 @@ export const GST_TREATMENTS: { value: Treatment; label: string; sublabel?: strin
   // Kept for a contact that already has it; Zoho no longer offers it.
   { value: 'uin', label: 'UIN Holders', hidden: true },
 ];
+/**
+ * A Canadian company's customers and vendors (migration 140): registered for
+ * the GST/HST or not, or outside Canada (an export, zero-rated; or an import).
+ */
+export const CA_TREATMENTS: { value: Treatment; label: string; sublabel?: string }[] = [
+  { value: 'registered', label: 'Registered for GST/HST', sublabel: 'Has a GST/HST number (123456789RT0001)' },
+  { value: 'unregistered', label: 'Not registered for GST/HST', sublabel: 'A small supplier, or a business that is not registered' },
+  { value: 'consumer', label: 'Consumer' },
+  { value: 'overseas', label: 'Outside Canada', sublabel: 'Sales to them are zero-rated exports' },
+];
+const CA_PLACES = PROVINCES.map((p) => ({ value: p.code, label: `[${p.code}] - ${p.name}`, name: p.name }));
+
 /** The treatments that carry a GSTIN (or UIN), and Zoho's legal and trade names with it. */
 const NEEDS_GSTIN: string[] = ['registered', 'registered_composition', 'sez', 'sez_developer', 'deemed_export', 'tax_deductor', 'uin'];
 
@@ -116,6 +131,9 @@ interface FormState {
   paymentTerms: string; priceListId: string; portal: boolean;
   website: string; department: string; designation: string; twitter: string; skype: string; facebook: string;
   supplies: SupplyKind; creditLimit: number; tdsSections: string[]; ownerUserId: string;
+  caT5018: boolean; caSin: string; caNr4Code: string; caNr4Rate: string; caRecipientType: string; caForeignTaxId: string; caPadAgreedOn: string; caPadKind: string;
+  /** Migration 147: a Canadian marketplace customer, and a Canadian supplier's institution and transit numbers. */
+  caMarketplaceCollects: string; caInstitution: string; caTransit: string;
   constitution: string; gstStatus: string; gstRegisteredOn: string; cin: string; incorporatedOn: string;
   isMsme: boolean; msmeUdyamNo: string; msmeCategory: string; msmeActivity: string; msmeAgreementDays: string;
   bankAccountName: string; bankAccountNo: string; bankIfsc: string; bankName: string;
@@ -133,9 +151,11 @@ function blank(): FormState {
   return {
     contactType: 'business', salutation: '', firstName: '', lastName: '', legalName: '', displayName: '', email: '', phone: '', mobile: '', language: 'English',
     gstTreatment: '', gstin: '', businessLegalName: '', businessTradeName: '', stateCode: '', pan: '', taxPreference: 'taxable', taxExemptionReason: '',
-    currency: 'INR', openingBalance: 0, paymentTerms: 'due_on_receipt', priceListId: '', portal: false,
+    currency: baseCurrency(), openingBalance: 0, paymentTerms: 'due_on_receipt', priceListId: '', portal: false,
     website: '', department: '', designation: '', twitter: '', skype: '', facebook: '',
     supplies: 'both', creditLimit: 0, tdsSections: [], ownerUserId: '',
+    caT5018: false, caSin: '', caNr4Code: '', caNr4Rate: '', caRecipientType: '', caForeignTaxId: '', caPadAgreedOn: '', caPadKind: 'business',
+    caMarketplaceCollects: '', caInstitution: '', caTransit: '',
     constitution: '', gstStatus: '', gstRegisteredOn: '', cin: '', incorporatedOn: '',
     isMsme: false, msmeUdyamNo: '', msmeCategory: '', msmeActivity: '', msmeAgreementDays: '',
     bankAccountName: '', bankAccountNo: '', bankIfsc: '', bankName: '',
@@ -156,9 +176,13 @@ function fromContact(c: EditableContact, clone: boolean): FormState {
     gstTreatment: c.gstTreatment, gstin: clone ? '' : s(c.gstin), businessLegalName: clone ? '' : s(c.businessLegalName), businessTradeName: clone ? '' : s(c.businessTradeName),
     stateCode: c.stateCode === '96' ? '' : c.stateCode, pan: s(c.pan),
     taxPreference: c.taxPreference === 'exempt' ? 'exempt' : 'taxable', taxExemptionReason: s(c.taxExemptionReason),
-    currency: c.currency || 'INR', openingBalance: 0, paymentTerms: c.paymentTerms || 'due_on_receipt', priceListId: s(c.priceListId), portal: false,
+    currency: c.currency || baseCurrency(), openingBalance: 0, paymentTerms: c.paymentTerms || 'due_on_receipt', priceListId: s(c.priceListId), portal: false,
     website: s(c.website), department: s(c.department), designation: s(c.designation), twitter: s(c.twitter), skype: s(c.skype), facebook: s(c.facebook),
     supplies: c.supplies ?? 'both', creditLimit: c.creditLimitPaise ?? 0, tdsSections: c.tdsSections ?? (c.tdsSection ? [c.tdsSection] : []),
+    caT5018: !!c.caT5018, caSin: '', caNr4Code: c.caNr4Code ?? '', caNr4Rate: c.caNr4Rate != null ? String(c.caNr4Rate) : '', caRecipientType: c.caRecipientType ? String(c.caRecipientType) : '', caForeignTaxId: c.caForeignTaxId ?? '', caPadAgreedOn: c.caPadAgreedOn ?? '', caPadKind: c.caPadKind ?? 'business',
+    caMarketplaceCollects: s(c.caMarketplaceCollects),
+    // A Canadian routing number, 0 + institution + transit, kept in the IFSC's place.
+    caInstitution: /^0\d{8}$/.test(s(c.bankIfsc)) ? s(c.bankIfsc).slice(1, 4) : '', caTransit: /^0\d{8}$/.test(s(c.bankIfsc)) ? s(c.bankIfsc).slice(4, 9) : '',
     ownerUserId: s(c.ownerUserId),
     constitution: s(c.constitution), gstStatus: clone ? '' : s(c.gstStatus), gstRegisteredOn: clone ? '' : s(c.gstRegisteredOn),
     cin: s(c.cin), incorporatedOn: s(c.incorporatedOn),
@@ -226,6 +250,9 @@ export function ContactForm({ side, editing, clone, initialTab }: { side: Side; 
   const base = side === 'customer' ? '/sales/customers' : '/purchases/vendors';
   const back = editing ? `${base}/${editing.id}` : clone ? `${base}/${clone.id}` : base;
   const users = useAppStore((st) => st.users);
+  // A Canadian company (migration 140): province, GST/HST number, postal code;
+  // no GSTIN, PAN, TDS, MSME or IFSC.
+  const canadian = useAppStore((st) => st.org?.country) === 'CA';
   const [f, setF] = useState<FormState>(() => (editing ? fromContact(editing, false) : clone ? fromContact(clone, true) : blank()));
   const set = (patch: Partial<FormState>) => setF((x) => ({ ...x, ...patch }));
   const [tab, setTab] = useState<FormTab>(() => (['address', 'persons', 'bank', 'custom', 'tags', 'remarks'].includes(initialTab ?? '') ? initialTab as FormTab : 'other'));
@@ -264,8 +291,8 @@ export function ContactForm({ side, editing, clone, initialTab }: { side: Side; 
   const currencies = useMemo(currencyChoices, []);
 
   const overseas = f.gstTreatment === 'overseas';
-  const needsGstin = NEEDS_GSTIN.includes(f.gstTreatment);
-  const gstinValid = f.gstin.length === 15 ? isValidGstin(f.gstin) : null;
+  const needsGstin = canadian ? f.gstTreatment === 'registered' : NEEDS_GSTIN.includes(f.gstTreatment);
+  const gstinValid = canadian ? (f.gstin ? !businessNumberProblem(f.gstin) : null) : f.gstin.length === 15 ? isValidGstin(f.gstin) : null;
 
   // Zoho's Display Name choices: the person's name in its usual forms, then the company.
   const nameChoices = useMemo(() => {
@@ -325,12 +352,25 @@ export function ContactForm({ side, editing, clone, initialTab }: { side: Side; 
     // Zoho's own messages, every one at once.
     const problems: Record<string, string> = {};
     if (!f.displayName.trim()) problems.displayName = side === 'customer' ? 'Please enter the Display Name.' : 'Enter the Display Name of your vendor.';
-    if (!f.gstTreatment) problems.gstTreatment = 'Please choose proper GST Treatment.';
-    if (needsGstin && !f.gstin) problems.gstin = 'Please enter a valid GSTIN / UIN.';
+    if (!f.gstTreatment) problems.gstTreatment = canadian ? 'Please choose whether they are registered for GST/HST.' : 'Please choose proper GST Treatment.';
+    if (canadian) {
+      // A GST/HST number is asked for, not insisted on: a customer's need not be on an invoice.
+      if (f.gstin && gstinValid === false) problems.gstin = businessNumberProblem(f.gstin)!;
+      for (const [k, a] of [['billingPincode', f.billing], ['shippingPincode', f.shipping]] as const) {
+        const p = !overseas && a.pincode ? postalCodeProblem(a.pincode) : null;
+        if (p) problems[k] = p;
+      }
+    } else if (needsGstin && !f.gstin) problems.gstin = 'Please enter a valid GSTIN / UIN.';
     else if (f.gstin && gstinValid === false) problems.gstin = 'Please enter a valid GSTIN / UIN.';
-    if (!overseas && !f.stateCode) problems.stateCode = side === 'customer' ? 'Please select a place of supply' : 'Please select a source of supply';
+    if (!overseas && !f.stateCode) problems.stateCode = canadian ? 'Please select their province.' : side === 'customer' ? 'Please select a place of supply' : 'Please select a source of supply';
     if (!overseas && f.taxPreference === 'exempt' && !f.taxExemptionReason.trim()) problems.taxExemptionReason = 'Please enter the exemption reason.';
     if (f.isMsme && f.msmeAgreementDays && !(Number(f.msmeAgreementDays) >= 1 && Number(f.msmeAgreementDays) <= 45)) problems.msmeAgreementDays = 'The credit period agreed is between 1 and 45 days.';
+    if (canadian) {
+      if (f.caInstitution && !/^\d{3}$/.test(f.caInstitution)) problems.caInstitution = 'The institution number is 3 digits (RBC 003, TD 004, Scotiabank 002…).';
+      if (f.caTransit && !/^\d{5}$/.test(f.caTransit)) problems.caTransit = 'The transit (branch) number is 5 digits.';
+      if (!!f.caInstitution !== !!f.caTransit) problems[f.caInstitution ? 'caTransit' : 'caInstitution'] = 'Give both the institution and the transit number, or neither.';
+      if (side === 'customer' && f.caPadAgreedOn && (!f.caInstitution || !f.caTransit)) problems.caInstitution = 'A PAD agreement needs the account it draws on: institution, transit and account number.';
+    }
     setErrors(problems);
     setBanner(Object.values(problems));
     if (Object.keys(problems).length) {
@@ -344,12 +384,12 @@ export function ContactForm({ side, editing, clone, initialTab }: { side: Side; 
     const payload: Record<string, unknown> = {
       contactType: f.contactType, salutation: n(f.salutation), firstName: n(f.firstName), lastName: n(f.lastName),
       legalName: n(f.legalName), displayName: f.displayName.trim(), email: n(f.email) ?? '', phone: n(f.phone), mobile: n(f.mobile), language: f.language,
-      gstTreatment: f.gstTreatment, gstin: needsGstin ? f.gstin : '',
+      gstTreatment: f.gstTreatment, gstin: needsGstin ? (canadian ? f.gstin.replace(/\s/g, '').toUpperCase() : f.gstin) : '',
       businessLegalName: needsGstin && side === 'customer' ? n(f.businessLegalName) : null, businessTradeName: needsGstin && side === 'customer' ? n(f.businessTradeName) : null,
       stateCode: overseas ? '96' : f.stateCode, country: countryCode,
-      pan: f.pan || (f.gstin.length === 15 ? f.gstin.slice(2, 12) : ''),
+      pan: canadian ? '' : f.pan || (f.gstin.length === 15 ? f.gstin.slice(2, 12) : ''),
       taxPreference: overseas ? 'taxable' : f.taxPreference, taxExemptionReason: !overseas && f.taxPreference === 'exempt' ? n(f.taxExemptionReason) : null,
-      currency: (f.currency || 'INR').toUpperCase(), paymentTerms: f.paymentTerms,
+      currency: (f.currency || baseCurrency()).toUpperCase(), paymentTerms: f.paymentTerms,
       website: n(f.website), department: n(f.department), designation: n(f.designation), twitter: n(f.twitter), skype: n(f.skype), facebook: n(f.facebook),
       creditLimitPaise: f.creditLimit, tdsSections: overseas ? [] : f.tdsSections,
       constitution: n(f.constitution), gstStatus: n(f.gstStatus), gstRegisteredOn: f.gstRegisteredOn || '', cin: f.cin || '', incorporatedOn: f.incorporatedOn || '',
@@ -359,10 +399,23 @@ export function ContactForm({ side, editing, clone, initialTab }: { side: Side; 
       shippingCity: n(f.shipping.city), shippingState: n(f.shipping.state), shippingPincode: n(f.shipping.pincode), shippingPhone: n(f.shipping.phone), shippingFax: n(f.shipping.fax),
       notes: n(f.notes),
       ...(side === 'customer' ? { supplies: f.supplies, priceListId: f.priceListId || null, ownerUserId: f.ownerUserId || null } : {}),
+      ...(side === 'customer' && canadian ? {
+        caMarketplaceCollects: overseas ? null : f.caMarketplaceCollects || null,
+        // A pre-authorized debit agreement, and the account it draws on (CPA-005 debits, migration 157).
+        caPadAgreedOn: f.caPadAgreedOn || null, caPadKind: f.caPadAgreedOn ? (f.caPadKind as 'business' | 'personal') : null,
+        bankAccountName: n(f.bankAccountName), bankIfsc: f.caInstitution && f.caTransit ? `0${f.caInstitution}${f.caTransit}` : '', bankName: n(f.bankName),
+        ...(f.bankAccountNo ? { bankAccountNo: f.bankAccountNo } : editing ? {} : { bankAccountNo: '' }),
+      } : {}),
+      ...(side === 'vendor' && canadian ? {
+        caT5018: f.caT5018, ...(f.caSin ? { caSin: f.caSin } : {}),
+        caNr4Code: overseas ? f.caNr4Code || null : null, caNr4Rate: overseas && f.caNr4Code && f.caNr4Rate !== '' ? Number(f.caNr4Rate) : null,
+        caRecipientType: f.caRecipientType ? Number(f.caRecipientType) : null,
+        caForeignTaxId: overseas && f.caNr4Code ? f.caForeignTaxId || null : null,
+      } : {}),
       ...(side === 'vendor' ? {
         isMsme: f.isMsme, msmeUdyamNo: f.isMsme ? n(f.msmeUdyamNo) : null, msmeCategory: f.isMsme ? f.msmeCategory || null : null,
         msmeActivity: f.isMsme ? f.msmeActivity || null : null, msmeAgreementDays: f.isMsme && f.msmeAgreementDays ? Number(f.msmeAgreementDays) : null,
-        bankAccountName: n(f.bankAccountName), bankIfsc: f.bankIfsc, bankName: n(f.bankName), ...(f.bankAccountNo ? { bankAccountNo: f.bankAccountNo } : editing ? {} : { bankAccountNo: '' }),
+        bankAccountName: n(f.bankAccountName), bankIfsc: canadian ? (f.caInstitution && f.caTransit ? `0${f.caInstitution}${f.caTransit}` : '') : f.bankIfsc, bankName: n(f.bankName), ...(f.bankAccountNo ? { bankAccountNo: f.bankAccountNo } : editing ? {} : { bankAccountNo: '' }),
       } : {}),
     };
     setBusy(true);
@@ -419,7 +472,7 @@ export function ContactForm({ side, editing, clone, initialTab }: { side: Side; 
 
   const TABS: [FormTab, string][] = [
     ['other', 'Other Details'], ['address', 'Address'], ['persons', 'Contact Persons'],
-    ...(side === 'vendor' ? [['bank', 'Bank Details'] as [FormTab, string]] : []),
+    ...(side === 'vendor' || canadian ? [['bank', side === 'customer' ? 'Bank & PAD' : 'Bank Details'] as [FormTab, string]] : []),
     ['custom', 'Custom Fields'], ['tags', 'Reporting Tags'], ['remarks', 'Remarks'],
   ];
   const priceChoices = (priceLists.data?.lists ?? []).filter((l) => l.isActive || l.id === f.priceListId).map((l) => ({
@@ -458,7 +511,7 @@ export function ContactForm({ side, editing, clone, initialTab }: { side: Side; 
           <Combobox options={stateChoices} value={a.state} onChange={(v) => setAddr(which, { state: v })} onCreate={(q) => setAddr(which, { state: q })}
             createLabel="Add" placeholder="Select or type to add" searchPlaceholder="Search" showAvatar={false} clearable />
         </FormRow>
-        <FormRow label="Pin Code"><Input value={a.pincode} onChange={(e) => setAddr(which, { pincode: e.target.value })} aria-label={`${which} pin code`} /></FormRow>
+        <FormRow label={canadian ? 'Postal Code' : 'Pin Code'}><Input value={a.pincode} onChange={(e) => setAddr(which, { pincode: e.target.value })} aria-label={`${which} pin code`} /></FormRow>
         <FormRow label="Phone"><Input value={a.phone} onChange={(e) => setAddr(which, { phone: e.target.value })} aria-label={`${which} phone`} /></FormRow>
         <FormRow label="Fax Number"><Input value={a.fax} onChange={(e) => setAddr(which, { fax: e.target.value })} aria-label={`${which} fax`} /></FormRow>
       </div>
@@ -477,11 +530,11 @@ export function ContactForm({ side, editing, clone, initialTab }: { side: Side; 
       }
     >
       {/* Zoho's blue band: fill the form from the GST portal. */}
-      <div className="-mx-5 -mt-7 mb-6 flex items-center gap-2 bg-[#eef5ff] px-5 py-2 text-[13px] shadow-[0_0_0_100vmax_#eef5ff] [clip-path:inset(0_-100vmax_0_0)] dark:bg-[#1c2a40] dark:shadow-[0_0_0_100vmax_#1c2a40]" data-slot="contact-prefill">
+      {!canadian && <div className="-mx-5 -mt-7 mb-6 flex items-center gap-2 bg-[#eef5ff] px-5 py-2 text-[13px] shadow-[0_0_0_100vmax_#eef5ff] [clip-path:inset(0_-100vmax_0_0)] dark:bg-[#1c2a40] dark:shadow-[0_0_0_100vmax_#1c2a40]" data-slot="contact-prefill">
         <Zap className="size-4 text-primary" />
         <span>Prefill {noun} details from the GST portal using the {noun}&apos;s GSTIN.</span>
         <button type="button" className="font-medium text-link hover:underline" onClick={() => { setPrefillGstin(f.gstin); setPrefill(true); }}>Prefill ›</button>
-      </div>
+      </div>}
 
       <FormErrors errors={banner} onClose={() => setBanner([])} />
 
@@ -537,13 +590,19 @@ export function ContactForm({ side, editing, clone, initialTab }: { side: Side; 
       <div className="py-6">
         {tab === 'other' && (
           <div className="max-w-[760px] space-y-4" data-slot="contact-other-details">
-            <FormRow label="GST Treatment" required error={errors.gstTreatment}>
+            <FormRow label={canadian ? 'GST/HST Status' : 'GST Treatment'} required error={errors.gstTreatment}>
               <div data-slot="gst-treatment">
-                <Combobox options={GST_TREATMENTS.filter((t) => (!t.hidden || t.value === f.gstTreatment) && (side === 'customer' || t.value !== 'consumer' || f.gstTreatment === 'consumer'))} value={f.gstTreatment} onChange={(v) => treatmentChanged(v as Treatment)}
-                  placeholder="Select a GST treatment" showAvatar={false} searchPlaceholder="Search" invalid={!!errors.gstTreatment} />
+                <Combobox options={canadian ? CA_TREATMENTS : GST_TREATMENTS.filter((t) => (!t.hidden || t.value === f.gstTreatment) && (side === 'customer' || t.value !== 'consumer' || f.gstTreatment === 'consumer'))} value={f.gstTreatment} onChange={(v) => treatmentChanged(v as Treatment)}
+                  placeholder={canadian ? 'Select their GST/HST status' : 'Select a GST treatment'} showAvatar={false} searchPlaceholder="Search" invalid={!!errors.gstTreatment} />
               </div>
             </FormRow>
-            {needsGstin && (
+            {needsGstin && canadian && (
+              <FormRow label="GST/HST Number" error={errors.gstin} help="The nine-digit Business Number, RT and the account number: 123456789RT0001. A vendor's invoice must show it for its GST/HST to be claimed back.">
+                <Input value={f.gstin} maxLength={17} className="font-mono" aria-label="GST/HST number" placeholder="123456789RT0001" data-slot="contact-bn"
+                  aria-invalid={gstinValid === false || !!errors.gstin} onChange={(e) => set({ gstin: e.target.value.toUpperCase().replace(/\s/g, '') })} />
+              </FormRow>
+            )}
+            {needsGstin && !canadian && (
               <>
                 <FormRow label="GSTIN / UIN" required error={errors.gstin} help="The 15-character GST registration number. Its first two digits are the state code.">
                   <div className="flex gap-2">
@@ -565,16 +624,16 @@ export function ContactForm({ side, editing, clone, initialTab }: { side: Side; 
               </>
             )}
             {!overseas && (
-              <FormRow label={side === 'customer' ? 'Place of Supply' : 'Source of Supply'} required error={errors.stateCode}>
+              <FormRow label={canadian ? 'Province' : side === 'customer' ? 'Place of Supply' : 'Source of Supply'} required error={errors.stateCode}>
                 <div data-slot="place-of-supply">
-                  <Combobox options={PLACES} value={f.stateCode} onChange={(v) => { dropError('stateCode'); set({ stateCode: v }); }}
+                  <Combobox options={canadian ? CA_PLACES : PLACES} value={f.stateCode} onChange={(v) => { dropError('stateCode'); set({ stateCode: v }); }}
                     placeholder="" searchPlaceholder="Search" showAvatar={false} invalid={!!errors.stateCode} />
                 </div>
               </FormRow>
             )}
-            <FormRow label="PAN" error={errors.pan} help={PRIVACY}>
+            {!canadian && <FormRow label="PAN" error={errors.pan} help={PRIVACY}>
               <Input value={f.pan} maxLength={10} className="font-mono" aria-label="PAN" onChange={(e) => set({ pan: e.target.value.toUpperCase() })} />
-            </FormRow>
+            </FormRow>}
             {!overseas && (
               <FormRow label="Tax Preference" required>
                 <Radios name="Tax preference" slot="tax-preference" value={f.taxPreference}
@@ -587,12 +646,12 @@ export function ContactForm({ side, editing, clone, initialTab }: { side: Side; 
               </FormRow>
             )}
             <FormRow label="Currency">
-              <Combobox options={currencies} value={f.currency} onChange={(v) => set({ currency: v || 'INR' })} showAvatar={false} searchPlaceholder="Search currencies" />
+              <Combobox options={currencies} value={f.currency} onChange={(v) => set({ currency: v || baseCurrency() })} showAvatar={false} searchPlaceholder="Search currencies" />
             </FormRow>
             {!editing && (
               <FormRow label="Opening Balance" help={side === 'customer' ? 'What they owed you before your books started. It is kept as an opening invoice dated the day before.' : 'What you owed them before your books started. It is kept as an opening bill dated the day before.'}>
                 <div className="flex" data-slot="contact-opening">
-                  <span className="grid h-[34px] place-items-center rounded-l-[var(--radius-button)] border border-r-0 bg-muted px-2.5 text-[13px] text-muted-foreground">{f.currency || 'INR'}</span>
+                  <span className="grid h-[34px] place-items-center rounded-l-[var(--radius-button)] border border-r-0 bg-muted px-2.5 text-[13px] text-muted-foreground">{f.currency || baseCurrency()}</span>
                   <MoneyInput valuePaise={f.openingBalance} onChangePaise={(v) => set({ openingBalance: v })} className="rounded-l-none" />
                 </div>
               </FormRow>
@@ -650,7 +709,7 @@ export function ContactForm({ side, editing, clone, initialTab }: { side: Side; 
               <FormRow label="Credit Limit" help="Invoices that take them beyond it are flagged.">
                 <MoneyInput valuePaise={f.creditLimit} onChangePaise={(v) => set({ creditLimit: v })} />
               </FormRow>
-              {!overseas && (
+              {!overseas && !canadian && (
                 <FormRow label={side === 'customer' ? 'TDS Sections' : 'TDS'} width="lg"
                   help={side === 'customer' ? 'The sections they deduct tax under when they pay you; it is tracked as TDS Receivable.' : 'The sections you deduct tax under when you pay them; the first is the default.'}>
                   <MultiCombobox options={TDS_SECTIONS.map((t) => ({ value: t.code, label: `${t.code} — ${t.description}`, sublabel: `${t.ratePctWithPan}% with PAN` }))}
@@ -685,7 +744,60 @@ export function ContactForm({ side, editing, clone, initialTab }: { side: Side; 
                   </FormRow>
                 </>
               )}
-              {side === 'vendor' && (
+              {side === 'customer' && canadian && !overseas && (
+                <FormRow label="Marketplace" help="An online marketplace selling for you may collect and remit the sales tax itself. Its invoices then charge only what it does not collect, and the GST/HST and PST returns show its sales apart. Check with the marketplace and the CRA or the province which taxes it collects.">
+                  <select className={selectCls} value={f.caMarketplaceCollects} onChange={(e) => set({ caMarketplaceCollects: e.target.value })} aria-label="Marketplace collects" data-slot="customer-marketplace">
+                    <option value="">Not a marketplace, or it collects no tax</option>
+                    <option value="by_law">A marketplace collecting what each province requires (PST in BC, SK, MB)</option>
+                    <option value="provincial">A marketplace collecting the provincial tax (PST/QST)</option>
+                    <option value="all">A marketplace collecting all the sales tax (GST/HST and PST)</option>
+                  </select>
+                </FormRow>
+              )}
+              {side === 'vendor' && canadian && (
+                <div className="space-y-4" data-slot="vendor-canada-returns">
+                  {!overseas && (
+                    <FormRow label="T5018" help="A construction business reports what it pays each subcontractor for construction services, when more than $500 in the year.">
+                      <label className="flex h-[34px] cursor-pointer items-center gap-2 text-[13px]">
+                        <input type="checkbox" className="size-3.5 accent-primary" checked={f.caT5018} onChange={(e) => set({ caT5018: e.target.checked })} data-slot="vendor-t5018" />
+                        A construction subcontractor (report on the T5018)
+                      </label>
+                    </FormRow>
+                  )}
+                  {!overseas && f.caT5018 && !f.gstin && (
+                    <FormRow label="SIN" help="For a subcontractor who is a person with no GST/HST number. Stored sealed; shown only by its last three digits.">
+                      <Input value={f.caSin} className="font-mono" placeholder={editing?.hasCaSin ? 'On file: type to replace' : '123 456 789'} aria-label="SIN" onChange={(e) => set({ caSin: e.target.value })} data-slot="vendor-sin" />
+                    </FormRow>
+                  )}
+                  {overseas && (
+                    <>
+                      <FormRow label="NR4 income" help="What you pay this non-resident: Part XIII tax is held back from each bill or expense and reported on an NR4 slip. Leave empty for a supplier of goods or services with no Canadian withholding.">
+                        <select className={selectCls} value={f.caNr4Code} onChange={(e) => set({ caNr4Code: e.target.value, caNr4Rate: e.target.value && !f.caNr4Rate ? String(PART_XIII_RATE) : f.caNr4Rate })} aria-label="NR4 income code" data-slot="vendor-nr4-code">
+                          <option value="">No Part XIII withholding</option>
+                          {NR4_CODES.map((c) => <option key={c.code} value={c.code}>{c.code} · {c.label}</option>)}
+                        </select>
+                      </FormRow>
+                      {f.caNr4Code && (
+                        <>
+                          <FormRow label="Withholding rate %" hint="25% unless a tax treaty with their country gives a lower rate.">
+                            <Input inputMode="decimal" value={f.caNr4Rate} onChange={(e) => set({ caNr4Rate: e.target.value })} aria-label="Part XIII rate" data-slot="vendor-nr4-rate" />
+                          </FormRow>
+                          <FormRow label="Recipient type">
+                            <select className={selectCls} value={f.caRecipientType} onChange={(e) => set({ caRecipientType: e.target.value })} aria-label="NR4 recipient type" data-slot="vendor-nr4-recipient">
+                              <option value="">Select</option>
+                              {NR4_RECIPIENT_TYPES.map((t) => <option key={t.code} value={t.code}>{t.code} · {t.label}</option>)}
+                            </select>
+                          </FormRow>
+                          <FormRow label="Foreign tax number" hint="Their tax number at home (NR4 box 13), such as a US TIN.">
+                            <Input value={f.caForeignTaxId} className="font-mono" onChange={(e) => set({ caForeignTaxId: e.target.value })} aria-label="Foreign tax number" data-slot="vendor-foreign-tax-id" />
+                          </FormRow>
+                        </>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+              {side === 'vendor' && !canadian && (
                 <>
                   <FormRow label="MSME Registered?" help="A micro or small enterprise must be paid within the agreed period, at most 45 days, or interest runs.">
                     <label className="flex h-[34px] cursor-pointer items-center gap-2 text-[13px]">
@@ -777,14 +889,39 @@ export function ContactForm({ side, editing, clone, initialTab }: { side: Side; 
           </div>
         )}
 
-        {tab === 'bank' && side === 'vendor' && (
-          <div className="max-w-[760px] space-y-4" data-slot="vendor-bank">
+        {tab === 'bank' && (side === 'vendor' || canadian) && (
+          <div className="max-w-[760px] space-y-4" data-slot={side === 'vendor' ? 'vendor-bank' : 'customer-bank'}>
+            {side === 'customer' && (
+              <>
+                <p className="text-[13px] text-muted-foreground">To collect this customer&apos;s invoices by pre-authorized debit (Sales → Pre-authorized debits), they sign a PAD agreement under Payments Canada Rule H1 and give the account below. A personal PAD needs ten days&apos; notice of each debit unless they waived it.</p>
+                <FormRow label="PAD agreement signed on">
+                  <Input type="date" value={f.caPadAgreedOn} className="w-44" onChange={(e) => set({ caPadAgreedOn: e.target.value })} aria-label="PAD agreement signed on" data-slot="customer-pad-date" />
+                </FormRow>
+                {f.caPadAgreedOn && (
+                  <FormRow label="PAD type">
+                    <select className={selectCls} value={f.caPadKind} onChange={(e) => set({ caPadKind: e.target.value })} aria-label="PAD type" data-slot="customer-pad-kind">
+                      <option value="business">Business PAD</option><option value="personal">Personal PAD</option>
+                    </select>
+                  </FormRow>
+                )}
+              </>
+            )}
             <FormRow label="Account Holder Name"><Input value={f.bankAccountName} onChange={(e) => set({ bankAccountName: e.target.value })} aria-label="Account Holder Name" /></FormRow>
             <FormRow label="Bank Name"><Input value={f.bankName} onChange={(e) => set({ bankName: e.target.value })} aria-label="Bank Name" /></FormRow>
             <FormRow label="Account Number" error={errors.bankAccountNo} hint={editing?.bankAccountNo ? `On file: ${editing.bankAccountNo}. Type a new one to change it.` : undefined}>
               <Input value={f.bankAccountNo === editing?.bankAccountNo ? '' : f.bankAccountNo} className="font-mono" aria-label="Account Number" onChange={(e) => set({ bankAccountNo: e.target.value.replace(/\s/g, '') })} />
             </FormRow>
-            <FormRow label="IFSC" error={errors.bankIfsc}><Input value={f.bankIfsc} maxLength={11} className="font-mono" aria-label="IFSC" onChange={(e) => set({ bankIfsc: e.target.value.toUpperCase() })} /></FormRow>
+            {!canadian && <FormRow label="IFSC" error={errors.bankIfsc}><Input value={f.bankIfsc} maxLength={11} className="font-mono" aria-label="IFSC" onChange={(e) => set({ bankIfsc: e.target.value.toUpperCase() })} /></FormRow>}
+            {canadian && (
+              <>
+                <FormRow label="Institution" error={errors.caInstitution} help="The bank's 3-digit institution number, from a void cheque or direct deposit form: what a CPA-005 payment file pays into (Payment Batches).">
+                  <Input value={f.caInstitution} maxLength={3} inputMode="numeric" className="w-24 font-mono" aria-label="Institution" onChange={(e) => set({ caInstitution: e.target.value.replace(/\D/g, '') })} data-slot="vendor-institution" />
+                </FormRow>
+                <FormRow label="Transit" error={errors.caTransit} help="The branch's 5-digit transit number.">
+                  <Input value={f.caTransit} maxLength={5} inputMode="numeric" className="w-28 font-mono" aria-label="Transit" onChange={(e) => set({ caTransit: e.target.value.replace(/\D/g, '') })} data-slot="vendor-transit" />
+                </FormRow>
+              </>
+            )}
           </div>
         )}
 

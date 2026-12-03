@@ -14,8 +14,8 @@ import { ownerScope } from '@/lib/server/own-records';
 const ListQuery = z.object({
   /** One entry, by id — what a document's "Journal" tab asks for. */
   entryId: z.string().optional(),
-  from: z.string().optional(),
-  to: z.string().optional(),
+  from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Give dates as yyyy-mm-dd.').optional(),
+  to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Give dates as yyyy-mm-dd.').optional(),
   sourceType: z.string().optional(),
   accountId: z.string().optional(),
   search: z.string().optional(),

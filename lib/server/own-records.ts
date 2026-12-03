@@ -158,7 +158,7 @@ import { OWN_REPORTS } from '../own-reports';
  */
 const COMPANY_WIDE: RegExp[] = [
   /^\/api\/(gst|banking|bank-statement|cash-book|cash-forecast|payroll|audit|integration-check|odata|bi|tally|period-close|year-end|opening-balances|fixed-assets|budgets|budget-plans|consolidated|insights|analytics|doubtful-debts|overdue-interest|msme-tracker|tds-returns|tds-certificates|itc-reversals|composition|compliance-calendar|status-review|checklist|controls|balance-confirmations|recurring-journals|transaction-locks|fx|webhooks|integrations|api-keys|billing|privacy|workflows|bulk-update)(\/|$)/,
-  /^\/api\/(dashboard\/extras|payment-batches|payments\/bulk|duplicate-reviews|exceptions|report-schedules|report-files|job-work|inbound|inventory\/reports|settings\/backups)(\/|$)/,
+  /^\/api\/(dashboard\/extras|payment-batches|payments\/bulk|duplicate-reviews|exceptions|report-schedules|report-files|job-work|inbound|inventory\/reports|settings\/backups|leases|revenue-schedules|sales-tax|tax-returns|contracts|asset-maintenance|franchise|crm|fintrac|audit-review|sso|documents\/retention)(\/|$)/,
   /^\/api\/reports\/(consolidated|custom|stock-reconciliation)(\/|$)/,
   /^\/api\/custom-reports(\/|$)/,
 ];

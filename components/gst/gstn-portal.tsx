@@ -21,6 +21,7 @@ import { usePermission } from '@/lib/store/hooks';
 import { useAppStore } from '@/lib/store';
 import { cn } from '@/lib/utils';
 import { isValidGstin } from '@/lib/tax/gst';
+import { currencySymbol, moneyLocale } from '@/lib/money';
 
 export type ReturnType = 'GSTR1' | 'IFF' | 'GSTR3B';
 
@@ -39,7 +40,7 @@ interface PortalResponse { providers: ProviderOption[]; connections: GstnConnect
 
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—');
 const err = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
-const rupees = (n: number) => `₹${n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const rupees = (n: number) => `${currencySymbol()}${n.toLocaleString(moneyLocale().locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 const STATUS: Record<GstnSubmission['status'], { label: string; tone: string }> = {
   pending: { label: 'Processing at the portal', tone: 'border-amber-500/40 text-amber-700 dark:text-amber-400' },

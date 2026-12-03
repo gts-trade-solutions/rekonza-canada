@@ -12,6 +12,7 @@ import {
 } from '@/lib/server/services/fixed-assets';
 import { forbidden } from '@/lib/server/http';
 import { hasPermission } from '@/lib/rbac';
+import { currencySymbol, moneyLocale } from '@/lib/money';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Fixed assets: the register, depreciation runs, disposals and the Income-tax
@@ -236,24 +237,24 @@ export const POST = route(
           const r = await addAsset(trx, orgId, user.userId, {
             ...input, branchId: n(input.branchId) ?? branchId, classId: Number(input.classId), source,
           });
-          await logAudit({ trx, ...audit('create', r.id, r.tagNo, `${input.name}, cost ₹${(input.costPaise / 100).toLocaleString('en-IN')}, ${input.source.kind}`) });
+          await logAudit({ trx, ...audit('create', r.id, r.tagNo, `${input.name}, cost ${currencySymbol()}${(input.costPaise / 100).toLocaleString(moneyLocale().locale)}, ${input.source.kind}`) });
           return { id: asId(r.id), tagNo: r.tagNo };
         }
         case 'cost': {
           await addCost(trx, orgId, user.userId, Number(input.id), {
             date: input.date, amountPaise: input.amountPaise, fromAccountId: Number(input.fromAccountId), description: input.description,
           });
-          await logAudit({ trx, ...audit('update', Number(input.id), String(input.id), `Cost of ₹${(input.amountPaise / 100).toLocaleString('en-IN')} added on ${input.date}`) });
+          await logAudit({ trx, ...audit('update', Number(input.id), String(input.id), `Cost of ${currencySymbol()}${(input.amountPaise / 100).toLocaleString(moneyLocale().locale)} added on ${input.date}`) });
           return { ok: true };
         }
         case 'put-to-use': {
           const r = await putToUse(trx, orgId, user.userId, Number(input.id), input.date);
-          await logAudit({ trx, ...audit('update', Number(input.id), String(input.id), `Put to use on ${input.date}; ₹${(r.costPaise / 100).toLocaleString('en-IN')} out of CWIP`) });
+          await logAudit({ trx, ...audit('update', Number(input.id), String(input.id), `Put to use on ${input.date}; ${currencySymbol()}${(r.costPaise / 100).toLocaleString(moneyLocale().locale)} out of CWIP`) });
           return { ok: true };
         }
         case 'run': {
           const r = await runDepreciation(trx, orgId, user.userId, Number(input.branchId), input.to);
-          if (r.runId) await logAudit({ trx, ...audit('create', r.runId, `Depreciation to ${input.to}`, `₹${(r.totalPaise / 100).toLocaleString('en-IN')} from ${r.from}`) });
+          if (r.runId) await logAudit({ trx, ...audit('create', r.runId, `Depreciation to ${input.to}`, `${currencySymbol()}${(r.totalPaise / 100).toLocaleString(moneyLocale().locale)} from ${r.from}`) });
           return { runId: r.runId ? asId(r.runId) : null, totalPaise: r.totalPaise, from: r.from, to: r.to };
         }
         case 'reverse-run': {
@@ -270,7 +271,7 @@ export const POST = route(
           const how = input.kind === 'sold'
             ? `Sold on ${input.date}${r.invoiceNumber ? ` by ${r.invoiceNumber}` : input.proceedsVia === 'bank' ? ', proceeds into the bank' : ''}`
             : `Scrapped on ${input.date}`;
-          const rupee = (p: number) => `₹${(Math.abs(p) / 100).toLocaleString('en-IN')}`;
+          const rupee = (p: number) => `${currencySymbol()}${(Math.abs(p) / 100).toLocaleString(moneyLocale().locale)}`;
           await logAudit({ trx, ...audit(r.pending ? 'update' : 'void', r.assetId, String(r.assetId), r.pending
             ? `${how}: disposal asked for, waiting for approval by ${r.approverRole}`
             : `${how}${input.partCostPaise ? ` (part costing ${rupee(input.partCostPaise)})` : ''}; ${r.gainPaise >= 0 ? 'gain' : 'loss'} ${rupee(r.gainPaise)}${input.reason ? ` — ${input.reason}` : ''}`) });
@@ -286,7 +287,7 @@ export const POST = route(
           // Taking a disposal back reverses posted entries: the right to void, as deleting an asset needs.
           if (!hasPermission(role, 'accountant', 'void')) throw forbidden('Undoing a disposal reverses its entries; it needs the right to void in Accountant.');
           const r = await undoDisposal(trx, orgId, user.userId, Number(input.id), input.reason);
-          const missed = r.missedDepreciationPaise ? `; ₹${(r.missedDepreciationPaise / 100).toLocaleString('en-IN')} of depreciation it missed charged` : '';
+          const missed = r.missedDepreciationPaise ? `; ${currencySymbol()}${(r.missedDepreciationPaise / 100).toLocaleString(moneyLocale().locale)} of depreciation it missed charged` : '';
           await logAudit({ trx, ...audit('update', Number(input.id), r.tagNo,
             `Disposal of ${r.name} undone — ${input.reason}; its entries reversed${r.invoiceVoided ? ', its sale invoice voided' : ''}${missed}`) });
           return { ok: true, invoiceVoided: r.invoiceVoided, missedDepreciationPaise: r.missedDepreciationPaise };
@@ -294,13 +295,13 @@ export const POST = route(
         case 'split': {
           const r = await splitAsset(trx, orgId, user.userId, Number(input.id), { partCostPaise: input.partCostPaise, name: input.name, tagNo: input.tagNo });
           await logAudit({ trx, ...audit('create', r.id, r.tagNo,
-            `Split from asset ${input.id}: cost ₹${(r.partCostPaise / 100).toLocaleString('en-IN')} and depreciation ₹${(r.partDepreciationPaise / 100).toLocaleString('en-IN')} moved`) });
+            `Split from asset ${input.id}: cost ${currencySymbol()}${(r.partCostPaise / 100).toLocaleString(moneyLocale().locale)} and depreciation ${currencySymbol()}${(r.partDepreciationPaise / 100).toLocaleString(moneyLocale().locale)} moved`) });
           return { id: asId(r.id), tagNo: r.tagNo };
         }
         case 'approve-disposal': {
           const r = await approveDisposal(trx, orgId, { userId: user.userId, role }, Number(input.disposalId));
           await logAudit({ trx, ...audit('approve', r.assetId, String(r.assetId),
-            `Disposal approved and posted; ${r.gainPaise >= 0 ? 'gain' : 'loss'} ₹${(Math.abs(r.gainPaise) / 100).toLocaleString('en-IN')}${r.invoiceNumber ? `, invoice ${r.invoiceNumber}` : ''}`) });
+            `Disposal approved and posted; ${r.gainPaise >= 0 ? 'gain' : 'loss'} ${currencySymbol()}${(Math.abs(r.gainPaise) / 100).toLocaleString(moneyLocale().locale)}${r.invoiceNumber ? `, invoice ${r.invoiceNumber}` : ''}`) });
           return { ok: true, assetId: asId(r.assetId), gainPaise: r.gainPaise, invoiceNumber: r.invoiceNumber };
         }
         case 'reject-disposal': {
@@ -315,7 +316,7 @@ export const POST = route(
           await logAudit({ trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'update', targetType: 'asset_disposal_approval',
             targetId: orgId, targetLabel: 'Disposal approval',
             detail: input.isActive
-              ? `Disposals of ₹${(input.thresholdPaise / 100).toLocaleString('en-IN')} and above need approval by ${input.approverRole}`
+              ? `Disposals of ${currencySymbol()}${(input.thresholdPaise / 100).toLocaleString(moneyLocale().locale)} and above need approval by ${input.approverRole}`
               : 'Disposals need no approval',
             ...auditMeta(req) });
           return { ok: true };
@@ -358,7 +359,7 @@ export const POST = route(
           await setItOpening(trx, orgId, { fyStart: input.fyStart, block: input.block, ratePct: input.ratePct, openingPaise: input.openingPaise });
           await logAudit({ trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'update',
             targetType: 'it_block_opening', targetId: input.fyStart, targetLabel: input.block,
-            detail: `Opening WDV for FY ${input.fyStart}: ₹${(input.openingPaise / 100).toLocaleString('en-IN')}`, ...auditMeta(req) });
+            detail: `Opening WDV for FY ${input.fyStart}: ${currencySymbol()}${(input.openingPaise / 100).toLocaleString(moneyLocale().locale)}`, ...auditMeta(req) });
           return { ok: true };
         }
       }

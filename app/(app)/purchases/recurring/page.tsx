@@ -7,7 +7,7 @@
 // a profile more than a period behind is left for someone to look at.
 
 import { FoldNav } from '@/components/layout/nav-state';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Play, Plus, Repeat, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -30,6 +30,8 @@ import { Field, MoneyInput } from '@/components/shared/form-bits';
 import { api, recurringPurchases, type RecurringPurchaseRow } from '@/lib/api/client';
 import { useApi, useApiAction } from '@/lib/api/use-api';
 import { usePermission } from '@/lib/store/hooks';
+import { useAppStore } from '@/lib/store';
+import { useBranchCaRates } from '@/lib/tax/use-ca-rates';
 import { DeleteConfirmDialog, RowActions } from '@/components/shared/row-actions';
 
 const FREQUENCY = [
@@ -69,6 +71,16 @@ export default function RecurringPurchasesPage() {
   // Zoho's Edit (the same window, filled with the profile) and Delete (asked once).
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<RecurringPurchaseRow | null>(null);
+  // A Canadian company (migration 140): the rates of the branch's province, as its bills and expenses are charged.
+  const activeBranchId = useAppStore((s) => s.activeBranchId);
+  const caRates = useBranchCaRates(activeBranchId, f.startDate);
+  const rateOptions = caRates ? caRates.options : GST;
+  useEffect(() => {
+    if (!caRates) return;
+    const ok = (r: number) => caRates.options.some((o) => o.ratePct === r);
+    if (!ok(f.gst)) setF((x) => ({ ...x, gst: caRates.full }));
+    if (lines.some((l) => !ok(l.gstRatePct))) setLines((ls) => ls.map((l) => (ok(l.gstRatePct) ? l : { ...l, gstRatePct: caRates.full })));
+  }, [caRates, f.gst, lines]);
   const setLine = (key: string, patch: Partial<BillLine>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
   const openNew = (k: 'bill' | 'expense') => { setEditingId(null); setF(BLANK); setLines([newLine()]); setKind(k); };
   const startEdit = (p: RecurringPurchaseRow) => {
@@ -247,13 +259,13 @@ export default function RecurringPurchasesPage() {
             </Field>
             {kind === 'bill' ? (
               <div className="space-y-2 sm:col-span-2" data-slot="recurring-lines">
-                <p className="text-sm font-medium">Lines <span className="text-xs font-normal text-muted-foreground">· amounts before GST; GST is added on top</span></p>
+                <p className="text-sm font-medium">Lines <span className="text-xs font-normal text-muted-foreground">· {caRates ? 'amounts before tax; the tax is added on top' : 'amounts before GST; GST is added on top'}</span></p>
                 {lines.map((l) => (
                   <div key={l.key} className="grid gap-2 rounded-md border p-2 sm:grid-cols-[1.4fr_1.4fr_1fr_90px_auto]" data-slot="recurring-line">
                     <Combobox options={accounts} value={l.accountId} onChange={(v) => setLine(l.key, { accountId: v })} placeholder={l.itemId ? 'From the item' : 'Expense account'} showAvatar={false} />
                     <Input value={l.description} onChange={(e) => setLine(l.key, { description: e.target.value })} placeholder="What it is for" />
                     <MoneyInput valuePaise={l.ratePaise} onChangePaise={(v) => setLine(l.key, { ratePaise: v })} />
-                    <Combobox options={GST} value={String(l.gstRatePct)} onChange={(v) => setLine(l.key, { gstRatePct: Number(v) })} showAvatar={false} />
+                    <Combobox options={rateOptions} value={String(l.gstRatePct)} onChange={(v) => setLine(l.key, { gstRatePct: Number(v) })} showAvatar={false} />
                     <Button size="icon-sm" variant="ghost" aria-label="Remove line" disabled={lines.length < 2} onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))}><Trash2 className="size-4" /></Button>
                   </div>
                 ))}
@@ -264,11 +276,11 @@ export default function RecurringPurchasesPage() {
                 <Field label="Booked to" required className="sm:col-span-2">
                   <Combobox options={accounts} value={f.accountId} onChange={(v) => setF({ ...f, accountId: v })} placeholder="Expense account" showAvatar={false} />
                 </Field>
-                <Field label="Amount paid" required hint="Including GST; the tax is taken out of it">
+                <Field label="Amount paid" required hint={caRates ? 'Including the sales tax; it is taken out of it' : 'Including GST; the tax is taken out of it'}>
                   <MoneyInput valuePaise={f.amount} onChangePaise={(p) => setF({ ...f, amount: p })} />
                 </Field>
-                <Field label="GST rate">
-                  <Combobox options={GST} value={String(f.gst)} onChange={(v) => setF({ ...f, gst: Number(v) })} showAvatar={false} />
+                <Field label={caRates ? 'Tax rate' : 'GST rate'}>
+                  <Combobox options={rateOptions} value={String(f.gst)} onChange={(v) => setF({ ...f, gst: Number(v) })} showAvatar={false} />
                 </Field>
               </>
             )}

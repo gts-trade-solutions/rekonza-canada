@@ -32,6 +32,7 @@ import { receivePayment } from './payments';
 import { undoLinks } from './bank-match';
 import { bankingPreferences } from './banking-preferences';
 import { postTransferEntry, transferSides } from './banking-changes';
+import { homeCurrency } from './tax-profile';
 
 /** Zoho's reason on a line kept out because it repeats one already imported. */
 export const DUPLICATE_REASON = 'Duplicate of a transaction already imported';
@@ -272,7 +273,7 @@ export async function matchInvoicePayments(trx: Trx, orgId: number, userId: numb
     .where('org_id', '=', orgId).where('bank_account_id', '=', bankAccountId).where('status', '=', 'unmatched').where('deposit', '>', '0').execute();
   if (!lines.length) return 0;
   const open = await trx.selectFrom('invoices').select(['id', 'number', 'customer_id', 'branch_id', 'total', 'amount_paid'])
-    .where('org_id', '=', orgId).where('currency', '=', 'INR').where('status', 'in', ['approved', 'sent', 'overdue', 'partially_paid', 'paid']).execute();
+    .where('org_id', '=', orgId).where('currency', '=', await homeCurrency(trx, orgId)).where('status', 'in', ['approved', 'sent', 'overdue', 'partially_paid', 'paid']).execute();
   const keyed = open.map((i) => ({ ...i, key: bare(i.number), left: toPaiseFromSql(i.total) - toPaiseFromSql(i.amount_paid) }))
     .filter((i) => i.key.length >= 4);
   let matched = 0;
@@ -404,12 +405,13 @@ export async function paymentRuleAllocations(
   trx: Trx, orgId: number, rule: { record_as: string | null; contact_id: number | null }, amountPaise: Paise,
 ): Promise<{ targetId: number; amountPaise: Paise }[] | undefined> {
   if (!rule.record_as || !(PAYMENT_RECORD_AS as string[]).includes(rule.record_as) || !rule.contact_id) return undefined;
+  const home = await homeCurrency(trx, orgId);
   const open = rule.record_as === 'customer_payment'
     ? await trx.selectFrom('invoices').select(['id', 'total', 'amount_paid'])
-      .where('org_id', '=', orgId).where('customer_id', '=', rule.contact_id).where('currency', '=', 'INR')
+      .where('org_id', '=', orgId).where('customer_id', '=', rule.contact_id).where('currency', '=', home)
       .where('status', 'in', ['approved', 'sent', 'overdue', 'partially_paid']).orderBy('due_date').orderBy('invoice_date').orderBy('id').execute()
     : await trx.selectFrom('bills').select(['id', 'total', 'amount_paid'])
-      .where('org_id', '=', orgId).where('vendor_id', '=', rule.contact_id).where('currency', '=', 'INR')
+      .where('org_id', '=', orgId).where('vendor_id', '=', rule.contact_id).where('currency', '=', home)
       .where('status', 'in', ['open', 'overdue', 'partially_paid']).orderBy('due_date').orderBy('bill_date').orderBy('id').execute();
   const out: { targetId: number; amountPaise: Paise }[] = [];
   let left = amountPaise;
@@ -714,6 +716,8 @@ export async function createBankAccount(
     .insertInto('bank_accounts')
     .values({
       org_id: orgId,
+      // The company's own currency (INR, or CAD for a Canadian company).
+      currency: await homeCurrency(trx, orgId),
       kind: input.kind,
       name: input.name,
       bank_name: input.bankName ?? null,

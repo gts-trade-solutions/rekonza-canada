@@ -47,6 +47,7 @@ import { useAppStore } from '@/lib/store';
 import { GST_RATES, stateName } from '@/lib/tax/gst';
 import { toRupees } from '@/lib/money';
 import { cn } from '@/lib/utils';
+import { caDefaultRate, caTaxSummary, PROVINCES } from '@/lib/tax/canada';
 
 /** The chart's default heads, by code (lib/server/ledger/chart-of-accounts.ts). */
 const SALES = '4100';
@@ -69,6 +70,7 @@ const BLANK = {
   name: '', sku: '', hsnSac: '', kind: 'goods' as 'goods' | 'service', origin: 'local' as 'local' | 'imported', description: '',
   uqc: 'NOS', salePrice: 0, purchasePrice: 0, gstRatePct: 18,
   taxPref: 'taxable' as 'taxable' | 'exempt' | 'nil' | 'non_gst',
+  pstExempt: false,
   trackInventory: true,
   openingQty: '', openingRate: 0, trackBatches: false, trackSerials: false,
   mrp: 0, standardCost: 0, altUqc: '', altFactor: '', reorderLevel: '', minLevel: '',
@@ -89,6 +91,14 @@ const TAX_PREFS = [
   { value: 'non_gst', label: 'Non-GST Supply' },
 ] as const;
 
+/** A Canadian company's items (migration 140): the GST/HST status of what it sells. */
+const CA_TAX_PREFS = [
+  { value: 'taxable', label: 'Taxable (GST/HST)' },
+  { value: 'nil', label: 'Zero-rated (0%)' },
+  { value: 'exempt', label: 'Exempt' },
+  { value: 'non_gst', label: 'Not a supply for GST/HST' },
+] as const;
+
 /** A blank text box is "not set"; anything else has to be a number of zero or more. */
 const qtyOrNull = (s: string): number | null | 'bad' => {
   if (!s.trim()) return null;
@@ -106,6 +116,7 @@ function fromItem(r: ItemRow, clone: boolean): FormState {
     origin: r.origin ?? 'local', description: r.description ?? '',
     salePrice: r.salePricePaise, purchasePrice: r.purchasePricePaise, gstRatePct: r.gstRatePct,
     taxPref: (['taxable', 'exempt', 'nil', 'non_gst'].includes(r.taxPref) ? r.taxPref : 'taxable') as FormState['taxPref'],
+    pstExempt: !!(r as { pstExempt?: boolean }).pstExempt,
     trackInventory: r.trackInventory,
     // A clone starts with no stock of its own.
     openingQty: clone ? '' : s(r.openingStockQty), openingRate: clone ? 0 : r.openingStockRatePaise ?? 0,
@@ -176,6 +187,12 @@ export function ItemForm({ editing, clone }: { editing?: ItemRow | null; clone?:
   const canSeeCosts = useCanSeeCosts();
   const canEdit = usePermission('sales', 'edit');
   const homeState = useAppStore((s) => s.branches.find((b) => b.id === s.activeBranchId)?.stateCode ?? '');
+  // A Canadian company (migration 140): no HSN or GST rate; taxable, zero-rated
+  // or exempt, and whether a provincial sales tax reaches it.
+  const canadian = useAppStore((s) => s.org?.country) === 'CA';
+  // The store's own object (or none): `?? {}` inside the selector would be a new object each time and re-render forever.
+  const registrations = useAppStore((s) => s.org?.provincialRegistrations);
+  const provincial = useMemo(() => registrations ?? {}, [registrations]);
   const accounts = useAppStore((s) => s.accounts);
   const byCode = (code: string) => accounts.find((a) => a.code === code)?.id ?? '';
   const [form, setForm] = useState<FormState>(() => (editing ? fromItem(editing, false) : clone ? fromItem(clone, true) : BLANK));
@@ -263,6 +280,8 @@ export function ItemForm({ editing, clone }: { editing?: ItemRow | null; clone?:
     const fromDefault = form.saleAccountId === byCode(form.kind === 'service' ? SERVICE_INCOME : SALES);
     set({
       kind: v, hsnSac: '',
+      // A provincial sales tax reaches goods; most services are outside it.
+      ...(canadian ? { pstExempt: v === 'service' } : {}),
       uqc: v === 'service' && form.uqc === 'NOS' ? 'OTH' : v === 'goods' && form.uqc === 'OTH' ? 'NOS' : form.uqc,
       ...(fromDefault || !form.saleAccountId ? { saleAccountId: byCode(v === 'service' ? SERVICE_INCOME : SALES) } : {}),
       ...(v === 'goods' ? { isDigitalService: false } : {}),
@@ -305,8 +324,10 @@ export function ItemForm({ editing, clone }: { editing?: ItemRow | null; clone?:
       origin: form.origin,
       uqc: form.uqc || 'NOS',
       salePricePaise: form.sell ? form.salePrice : 0,
-      gstRatePct: form.gstRatePct,
+      // A Canadian item's rate comes from the province it is sold in, not the item.
+      gstRatePct: canadian ? 0 : form.gstRatePct,
       taxPref: form.taxPref,
+      pstExempt: canadian ? form.pstExempt : undefined,
       itemType: form.sell && form.buy ? 'sales_and_purchases' : form.sell ? 'sales' : 'purchases',
       isDigitalService: !goods && form.isDigitalService,
       upc: form.upc.trim() || null,
@@ -411,7 +432,7 @@ export function ItemForm({ editing, clone }: { editing?: ItemRow | null; clone?:
                 </label>
               </div>
             )}
-            <FormRow label={goods ? 'HSN Code' : 'SAC'} hint="Fills the GST rate, unit and description" error={field.hsnSac}>
+            {!canadian && <FormRow label={goods ? 'HSN Code' : 'SAC'} hint="Fills the GST rate, unit and description" error={field.hsnSac}>
               <HsnCodePicker
                 slot="item-hsn-picker"
                 kind={goods ? 'goods' : 'service'}
@@ -435,7 +456,7 @@ export function ItemForm({ editing, clone }: { editing?: ItemRow | null; clone?:
                 createLabel={goods ? 'Use this HSN code' : 'Use this SAC code'}
                 placeholder={goods ? 'Type the HSN code' : 'Type the SAC (99…)'}
               />
-            </FormRow>
+            </FormRow>}
             {pickedNote && form.hsnSac && (
               <p className="-mt-1 text-[12px] text-amber-700 sm:ml-[180px]" data-slot="hsn-rate-note">
                 {pickedNote}: the GST rate below was left as it was.
@@ -451,20 +472,28 @@ export function ItemForm({ editing, clone }: { editing?: ItemRow | null; clone?:
                   : hsnCheck.problem}
               </p>
             )}
-            <FormRow label="Tax Preference" required>
+            <FormRow label={canadian ? 'GST/HST' : 'Tax Preference'} required>
               <Select value={form.taxPref} onValueChange={(v) => set({ taxPref: v as FormState['taxPref'] })}>
-                <SelectTrigger aria-label="Tax Preference"><SelectValue>{TAX_PREFS.find((t) => t.value === form.taxPref)?.label}</SelectValue></SelectTrigger>
+                <SelectTrigger aria-label="Tax Preference"><SelectValue>{(canadian ? CA_TAX_PREFS : TAX_PREFS).find((t) => t.value === form.taxPref)?.label}</SelectValue></SelectTrigger>
                 <SelectContent>
-                  {TAX_PREFS.map((t) => <SelectItem key={t.value} value={t.value}>{t.label}</SelectItem>)}
+                  {(canadian ? CA_TAX_PREFS : TAX_PREFS).map((t) => <SelectItem key={t.value} value={t.value}>{t.label}</SelectItem>)}
                 </SelectContent>
               </Select>
             </FormRow>
+            {canadian && form.taxPref === 'taxable' && (
+              <FormRow label="Provincial Sales Tax" help="BC PST, Manitoba RST and Saskatchewan PST tax most goods and only some services. Quebec's QST follows the GST and is not affected.">
+                <label className="flex h-[34px] cursor-pointer items-center gap-2 text-[13px]">
+                  <input type="checkbox" className="size-3.5 accent-primary" checked={!form.pstExempt} onChange={(e) => set({ pstExempt: !e.target.checked })} data-slot="item-pst-applies" />
+                  PST applies to this item
+                </label>
+              </FormRow>
+            )}
             <FormRow label={goods ? 'Comes from' : 'Provided from'}>
               <Radios
                 name="Local or imported" slot="item-origin" value={form.origin}
                 options={goods
                   ? [{ value: 'local', label: 'Local' }, { value: 'imported', label: 'Imported' }]
-                  : [{ value: 'local', label: 'From India' }, { value: 'imported', label: 'From abroad' }]}
+                  : [{ value: 'local', label: canadian ? 'From Canada' : 'From India' }, { value: 'imported', label: 'From abroad' }]}
                 onChange={(v) => set({ origin: v })}
               />
             </FormRow>
@@ -554,7 +583,26 @@ export function ItemForm({ editing, clone }: { editing?: ItemRow | null; clone?:
       </div>
 
       {/* GST: one rate, CGST + SGST within the state and IGST across states. Read-only until the pencil. */}
-      {form.taxPref === 'taxable' && (
+      {canadian && form.taxPref === 'taxable' && (
+        <section className="border-t pt-6" data-slot="item-tax-rates-ca">
+          <SectionTitle>How it is taxed</SectionTitle>
+          <div className="grid gap-x-8 gap-y-1 text-[13px] sm:grid-cols-2" data-slot="ca-rate-preview">
+            {PROVINCES.map((p) => (
+              <p key={p.code}>
+                <span className="inline-block w-44 text-muted-foreground">{p.name}</span>
+                {caTaxSummary(p.code, new Date().toISOString().slice(0, 10), caDefaultRate({
+                  province: p.code, date: new Date().toISOString().slice(0, 10), taxPref: 'taxable', pstExempt: form.pstExempt,
+                  gstRegistered: true, provincialRegistrations: provincial,
+                }))}
+              </p>
+            ))}
+            <p className="pt-2 text-[12px] text-muted-foreground sm:col-span-2">
+              A provincial sales tax is charged only in a province you are registered to collect it in (Settings → Organization). Exports are zero-rated.
+            </p>
+          </div>
+        </section>
+      )}
+      {!canadian && form.taxPref === 'taxable' && (
         <section className="border-t pt-6" data-slot="item-tax-rates">
           <SectionTitle extra={(
             <button type="button" onClick={() => setEditRates((v) => !v)} aria-label="Edit the default tax rates" data-slot="edit-tax-rates"

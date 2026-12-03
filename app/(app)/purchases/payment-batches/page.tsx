@@ -21,7 +21,8 @@ import { Field, MoneyInput } from '@/components/shared/form-bits';
 import { Money } from '@/components/shared/money';
 import { downloadCsv } from '@/components/shared/report-shell';
 import { Attachments } from '@/components/shared/attachments';
-import { api, BANK_UPLOAD_FORMATS, batchBank, type BankUploadFormat } from '@/lib/api/client';
+import { api, BANK_UPLOAD_FORMATS, batchBank, type BankUploadFormat, type EftSettings } from '@/lib/api/client';
+import { useCanadian } from '@/lib/tax/use-ca-rates';
 import { readGrid } from '@/lib/imports/read-file';
 import { useApi } from '@/lib/api/use-api';
 import { usePermission } from '@/lib/store/hooks';
@@ -31,7 +32,7 @@ import { DeleteConfirmDialog, RowActions, withReasonQuery } from '@/components/s
 
 type Status = 'draft' | 'pending' | 'approved' | 'paid' | 'rejected' | 'cancelled';
 interface Transfer {
-  vendorId: string; vendorName: string; accountNo: string | null; ifsc: string | null; amountPaise: number; mode: 'RTGS' | 'NEFT';
+  vendorId: string; vendorName: string; accountNo: string | null; ifsc: string | null; amountPaise: number; mode: 'RTGS' | 'NEFT' | 'EFT';
   paymentNumber: string | null; bills: { billId: string; number: string; vendorInvoiceNo: string; amountPaise: number }[];
   /** What the bank's status file said (status review 7). */
   bankStatus?: 'pending' | 'paid' | 'failed'; utr?: string | null; failureReason?: string | null; reference?: string;
@@ -54,7 +55,9 @@ const STATUS: Record<Status, { label: string; className: string }> = {
   rejected: { label: 'Sent back', className: 'border-destructive/40 text-destructive' },
   cancelled: { label: 'Cancelled', className: 'opacity-60' },
 };
-const dmy = (d: string) => new Date(d).toLocaleDateString('en-IN');
+// India's day/month/year; a Canadian company's year-month-day, which no one reads as April (migration 147).
+let LOCALE = 'en-IN';
+const dmy = (d: string) => new Date(d).toLocaleDateString(LOCALE);
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -63,6 +66,14 @@ export default function PaymentBatchesPage() {
   const canEdit = usePermission('purchases', 'edit');
   const canDelete = usePermission('purchases', 'void');
   const state = useApi(() => api.get<{ batches: Batch[]; bankAccounts: { id: string; name: string; hasAccountNo: boolean }[] }>('/api/payment-batches'), []);
+  // A Canadian company pays by EFT, in a CPA-005 file (migration 147).
+  const canadian = useCanadian();
+  LOCALE = canadian ? 'en-CA' : 'en-IN';
+  const formats = BANK_UPLOAD_FORMATS.filter((f) => f.country === (canadian ? 'CA' : 'IN'));
+  const defaultFormat: BankUploadFormat = canadian ? 'cpa005' : 'generic';
+  const [eftFor, setEftFor] = useState<{ bankAccountId: string } | null>(null);
+  const [eftTest, setEftTest] = useState(false);
+  const [eftRouting, setEftRouting] = useState(false);
   const [building, setBuilding] = useState(false);
   // Edit (a draft or one sent back) opens the builder filled with the batch; Delete is asked once.
   const [editing, setEditing] = useState<Batch | null>(null);
@@ -88,7 +99,8 @@ export default function PaymentBatchesPage() {
   const bankDownload = async (b: Batch) => {
     setBusy(b.id);
     try {
-      const f = await batchBank.file(b.id, format[b.id] ?? (b.bankFormat as BankUploadFormat) ?? 'generic');
+      const chosen = format[b.id] ?? (formats.some((x) => x.id === b.bankFormat) ? (b.bankFormat as BankUploadFormat) : defaultFormat);
+      const f = await batchBank.file(b.id, chosen, chosen === 'cpa005' ? { test: eftTest, routingLine: eftRouting } : {});
       const blob = new Blob([f.text], { type: f.mime });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
@@ -106,8 +118,12 @@ export default function PaymentBatchesPage() {
   const bankReply = async (b: Batch, file: File) => {
     setBusy(b.id);
     try {
-      const { grid } = await readGrid(file, 'payments-made');
-      const r = await batchBank.reply(b.id, grid.map((row) => row.map((c) => (c === null || c === undefined ? null : typeof c === 'number' ? c : c instanceof Date ? c.toISOString().slice(0, 10) : String(c)))));
+      // A CPA-005 returns file (fixed-width A/E/Z records) goes as it is; any other file is read as a sheet.
+      const head = file.name.match(/\.(txt|dat|cpa|005)$/i) ? (await file.text()).slice(0, 2000) : '';
+      const cpa005 = /^(\$\$AA01CPA1464.*\r?\n)?A\d{9}/.test(head);
+      const r = cpa005
+        ? await batchBank.reply(b.id, { cpa005Text: await file.text() })
+        : await batchBank.reply(b.id, (await readGrid(file, 'payments-made')).grid.map((row) => row.map((c) => (c === null || c === undefined ? null : typeof c === 'number' ? c : c instanceof Date ? c.toISOString().slice(0, 10) : String(c)))));
       toast.success(`${b.number}: ${r.paid.length} paid, ${r.failed.length} returned`, {
         description: [r.paid.length ? `Recorded ${r.paid.map((p) => p.number).join(', ')}.` : '', r.failed.length ? `Returned: ${r.failed.map((x) => `${x.beneficiary} (${x.reason})`).join('; ')}; their bills are free for the next batch.` : '',
           r.unmatched.length ? `Not used: ${r.unmatched.map((u) => `row ${u.row} ${u.why}`).join('; ')}.` : ''].filter(Boolean).join(' '),
@@ -140,7 +156,9 @@ export default function PaymentBatchesPage() {
     <>
       <PageHeader
         title="Payment batches"
-        description="Choose the bills to pay, release them, upload one bulk file to the bank, then mark the batch paid. Transfers of ₹2 lakh and above go by RTGS."
+        description={canadian
+          ? 'Choose the bills to pay, release them, upload one CPA-005 EFT file to the bank, then mark the batch paid. Each supplier is paid into the institution, transit and account on their bank details.'
+          : 'Choose the bills to pay, release them, upload one bulk file to the bank, then mark the batch paid. Transfers of ₹2 lakh and above go by RTGS.'}
         actions={canCreate && !building && (
           <Button size="sm" className="gap-1.5" onClick={() => setBuilding(true)}><Plus className="size-4" /> New batch</Button>
         )}
@@ -180,7 +198,7 @@ export default function PaymentBatchesPage() {
                     <thead>
                       <tr className="border-b bg-muted/50 text-left text-[10px] uppercase tracking-wide text-muted-foreground">
                         <th className="px-3 py-1.5 font-semibold">Supplier</th>
-                        <th className="px-3 py-1.5 font-semibold">Account · IFSC</th>
+                        <th className="px-3 py-1.5 font-semibold">{canadian ? 'Account · Routing' : 'Account · IFSC'}</th>
                         <th className="px-3 py-1.5 font-semibold">Bills</th>
                         <th className="px-3 py-1.5 font-semibold">Mode</th>
                         <th className="px-3 py-1.5 text-right font-semibold">Amount</th>
@@ -203,7 +221,7 @@ export default function PaymentBatchesPage() {
                           {b.status === 'paid' && <td className="px-3 py-1.5 font-mono text-xs">{t.paymentNumber ?? 'Returned'}</td>}
                           {b.transfers.some((x) => x.bankStatus && x.bankStatus !== 'pending') && (
                             <td className="px-3 py-1.5 text-xs" data-slot="batch-bank-status">
-                              {t.bankStatus === 'paid' ? <span className="text-emerald-700">Paid{t.utr ? ` · UTR ${t.utr}` : ''}</span>
+                              {t.bankStatus === 'paid' ? <span className="text-emerald-700">Paid{t.utr ? ` · ${canadian ? 'Ref.' : 'UTR'} ${t.utr}` : ''}</span>
                                 : t.bankStatus === 'failed' ? <span className="text-destructive">Returned: {t.failureReason}</span> : 'Not in the reply'}
                             </td>
                           )}
@@ -233,17 +251,28 @@ export default function PaymentBatchesPage() {
                     )}
                     {(b.status === 'approved' || b.status === 'paid') && (
                       <>
-                        <Button size="sm" variant="outline" className="gap-1.5" disabled={busy === b.id} onClick={() => void download(b, 'csv')}>
-                          <Download className="size-3.5" /> Bank file (CSV)
-                        </Button>
-                        <Button size="sm" variant="outline" className="gap-1.5" disabled={busy === b.id} onClick={() => void download(b, 'xlsx')}>
-                          <FileSpreadsheet className="size-3.5" /> Excel
-                        </Button>
+                        {!canadian && (
+                          <>
+                            <Button size="sm" variant="outline" className="gap-1.5" disabled={busy === b.id} onClick={() => void download(b, 'csv')}>
+                              <Download className="size-3.5" /> Bank file (CSV)
+                            </Button>
+                            <Button size="sm" variant="outline" className="gap-1.5" disabled={busy === b.id} onClick={() => void download(b, 'xlsx')}>
+                              <FileSpreadsheet className="size-3.5" /> Excel
+                            </Button>
+                          </>
+                        )}
+                        {canadian && (
+                          <span className="flex items-center gap-2 text-xs" data-slot="batch-eft-options">
+                            <label className="flex items-center gap-1"><input type="checkbox" className="accent-primary" checked={eftTest} onChange={(e) => setEftTest(e.target.checked)} data-slot="batch-eft-test" />Test file</label>
+                            <label className="flex items-center gap-1" title="RBC's web transfer wants this line before the header"><input type="checkbox" className="accent-primary" checked={eftRouting} onChange={(e) => setEftRouting(e.target.checked)} />RBC routing line</label>
+                            {canEdit && <Button size="sm" variant="ghost" onClick={() => setEftFor({ bankAccountId: b.bankAccountId })} data-slot="batch-eft-settings">EFT settings</Button>}
+                          </span>
+                        )}
                         {/* The bank's own bulk upload layout, and its reply read back. */}
                         <span className="flex items-center gap-1" data-slot="batch-bank-format">
-                          <select className="h-8 rounded-md border bg-background px-2 text-xs" value={format[b.id] ?? (b.bankFormat as BankUploadFormat) ?? 'generic'}
+                          <select className="h-8 rounded-md border bg-background px-2 text-xs" value={format[b.id] ?? (formats.some((x) => x.id === b.bankFormat) ? (b.bankFormat as BankUploadFormat) : defaultFormat)}
                             onChange={(e) => setFormat({ ...format, [b.id]: e.target.value as BankUploadFormat })} aria-label="Bank file layout" data-slot="batch-format-select">
-                            {BANK_UPLOAD_FORMATS.map((f) => <option key={f.id} value={f.id}>{f.label}{f.verified ? '' : ' (check with the bank)'}</option>)}
+                            {formats.map((f) => <option key={f.id} value={f.id}>{f.label}{f.verified ? '' : ' (check with the bank)'}</option>)}
                           </select>
                           <Button size="sm" variant="outline" className="gap-1.5" disabled={busy === b.id} onClick={() => void bankDownload(b)} data-slot="batch-bank-file">
                             <Download className="size-3.5" /> Bank upload file
@@ -254,7 +283,7 @@ export default function PaymentBatchesPage() {
                     {b.status === 'approved' && (
                       <label className={cn('inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border px-3 text-xs font-medium hover:bg-muted', busy === b.id && 'pointer-events-none opacity-60')} data-slot="batch-bank-reply">
                         <FileSpreadsheet className="size-3.5" /> Read the bank&apos;s reply
-                        <input type="file" accept=".csv,.txt,.xls,.xlsx" className="hidden" data-slot="batch-bank-reply-input"
+                        <input type="file" accept=".csv,.txt,.xls,.xlsx,.dat,.cpa,.005" className="hidden" data-slot="batch-bank-reply-input"
                           onChange={(e) => { const f = e.target.files?.[0]; if (f) void bankReply(b, f); e.target.value = ''; }} />
                       </label>
                     )}
@@ -279,6 +308,7 @@ export default function PaymentBatchesPage() {
       </AsyncPage>
 
       {paying && <MarkPaid batch={paying} onClose={() => setPaying(null)} onDone={() => { setPaying(null); void state.refetch(); }} />}
+      {eftFor && <EftSettingsDialog bankAccountId={eftFor.bankAccountId} onClose={() => setEftFor(null)} />}
       <DeleteConfirmDialog
         open={!!deleting} onOpenChange={(v) => { if (!v) setDeleting(null); }}
         title={`Delete batch ${deleting?.number ?? ''}?`}
@@ -413,6 +443,8 @@ function MarkPaid({ batch, onClose, onDone }: { batch: Batch; onClose: () => voi
   const [utr, setUtr] = useState<Record<string, string>>({});
   const [failed, setFailed] = useState<Record<string, boolean>>({});
   const [saving, setSaving] = useState(false);
+  // A Canadian bank's report gives a trace or reference number, not an Indian UTR.
+  const refName = useCanadian() ? 'Reference' : 'UTR';
   const save = async () => {
     setSaving(true);
     try {
@@ -434,7 +466,7 @@ function MarkPaid({ batch, onClose, onDone }: { batch: Batch; onClose: () => voi
           <DialogTitle>Mark {batch.number} paid</DialogTitle>
           <DialogDescription>
             One payment is recorded per supplier on {dmy(batch.payDate)}, settling the bills in the batch. Enter the
-            UTR from the bank&apos;s report; tick any transfer the bank returned and its bills stay unpaid.
+            {refName} from the bank&apos;s report; tick any transfer the bank returned and its bills stay unpaid.
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-2">
@@ -442,7 +474,7 @@ function MarkPaid({ batch, onClose, onDone }: { batch: Batch; onClose: () => voi
             <div key={t.vendorId} className="grid items-center gap-2 sm:grid-cols-[1fr_120px_180px_auto]">
               <span className="text-sm font-medium">{t.vendorName}</span>
               <Money value={t.amountPaise} className="text-right text-sm" />
-              <Input placeholder="UTR" value={utr[t.vendorId] ?? ''} disabled={failed[t.vendorId]}
+              <Input placeholder={refName} value={utr[t.vendorId] ?? ''} disabled={failed[t.vendorId]}
                 onChange={(e) => setUtr({ ...utr, [t.vendorId]: e.target.value })} className="h-8 font-mono text-xs" />
               <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
                 <Checkbox checked={!!failed[t.vendorId]} onCheckedChange={(v) => setFailed({ ...failed, [t.vendorId]: !!v })} /> Returned
@@ -453,6 +485,58 @@ function MarkPaid({ batch, onClose, onDone }: { batch: Batch; onClose: () => voi
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Cancel</Button>
           <Button onClick={() => void save()} disabled={saving}>{saving ? 'Recording…' : 'Record payments'}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/**
+ * A paying account's CPA-005 originator settings (migration 147): what the
+ * bank gave when it set the account up for EFT files.
+ */
+function EftSettingsDialog({ bankAccountId, onClose }: { bankAccountId: string; onClose: () => void }) {
+  const data = useApi(() => batchBank.eft(bankAccountId), [bankAccountId]);
+  const [f, setF] = useState<(Omit<EftSettings, 'bankName' | 'currency'>) | null>(null);
+  const [busy, setBusy] = useState(false);
+  const v = f ?? (data.data ? { clientNumber: data.data.settings.clientNumber, processingCentre: data.data.settings.processingCentre || '00320', shortName: data.data.settings.shortName, longName: data.data.settings.longName, transactionCode: data.data.settings.transactionCode || '460', lastFileNumber: data.data.settings.lastFileNumber } : null);
+  const set = (patch: Partial<Omit<EftSettings, 'bankName' | 'currency'>>) => v && setF({ ...v, ...patch });
+  const save = async () => {
+    if (!v) return;
+    setBusy(true);
+    try { await batchBank.saveEft(bankAccountId, v); toast.success('EFT settings saved'); onClose(); } catch (e) { toast.error('Not saved', { description: errorText(e) }); } finally { setBusy(false); }
+  };
+  const sel = 'h-9 w-full rounded-md border border-input bg-background px-2 text-sm';
+  return (
+    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
+      <DialogContent className="max-w-lg" data-slot="eft-settings-dialog">
+        <DialogHeader>
+          <DialogTitle>EFT settings{data.data ? `: ${data.data.settings.bankName}` : ''}</DialogTitle>
+          <DialogDescription>What the bank gave when it set this account up for CPA-005 payment files. The names are what suppliers see on their statements.</DialogDescription>
+        </DialogHeader>
+        {v && data.data ? (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Client number"><Input value={v.clientNumber} maxLength={10} className="font-mono" onChange={(e) => set({ clientNumber: e.target.value })} data-slot="eft-client" /></Field>
+            <Field label="Processing centre">
+              <div><select className={sel} value={v.processingCentre} onChange={(e) => set({ processingCentre: e.target.value })} data-slot="eft-centre">
+                {data.data.processingCentres.map((c) => <option key={c.code} value={c.code}>{c.code} {c.label}</option>)}
+              </select></div>
+            </Field>
+            <Field label="Short name (15)"><Input value={v.shortName} maxLength={15} onChange={(e) => set({ shortName: e.target.value })} data-slot="eft-short" /></Field>
+            <Field label="Long name (30)"><Input value={v.longName} maxLength={30} onChange={(e) => set({ longName: e.target.value })} data-slot="eft-long" /></Field>
+            <Field label="Transaction code">
+              <div><select className={sel} value={v.transactionCode} onChange={(e) => set({ transactionCode: e.target.value })} data-slot="eft-code">
+                {data.data.transactionCodes.map((c) => <option key={c.code} value={c.code}>{c.label}</option>)}
+              </select></div>
+            </Field>
+            <Field label="Last file number used" hint="The next file takes the one after; the bank refuses a number used in the last nine files.">
+              <Input type="number" min={0} max={9999} value={v.lastFileNumber} onChange={(e) => set({ lastFileNumber: Number(e.target.value) })} />
+            </Field>
+          </div>
+        ) : <LoadingRows rows={3} />}
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>Cancel</Button>
+          <Button onClick={() => void save()} disabled={busy || !v} data-slot="eft-save">{busy ? 'Saving…' : 'Save'}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

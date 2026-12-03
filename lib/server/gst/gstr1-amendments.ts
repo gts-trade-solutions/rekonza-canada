@@ -34,6 +34,7 @@ import type { Executor, Trx } from '../db';
 import type { Paise } from '../../types';
 import { toPaiseFromSql, toSqlFromPaise } from '../money-sql';
 import { gstr1Build, type Gstr1DocEntry, type Gstr1Section } from './gstr1-json';
+import { currencySymbol } from '../../money';
 
 const dmy = (iso: string) => `${iso.slice(8, 10)}-${iso.slice(5, 7)}-${iso.slice(0, 4)}`;
 const day = (v: unknown) => (v ? String(v instanceof Date ? new Date(v.getTime() - v.getTimezoneOffset() * 60_000).toISOString() : v).slice(0, 10) : '');
@@ -116,7 +117,7 @@ function differences(filed: FiledRow, now: Gstr1DocEntry): string[] {
   if (day(filed.doc_date) !== now.date) out.push(`date ${day(filed.doc_date)} → ${now.date}`);
   if ((filed.ctin ?? null) !== (now.ctin ?? null)) out.push(`buyer GSTIN ${filed.ctin ?? 'none'} → ${now.ctin ?? 'none'}`);
   if ((filed.pos ?? '') !== now.pos) out.push(`place of supply ${filed.pos} → ${now.pos}`);
-  if (p(filed.value) !== now.valuePaise) out.push(`value ₹${(p(filed.value) / 100).toFixed(2)} → ₹${(now.valuePaise / 100).toFixed(2)}`);
+  if (p(filed.value) !== now.valuePaise) out.push(`value ${currencySymbol()}${(p(filed.value) / 100).toFixed(2)} → ${currencySymbol()}${(now.valuePaise / 100).toFixed(2)}`);
   if (rateKey(parse(filed.detail)?.rates) !== rateKey(now.rates)) out.push('taxable value or tax by rate');
   return out;
 }

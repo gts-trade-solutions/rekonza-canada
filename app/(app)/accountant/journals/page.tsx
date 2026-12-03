@@ -39,6 +39,7 @@ import {
 } from '@/lib/api/client';
 import { useApi, useApiAction } from '@/lib/api/use-api';
 import { usePermission } from '@/lib/store/hooks';
+import { currencySymbol, moneyLocale } from '@/lib/money';
 
 interface DraftRow {
   key: string; accountId: string; debit: number; credit: number; description: string;
@@ -515,7 +516,7 @@ export default function JournalsPage() {
                   >
                     {balanced
                       ? 'Balanced — ready to post'
-                      : `Out of balance by ₹${(Math.abs(totalDr - totalCr) / 100).toLocaleString('en-IN')}`}
+                      : `Out of balance by ${currencySymbol()}${(Math.abs(totalDr - totalCr) / 100).toLocaleString(moneyLocale().locale)}`}
                   </Badge>
                 </div>
 
@@ -752,10 +753,10 @@ function PartyBits({ side, row, canSettle, onChange }: {
     if (!row.contactId || !canSettle) return [];
     if (side === 'customer') {
       const r = await invoiceApi.list({ customerId: row.contactId, open: true, limit: 200 });
-      return r.invoices.map((i) => ({ value: `invoice:${i.id}:${i.balancePaise}`, label: `${i.number} · ₹${(i.balancePaise / 100).toLocaleString('en-IN')} due` }));
+      return r.invoices.map((i) => ({ value: `invoice:${i.id}:${i.balancePaise}`, label: `${i.number} · ${currencySymbol()}${(i.balancePaise / 100).toLocaleString(moneyLocale().locale)} due` }));
     }
     const r = await billApi.list({ vendorId: row.contactId, open: true, limit: 200 });
-    return r.bills.map((b) => ({ value: `bill:${b.id}:${b.balancePaise}`, label: `${b.vendorInvoiceNo || b.internalNo} · ₹${(b.balancePaise / 100).toLocaleString('en-IN')} due` }));
+    return r.bills.map((b) => ({ value: `bill:${b.id}:${b.balancePaise}`, label: `${b.vendorInvoiceNo || b.internalNo} · ${currencySymbol()}${(b.balancePaise / 100).toLocaleString(moneyLocale().locale)} due` }));
   }, [side, row.contactId, canSettle]);
 
   return (

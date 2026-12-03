@@ -19,13 +19,15 @@ import { badRequest, conflict } from '../http';
 import { postEntry, reverseEntry, type DraftLine } from '../ledger/posting';
 import { CODE, accountIds, requireAccount } from '../ledger/chart-of-accounts';
 import { dayLabel } from '../../date-range';
+import { homeCurrency } from './tax-profile';
 
 const nextDay = (iso: string) => new Date(Date.parse(`${iso}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
 
 export async function setRate(trx: Trx, orgId: number, o: { currency: string; date: string; rate: number; source?: string | null }) {
   const currency = o.currency.trim().toUpperCase();
-  if (!/^[A-Z]{3}$/.test(currency) || currency === 'INR') throw badRequest('A currency is a three-letter code other than INR.');
-  if (!(o.rate > 0)) throw badRequest('A rate is rupees for one unit, above zero.');
+  const home = await homeCurrency(trx, orgId);
+  if (!/^[A-Z]{3}$/.test(currency) || currency === home) throw badRequest(`A currency is a three-letter code other than ${home}.`);
+  if (!(o.rate > 0)) throw badRequest(`A rate is ${home} for one unit, above zero.`);
   await trx.insertInto('exchange_rates').values({ org_id: orgId, currency, rate_date: o.date, rate: String(o.rate), source: o.source ?? null })
     .onDuplicateKeyUpdate({ rate: String(o.rate), source: o.source ?? null }).execute();
 }
@@ -57,13 +59,13 @@ export async function exposure(ex: Executor, orgId: number, date: string): Promi
     SELECT 'invoice' AS kind, i.id, i.number, i.customer_id AS contact_id, c.display_name AS party, i.currency, i.exchange_rate,
            i.fc_total, i.fc_amount_paid, i.total, i.amount_paid
       FROM invoices i JOIN contacts c ON c.id = i.customer_id
-     WHERE i.org_id = ${orgId} AND i.currency <> 'INR' AND i.status NOT IN ('draft', 'void') AND i.invoice_date <= ${date}
+     WHERE i.org_id = ${orgId} AND i.fc_total IS NOT NULL AND i.status NOT IN ('draft', 'void') AND i.invoice_date <= ${date}
        AND i.fc_total > i.fc_amount_paid
     UNION ALL
     SELECT 'bill', b.id, b.internal_no, b.vendor_id, c.display_name, b.currency, b.exchange_rate,
            b.fc_total, b.fc_amount_paid, b.total, b.amount_paid
       FROM bills b JOIN contacts c ON c.id = b.vendor_id
-     WHERE b.org_id = ${orgId} AND b.currency <> 'INR' AND b.status NOT IN ('draft', 'void') AND b.bill_date <= ${date}
+     WHERE b.org_id = ${orgId} AND b.fc_total IS NOT NULL AND b.status NOT IN ('draft', 'void') AND b.bill_date <= ${date}
        AND b.fc_total > b.fc_amount_paid
   `.execute(ex);
   const rates = new Map<string, number | null>();

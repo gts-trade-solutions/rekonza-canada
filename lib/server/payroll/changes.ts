@@ -36,13 +36,16 @@ import { daysBetween, leaveBalances } from './leave';
 import { COMPONENT_LABEL, checkStatutoryPayment, payStatutory, type StatutoryComponent } from './statutory-dues';
 import type { LoanInput } from './loans';
 import { reverseAllSalaryPayments } from './salary-payments';
+import { currencySymbol, moneyLocale } from '../../money';
+import { claimTax, type ClaimInput } from './claims';
+import { refreshCaReimbursements } from './canada-payroll';
 
 const p = toPaiseFromSql;
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 const pad = (n: number) => String(n).padStart(2, '0');
 const lastDay = (month: string) => { const [y, m] = month.split('-').map(Number); return `${month}-${pad(new Date(y, m, 0).getDate())}`; };
 const day = (v: unknown) => (v ? String(v).slice(0, 10) : null);
-const rupees = (paise: number) => `₹${(paise / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`;
+const rupees = (paise: number) => `${currencySymbol()}${(paise / 100).toLocaleString(moneyLocale().locale, { minimumFractionDigits: 2 })}`;
 const because = (reason?: string | null) => (reason?.trim() ? ` — ${reason.trim()}` : '');
 
 const BANK_MATCHED = 'is matched to a line of the bank statement. Undo that match in Banking first, then change it here.';
@@ -278,11 +281,15 @@ export async function deleteLoan(trx: Trx, orgId: number, userId: number | null,
 
 async function claimForChange(trx: Trx, orgId: number, id: number) {
   const c = await trx.selectFrom('reimbursement_claims as c').leftJoin('payroll_runs as r', 'r.id', 'c.paid_in_run_id')
-    .select(['c.id', 'c.status', 'c.employee_id', 'c.amount', 'c.category', 'r.status as run_status', 'r.month'])
+    .leftJoin('ca_pay_runs as k', 'k.id', 'c.ca_pay_run_id')
+    .select(['c.id', 'c.status', 'c.employee_id', 'c.amount', 'c.category', 'r.status as run_status', 'r.month', 'c.ca_pay_run_id', 'k.status as ca_status', 'k.pay_date as ca_pay_date'])
     .where('c.id', '=', id).where('c.org_id', '=', orgId).forUpdate().executeTakeFirst();
   if (!c) throw notFound('That claim was not found.');
   if (c.run_status && c.run_status !== 'draft') {
     throw conflict(`It was repaid with the ${monthLabel(c.month!)} payroll, which is ${c.run_status}. Reopen that payroll to change it.`);
+  }
+  if (c.ca_status && c.ca_status !== 'draft') {
+    throw conflict(`It was repaid with the pay run of ${String(c.ca_pay_date).slice(0, 10)}, which is ${c.ca_status}. Reopen that pay run to change it.`);
   }
   return c;
 }
@@ -292,20 +299,22 @@ async function claimForChange(trx: Trx, orgId: number, id: number) {
  * because what was approved is no longer what is claimed; a draft payroll that
  * was repaying it is worked out again.
  */
-export async function updateClaim(trx: Trx, orgId: number, userId: number | null, id: number, input: {
-  employeeId: number; claimDate: string; category: string; description?: string | null; amountPaise: Paise;
-}) {
+export async function updateClaim(trx: Trx, orgId: number, userId: number | null, id: number, input: ClaimInput) {
   const c = await claimForChange(trx, orgId, id);
   const e = await trx.selectFrom('employees').select('id').where('id', '=', input.employeeId).where('org_id', '=', orgId).executeTakeFirst();
   if (!e) throw notFound('That employee was not found.');
   if (!(input.amountPaise > 0)) throw badRequest('Give the amount claimed.');
   if (!input.category.trim()) throw badRequest('Say what the expense was for.');
+  const tax = await claimTax(trx, orgId, input);
   await trx.updateTable('reimbursement_claims').set({
     employee_id: e.id, claim_date: input.claimDate, category: input.category.trim().slice(0, 60),
     description: input.description?.trim() || null, amount: toSqlFromPaise(input.amountPaise),
-    status: 'submitted', review_note: null, reviewed_by_user_id: null, paid_in_run_id: null,
+    province: tax.province, gst_amount: toSqlFromPaise(tax.gst), qst_amount: toSqlFromPaise(tax.qst),
+    status: 'submitted', review_note: null, reviewed_by_user_id: null, paid_in_run_id: null, ca_pay_run_id: null,
   }).where('id', '=', id).execute();
   if (c.month) await reprepare(trx, orgId, userId, [c.month]);
+  // A draft Canadian pay run that was repaying it repays it no longer.
+  if (c.ca_pay_run_id) await refreshCaReimbursements(trx, c.ca_pay_run_id);
   return { reopened: c.status !== 'submitted' };
 }
 
@@ -314,6 +323,7 @@ export async function deleteClaim(trx: Trx, orgId: number, userId: number | null
   await unlinkDocument(trx, orgId, 'reimbursement_claim', id);
   await trx.deleteFrom('reimbursement_claims').where('id', '=', id).execute();
   if (c.month) await reprepare(trx, orgId, userId, [c.month]);
+  if (c.ca_pay_run_id) await refreshCaReimbursements(trx, c.ca_pay_run_id);
   return { category: c.category, amountPaise: p(c.amount) };
 }
 

@@ -6,6 +6,7 @@ import { undoCmp08 } from '@/lib/server/gst/changes';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import { bookCmp08, cmp08, gstr4 } from '@/lib/server/gst/composition';
 import type { Quarter } from '@/lib/server/tax/tds-returns';
+import { currencySymbol, moneyLocale } from '@/lib/money';
 
 // The composition dealer's returns: CMP-08 each quarter, GSTR-4 for the year.
 // See lib/server/gst/composition.ts.
@@ -31,7 +32,7 @@ export const POST = route(
       await logAudit({
         trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'create',
         targetType: 'composition', targetId: `${input.fy}-Q${input.quarter}`, targetLabel: `CMP-08 ${c.from} to ${c.to}`,
-        detail: `Composition tax booked: ${c.ratePct}% of ₹${(c.turnoverPaise / 100).toLocaleString('en-IN')}`,
+        detail: `Composition tax booked: ${c.ratePct}% of ${currencySymbol()}${(c.turnoverPaise / 100).toLocaleString(moneyLocale().locale)}`,
         ...auditMeta(req),
       });
       return c;

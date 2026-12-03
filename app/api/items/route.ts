@@ -156,6 +156,7 @@ export const POST = route(
         purchase_price: toSqlFromPaise(input.purchasePricePaise),
         gst_rate_pct: input.gstRatePct,
         tax_pref: input.taxPref,
+        pst_exempt: input.pstExempt ? 1 : 0,
         description: input.description ?? null,
         origin: input.origin ?? 'local',
         track_inventory: input.trackInventory ? 1 : 0,
@@ -254,6 +255,7 @@ export const PATCH = route(
     set('purchase_price', input.purchasePricePaise === undefined ? undefined : toSqlFromPaise(input.purchasePricePaise));
     set('gst_rate_pct', input.gstRatePct);
     set('tax_pref', input.taxPref);
+    set('pst_exempt', input.pstExempt === undefined ? undefined : input.pstExempt ? 1 : 0);
     set('description', input.description);
     set('origin', input.origin);
     set('track_inventory', input.trackInventory === undefined ? undefined : input.trackInventory ? 1 : 0);

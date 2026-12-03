@@ -8,7 +8,7 @@
 // difference between a picture and a number you can act on.
 
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts';
-import { formatINR } from '@/lib/money';
+import { formatINR, currencySymbol, moneyLocale } from '@/lib/money';
 import { CHART_COLORS, tooltipStyle } from './chart-bits';
 
 export interface DonutSlice {
@@ -73,7 +73,7 @@ export function ShareDonut({
               formatter={(v: unknown, name: unknown) => {
                 const sl = slices.find((x) => x.name === name);
                 return [
-                  `₹${Number(v ?? 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })} · ${sl ? sl.pct.toFixed(1) : '0'}%`,
+                  `${currencySymbol()}${Number(v ?? 0).toLocaleString(moneyLocale().locale, { maximumFractionDigits: 0 })} · ${sl ? sl.pct.toFixed(1) : '0'}%`,
                   String(name),
                 ];
               }}

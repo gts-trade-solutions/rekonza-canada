@@ -178,6 +178,8 @@ export interface SessionResponse {
     aatoAbove5Cr: boolean;
     fiscalYearStartMonth: number;
     baseCurrency: string;
+    /** India or Canada (migration 140). */
+    country?: 'IN' | 'CA';
     address: string | null;
     email: string | null;
     phone: string | null;
@@ -257,6 +259,9 @@ export interface InvoiceDetail {
     status: 'none' | 'pending' | 'approved' | 'rejected';
     needed: boolean;
     approverRole: 'admin' | 'accountant' | 'sales' | 'staff' | 'viewer' | null;
+    /** The approval matrix: the step it waits at, of how many. */
+    step?: number;
+    of?: number;
     rejectionReason: string | null;
     submittedById: string | null;
   };
@@ -403,6 +408,9 @@ export const auth = {
     stateCode: string;
     gstin?: string;
     pan?: string;
+    /** Canada (migration 140): the province is stateCode; its GST/HST number is businessNumber. */
+    country?: 'IN' | 'CA';
+    businessNumber?: string;
     name: string;
     email: string;
     phone?: string;
@@ -485,6 +493,9 @@ export interface BillDetail {
     status: 'none' | 'pending' | 'approved' | 'rejected';
     needed: boolean;
     approverRole: 'admin' | 'accountant' | 'sales' | 'staff' | 'viewer' | null;
+    /** The approval matrix: the step it waits at, of how many. */
+    step?: number;
+    of?: number;
     rejectionReason: string | null;
     submittedById: string | null;
   };
@@ -818,6 +829,19 @@ export interface ContactRow {
   country?: string | null;
   /** What a customer buys: goods, services or both. */
   supplies?: 'goods' | 'service' | 'both';
+  /** Canada (migration 142): a construction subcontractor (T5018); a non-resident's NR4 income code, rate and recipient type. */
+  caT5018?: boolean;
+  hasCaSin?: boolean;
+  caNr4Code?: string | null;
+  caNr4Rate?: number | null;
+  caRecipientType?: number | null;
+  /** Their tax number at home (NR4 box 13, migration 155). */
+  caForeignTaxId?: string | null;
+  /** A customer's pre-authorized debit agreement: when it was signed, and whether a business or personal PAD (migration 157). */
+  caPadAgreedOn?: string | null;
+  caPadKind?: 'business' | 'personal' | null;
+  /** A Canadian marketplace that collects the sales tax itself (migration 147). */
+  caMarketplaceCollects?: 'provincial' | 'all' | 'by_law' | null;
   billingAddress: string | null;
   shippingAddress: string | null;
   notes: string | null;
@@ -3319,11 +3343,20 @@ export const orderFlow = {
 export type ApprovalDoc = 'invoice' | 'bill' | 'journal' | 'payment_batch' | 'credit_note';
 export type ApproverRole = 'admin' | 'accountant' | 'sales' | 'staff';
 
+export type ApproverKind = 'role' | 'custom_role' | 'user' | 'cost_centre_head';
+export interface ApproverSpec { kind: ApproverKind; role?: ApproverRole | null; customRoleId?: string | number | null; userId?: string | number | null }
+export interface Approver { kind: ApproverKind; role: ApproverRole; customRoleId: number | null; userId: number | null; label: string }
+
 export interface ApprovalRule {
   id: string;
   documentType: ApprovalDoc;
   thresholdPaise: number;
   approverRole: ApproverRole;
+  /** The approval matrix: the roles of the steps after the first, in order. */
+  steps: ApproverRole[];
+  /** Every step's approver, by role, custom role, person or department head (migration 159). */
+  approvers?: Approver[];
+  adminMayApprove?: boolean;
   isActive: boolean;
 }
 
@@ -3337,20 +3370,27 @@ export interface PendingApproval {
   submittedBy: string | null;
   submittedAt: string | null;
   approverRole: ApproverRole | null;
+  /** Who the step waits for, by name (migration 159). */
+  approverLabel?: string | null;
+  /** The approval matrix: the step it waits at, of how many, and who approved the steps before. */
+  step: number;
+  of: number;
+  approvedBy: string[];
   canApprove: boolean;
 }
 
 export const approvals = {
   overview: () => api.get<{
     rules: ApprovalRule[]; pending: PendingApproval[]; canEditRules: boolean;
+    choices?: { customRoles: { id: string; name: string }[]; people: { id: string; name: string }[] } | null;
     recent: { documentType: ApprovalDoc; id: string; number: string; action: 'submitted' | 'approved' | 'rejected'; note: string | null; by: string | null; at: string }[];
   }>('/api/approvals'),
   history: (doc: ApprovalDoc, id: string) =>
     api.get<{ history: { action: string; note: string | null; by: string | null; at: string }[] }>('/api/approvals', { doc, id }),
-  saveRule: (rule: Omit<ApprovalRule, 'id'> & { id?: string | null }) => api.post<{ id: string }>('/api/approvals', { action: 'save-rule', ...rule }),
+  saveRule: (rule: Omit<ApprovalRule, 'id' | 'approvers'> & { id?: string | null; approvers?: ApproverSpec[] }) => api.post<{ id: string }>('/api/approvals', { action: 'save-rule', ...rule }),
   deleteRule: (id: string) => api.post<{ id: string }>('/api/approvals', { action: 'delete-rule', id }),
   submit: (doc: ApprovalDoc, id: string) => api.post<{ ok: true }>('/api/approvals', { action: 'submit', doc, id }),
-  approve: (doc: ApprovalDoc, id: string, note?: string) => api.post<{ ok: true }>('/api/approvals', { action: 'approve', doc, id, note }),
+  approve: (doc: ApprovalDoc, id: string, note?: string) => api.post<{ ok: true; pending?: boolean; step?: number; of?: number; nextRole?: string | null }>('/api/approvals', { action: 'approve', doc, id, note }),
   reject: (doc: ApprovalDoc, id: string, reason: string) => api.post<{ ok: true }>('/api/approvals', { action: 'reject', doc, id, reason }),
 };
 
@@ -3655,21 +3695,26 @@ export const bulkPayments = {
     rows: { docId: string; amountPaise: number; tdsPaise?: number; reference?: string | null }[];
   }) => api.post<{ payments: { partyId: string; partyName: string; paymentId: string; number: string; amountPaise: number; tdsPaise: number; documents: number }[] }>('/api/payments/bulk', input),
 };
-export type BankUploadFormat = 'generic' | 'hdfc' | 'icici' | 'sbi' | 'axis';
-export const BANK_UPLOAD_FORMATS: { id: BankUploadFormat; label: string; verified: boolean }[] = [
-  { id: 'generic', label: 'NEFT / RTGS / IMPS (generic CSV)', verified: true },
-  { id: 'hdfc', label: 'HDFC Bank ENet', verified: false },
-  { id: 'icici', label: 'ICICI Bank CIB', verified: false },
-  { id: 'sbi', label: 'SBI CINB', verified: false },
-  { id: 'axis', label: 'Axis Bank CIB', verified: false },
+export type BankUploadFormat = 'generic' | 'hdfc' | 'icici' | 'sbi' | 'axis' | 'cpa005';
+export const BANK_UPLOAD_FORMATS: { id: BankUploadFormat; label: string; verified: boolean; country: 'IN' | 'CA' }[] = [
+  { id: 'generic', label: 'NEFT / RTGS / IMPS (generic CSV)', verified: true, country: 'IN' },
+  { id: 'hdfc', label: 'HDFC Bank ENet', verified: false, country: 'IN' },
+  { id: 'icici', label: 'ICICI Bank CIB', verified: false, country: 'IN' },
+  { id: 'sbi', label: 'SBI CINB', verified: false, country: 'IN' },
+  { id: 'axis', label: 'Axis Bank CIB', verified: false, country: 'IN' },
+  // A Canadian company's EFT file (migration 147).
+  { id: 'cpa005', label: 'CPA-005 (Canadian EFT)', verified: false, country: 'CA' },
 ];
+export interface EftSettings { bankName: string; clientNumber: string; processingCentre: string; shortName: string; longName: string; transactionCode: string; lastFileNumber: number; currency: string }
 export const batchBank = {
-  file: (id: string, format: BankUploadFormat) => api.post<{ fileName: string; text: string; mime: string; number: string; bankName: string; debitAccountMissing: boolean; transfers: number; format: { id: string; label: string; verified: boolean; note: string } }>('/api/payment-batches', { action: 'bank-file', id, format }),
-  reply: (id: string, grid: (string | number | null)[][]) => api.post<{
+  file: (id: string, format: BankUploadFormat, opts: { test?: boolean; routingLine?: boolean } = {}) => api.post<{ fileName: string; text: string; mime: string; number: string; bankName: string; debitAccountMissing: boolean; transfers: number; fileNumber?: number | null; format: { id: string; label: string; verified: boolean; note: string } }>('/api/payment-batches', { action: 'bank-file', id, format, ...opts }),
+  eft: (bankAccountId: string) => api.get<{ settings: EftSettings; processingCentres: { code: string; label: string }[]; transactionCodes: { code: string; label: string }[] }>('/api/payment-batches', { view: 'eft', bankAccountId }),
+  saveEft: (bankAccountId: string, s: Omit<EftSettings, 'bankName' | 'currency' | 'lastFileNumber'> & { lastFileNumber?: number }) => api.post<EftSettings>('/api/payment-batches', { action: 'eft-settings', bankAccountId, ...s }),
+  reply: (id: string, grid: (string | number | null)[][] | { cpa005Text: string }) => api.post<{
     paid: { vendorId: string; paymentId: string; number: string; amountPaise: number; utr: string | null }[];
     failed: { vendorId: string; beneficiary: string; amountPaise: number; reason: string }[];
     unmatched: { row: number; why: string }[];
-  }>('/api/payment-batches', { action: 'bank-reply', id, grid }),
+  }>('/api/payment-batches', { action: 'bank-reply', id, ...(Array.isArray(grid) ? { grid } : grid) }),
 };
 
 // ── Status review 7, item 9: the asset disposal workflow ────────────────────

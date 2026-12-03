@@ -29,6 +29,8 @@ import { seal, unseal } from '../crypto/fields';
 export const EVENT_TYPES = [
   'invoice', 'bill', 'payment', 'credit_note', 'vendor_credit', 'contact', 'item', 'expense', 'journal_entry',
   'purchase_order', 'sales_order', 'estimate', 'goods_receipt', 'payment_batch', 'einvoice', 'eway_bill',
+  // Stage 5 (migration 146): a CRM or contract system hears of deals and contracts.
+  'crm_deal', 'contract',
 ] as const;
 const VERB: Record<string, string> = { create: 'created', update: 'updated', void: 'voided', approve: 'approved', send: 'sent', match: 'matched', import: 'imported' };
 const RETRY_MINUTES = [1, 5, 30, 120, 720];

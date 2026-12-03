@@ -16,6 +16,7 @@ import type { Trx } from '../db';
 import { ApiError, badRequest, notFound } from '../http';
 import { createInvoice, deleteInvoice, updateInvoice, type CreateInvoiceInput } from './sales';
 import { deletePayment, receivePayment, updatePayment, type PaymentMode } from './payments';
+import { homeCurrency } from './tax-profile';
 
 export interface PaidAtSale {
   mode: PaymentMode;
@@ -31,7 +32,8 @@ export async function createSalesReceipt(
   paid: PaidAtSale,
 ) {
   if (input.docKind === 'debit_note') throw badRequest('A debit note is settled against the account, not paid at the counter.');
-  if ((input.currency ?? 'INR').toUpperCase() !== 'INR') {
+  const home = await homeCurrency(trx, orgId);
+  if ((input.currency ?? home).toUpperCase() !== home) {
     throw badRequest('A sale in another currency is paid at its own rate: issue the invoice, then record the receipt on it.');
   }
   const inv = await createInvoice(trx, orgId, userId, { ...input, status: 'approved', holdForApproval: false });
@@ -90,7 +92,8 @@ async function receiptInvoice(trx: Trx, orgId: number, invoiceId: number) {
 export async function updateSalesReceipt(
   trx: Trx, orgId: number, userId: number | null, invoiceId: number, input: CreateInvoiceInput, paid: PaidAtSale,
 ) {
-  if ((input.currency ?? 'INR').toUpperCase() !== 'INR') throw badRequest('A sales receipt is in rupees.');
+  const home = await homeCurrency(trx, orgId);
+  if ((input.currency ?? home).toUpperCase() !== home) throw badRequest(`A sales receipt is in ${home}.`);
   if (input.docKind === 'debit_note') throw badRequest('A debit note is settled against the account, not paid at the counter.');
   const inv = await receiptInvoice(trx, orgId, invoiceId);
   if (inv.status === 'void') throw badRequest(`${inv.number} is void. Clone it to raise it again.`);

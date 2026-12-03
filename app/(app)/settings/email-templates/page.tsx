@@ -20,6 +20,7 @@ import { api } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
 import { usePermission } from '@/lib/store/hooks';
 import { DeleteButton, useConfirmDelete } from '@/components/shared/row-actions';
+import { useAppStore } from '@/lib/store';
 
 interface Template {
   kind: string; label: string; when: string; subject: string; body: string; custom: boolean; updatedAt: string | null;
@@ -47,8 +48,14 @@ const BY_KIND: Record<string, Record<string, string>> = {
   vendor_credit: { party: 'Steel Co', document: 'vendor credit', number: 'VC/26-27/0001', total: '₹1,000.00', detail_line: 'Against your bill SC-77 dated 08 Oct 2026.' },
   payment_advice: { party: 'Steel Co', document: 'payment advice', number: 'PAY/26-27/0014', detail_line: 'It settles SC-77. Paid by NEFT, reference UTR123.' },
 };
-const fill = (t: string, kind: string) => t.replace(/\{([A-Za-z_]+)\}/g, (w, k: string) => {
-  const v = BY_KIND[kind]?.[k.toLowerCase()] ?? SAMPLE[k.toLowerCase()];
+/** The same sample as a Canadian company's customer would read it: dollars, its own numbering, EFT. */
+const canadianSample = (v: string) => v
+  .replace(/₹/g, '$').replace('1,18,000.00', '118,000.00').replace('1,06,200.00', '106,200.00')
+  .replace(/\/26-27\//g, '/2026/').replace('Kumar Stores', 'Toronto Garage').replace('01 Apr 2026', '01 Jan 2026')
+  .replace('Paid by NEFT, reference UTR123', 'Paid by EFT, reference 0042');
+const fill = (t: string, kind: string, ca = false) => t.replace(/\{([A-Za-z_]+)\}/g, (w, k: string) => {
+  const raw = BY_KIND[kind]?.[k.toLowerCase()] ?? SAMPLE[k.toLowerCase()];
+  const v = raw !== undefined && ca ? canadianSample(raw) : raw;
   if (v === undefined) return w;
   return /^[A-Z]/.test(k) ? v.charAt(0).toUpperCase() + v.slice(1) : v;
 });
@@ -59,7 +66,8 @@ function Editor({ t, canEdit, onSaved }: { t: Template; canEdit: boolean; onSave
   const [busy, setBusy] = useState(false);
   useEffect(() => { setSubject(t.subject); setBody(t.body); }, [t.subject, t.body]);
   const dirty = subject !== t.subject || body !== t.body;
-  const preview = useMemo(() => ({ subject: fill(subject, t.kind), body: fill(body, t.kind) }), [subject, body, t.kind]);
+  const canadian = useAppStore((st) => st.org?.country) === 'CA';
+  const preview = useMemo(() => ({ subject: fill(subject, t.kind, canadian), body: fill(body, t.kind, canadian) }), [subject, body, t.kind, canadian]);
 
   const post = async (payload: Record<string, unknown>, done: string) => {
     setBusy(true);

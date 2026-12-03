@@ -35,6 +35,8 @@ import { usePermission } from '@/lib/store/hooks';
 import { formatINR } from '@/lib/money';
 import { ACT_2025_FROM } from '@/lib/tax/statutory-rates';
 import { RowActions, useConfirmDelete } from '@/components/shared/row-actions';
+import { CanadaRatesTable } from '@/components/settings/canada-rates';
+import { useAppStore } from '@/lib/store';
 
 const fmtDate = (iso: string) =>
   new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -92,6 +94,21 @@ function Source({ url }: { url: string | null }) {
 }
 
 export default function TaxRatesPage() {
+  // A Canadian company's rates are the provinces' sales taxes, built in and dated; India's TDS and TCS do not apply.
+  const org = useAppStore((st) => st.org);
+  if (org?.country === 'CA') {
+    return (
+      <>
+        <PageHeader title="Sales Tax Rates" description="GST, HST and the provincial sales taxes by province, as charged on a given day."
+          actions={<Button variant="outline" size="sm" asChild><Link href="/settings"><ArrowLeft className="mr-1.5 size-3.5" /> Settings</Link></Button>} />
+        <CanadaRatesTable registrations={org.provincialRegistrations ?? {}} />
+      </>
+    );
+  }
+  return <IndiaTaxRates />;
+}
+
+function IndiaTaxRates() {
   const canEdit = usePermission('gst', 'edit');
   const state = useApi<TaxRatesResponse>(() => taxRates.get(), []);
   const [form, setForm] = useState<Form | null>(null);

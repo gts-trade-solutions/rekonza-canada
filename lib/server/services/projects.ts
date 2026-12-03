@@ -34,6 +34,8 @@ import { getPolicies } from './org-settings';
 import { plain, unlinkDocument } from './doc-delete';
 import { assertOwned, ownedBy, ownerScope } from '../own-records';
 import { ownAnd } from '../reports/own-filter';
+import { currencySymbol, moneyLocale } from '../../money';
+import { isCanadian } from './tax-profile';
 
 export type BillingMethod = 'fixed' | 'project_hours' | 'task_hours' | 'staff_hours';
 
@@ -482,16 +484,17 @@ export async function billProject(trx: Trx, orgId: number, userId: number | null
   const p = await trx.selectFrom('projects').selectAll().where('id', '=', input.projectId).where('org_id', '=', orgId).forUpdate().executeTakeFirst();
   if (!p) throw notFound('That project does not exist.');
   const u = await unbilled(trx, orgId, p.id, input.through);
-  const gst = Number(p.gst_rate_pct);
+  // A Canadian invoice is charged its customer's province's tax (canada-supply.ts), not a rate kept on the project.
+  const gst = (await isCanadian(trx, orgId)) ? undefined : Number(p.gst_rate_pct);
   const sac = p.sac_code || null;
   const lines: InvoiceLineInput[] = [];
   const entryIds: number[] = [];
 
   if (u.fixed) {
     const amount = input.fixedPaise ?? u.fixed.leftPaise;
-    if (amount > u.fixed.leftPaise) throw badRequest(`Only ₹${(u.fixed.leftPaise / 100).toLocaleString('en-IN')} of the fee is left to bill.`);
+    if (amount > u.fixed.leftPaise) throw badRequest(`Only ${currencySymbol()}${(u.fixed.leftPaise / 100).toLocaleString(moneyLocale().locale)} of the fee is left to bill.`);
     if (amount > 0) {
-      const part = amount === u.fixed.feePaise ? '' : ` (₹${(amount / 100).toLocaleString('en-IN')} of ₹${(u.fixed.feePaise / 100).toLocaleString('en-IN')})`;
+      const part = amount === u.fixed.feePaise ? '' : ` (${currencySymbol()}${(amount / 100).toLocaleString(moneyLocale().locale)} of ${currencySymbol()}${(u.fixed.feePaise / 100).toLocaleString(moneyLocale().locale)})`;
       lines.push({ description: `${p.name}: fixed fee${part}`, hsnSac: sac, qty: 1, ratePaise: amount, gstRatePct: gst });
     }
   }

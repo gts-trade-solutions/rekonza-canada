@@ -28,6 +28,7 @@ import { voidReason, voidStamp } from './void-reason';
 import { bankLineMatched, plain, recordDeletion, reverseForChange, unlinkDocument } from './doc-delete';
 import { assertOwned, ownedBy } from '../own-records';
 import { assertOwnedRow } from '../own-rows';
+import { homeCurrency, taxProfile } from './tax-profile';
 
 export type PaymentMode =
   | 'cash' | 'cheque' | 'neft' | 'rtgs' | 'imps' | 'upi' | 'card' | 'netbanking' | 'other';
@@ -170,15 +171,16 @@ export async function makePayment(
 const OWNED_TARGET = { invoice: 'invoices', bill: 'bills', retainer: 'retainer_invoices' } as const;
 
 async function oldestFirst(trx: Trx, orgId: number, contactId: number, kind: 'received' | 'made', amount: Paise): Promise<AllocationInput[]> {
+  const home = await homeCurrency(trx, orgId);
   // Applied oldest first among one's own documents, for someone who sees only their own.
   const docs = kind === 'received'
     ? await trx.selectFrom('invoices').select(['id', 'total', 'amount_paid'])
-        .where('org_id', '=', orgId).where('customer_id', '=', contactId).where('currency', '=', 'INR')
+        .where('org_id', '=', orgId).where('customer_id', '=', contactId).where('currency', '=', home)
         .$call((q) => ownedBy(q, 'created_by_user_id'))
         .where('status', 'in', ['approved', 'sent', 'overdue', 'partially_paid'])
         .orderBy('due_date').orderBy('invoice_date').orderBy('id').execute()
     : await trx.selectFrom('bills').select(['id', 'total', 'amount_paid'])
-        .where('org_id', '=', orgId).where('vendor_id', '=', contactId).where('currency', '=', 'INR')
+        .where('org_id', '=', orgId).where('vendor_id', '=', contactId).where('currency', '=', home)
         .$call((q) => ownedBy(q, 'created_by_user_id'))
         .where('status', 'in', ['open', 'overdue', 'partially_paid'])
         .orderBy('due_date').orderBy('bill_date').orderBy('id').execute();
@@ -235,9 +237,10 @@ async function recordPayment(
   // In another currency the documents are settled at their own rupee value,
   // and whatever is left over is an advance at this payment's rate.
   const fx = input.fx ? { ...input.fx, currency: input.fx.currency.trim().toUpperCase() } : null;
+  const home = await homeCurrency(trx, orgId);
   let fxUnapplied = 0;
   if (fx) {
-    if (!/^[A-Z]{3}$/.test(fx.currency) || fx.currency === 'INR') throw badRequest('A foreign payment needs its currency, such as USD.');
+    if (!/^[A-Z]{3}$/.test(fx.currency) || fx.currency === home) throw badRequest('A foreign payment needs its currency, such as USD.');
     if (!(fx.rate > 0) || !(fx.foreignAmountPaise > 0)) throw badRequest('Give the foreign amount and the rate it was converted at.');
     const booked = await atBookValue(trx, orgId, fx.currency, allocations);
     if (booked.foreign > fx.foreignAmountPaise) {
@@ -309,13 +312,13 @@ async function recordPayment(
     // An edit: the row keeps its id, number and creator; a currency and advance GST it no longer has are cleared.
     const { org_id: _o, number: _n, created_by_user_id: _c, ...changed } = values;
     await trx.updateTable('payments').set({
-      currency: 'INR', exchange_rate: '1', fc_amount: null, fx_difference: '0',
+      currency: home, exchange_rate: '1', fc_amount: null, fx_difference: '0',
       advance_gst: 0, advance_rate_pct: null, advance_pos: null, advance_amount: '0', advance_cgst: '0', advance_sgst: '0', advance_igst: '0',
       ...changed, journal_entry_id: null,
     } as Updateable<DB['payments']>).where('id', '=', replace.id).where('org_id', '=', orgId).execute();
     paymentId = replace.id;
   } else {
-    const inserted = await trx.insertInto('payments').values(values).executeTakeFirstOrThrow();
+    const inserted = await trx.insertInto('payments').values({ currency: home, ...values }).executeTakeFirstOrThrow();
     paymentId = Number(inserted.insertId);
   }
 
@@ -361,6 +364,9 @@ async function recordPayment(
   // GST on an advance for services, worked out of the amount (which includes
   // it) and owed now. Held as an asset until the invoice charges it again.
   if (input.advanceGst && kind === 'received') {
+    if ((await taxProfile(trx, orgId)).country === 'CA') {
+      throw badRequest('GST on an advance for services is an Indian rule. For a Canadian company, raise the invoice when the advance comes in, so the GST/HST is charged on it.');
+    }
     if (unapplied <= 0) throw badRequest('Nothing is left as an advance, so there is no GST on an advance to pay.');
     const rate = input.advanceGst.ratePct;
     if (!(rate > 0 && rate <= 40)) throw badRequest('Give the GST rate of the services the advance is for.');
@@ -870,7 +876,7 @@ export async function applyPayment(
   // advance released at the rate it came in at, and the difference posted.
   let released: Paise;
   let fxDifference = 0;
-  if (payment.currency !== 'INR') {
+  if (payment.currency !== (await homeCurrency(trx, orgId))) {
     const prior = await trx.selectFrom('payment_allocations').select(sql<string>`COALESCE(SUM(fc_amount), 0)`.as('fc'))
       .where('payment_id', '=', paymentId).executeTakeFirst();
     const fcLeft = toPaiseFromSql(payment.fc_amount ?? '0') - toPaiseFromSql(prior?.fc ?? '0');
