@@ -67,7 +67,8 @@ async function main() {
     // ── FINTRAC ──
     await setFintracSettings(trx, orgId, admin.id, 'none');
     const ottawa = await contact('Maple Leaf Auto Parts Ottawa');
-    const fee = await trx.selectFrom('invoices').select(['id']).where('org_id', '=', orgId).where('customer_id', '=', ottawa).where('number', '=', 'INV/2026/0026').executeTakeFirstOrThrow();
+    // The initial franchise fee invoice (seed-canada-stage5.ts): the franchisee's first. Its number depends on what the book already holds.
+    const fee = await trx.selectFrom('invoices').select(['id']).where('org_id', '=', orgId).where('customer_id', '=', ottawa).orderBy('id').limit(1).executeTakeFirstOrThrow();
     const cash = await account('cash');
     for (const dollars of [6_000, 5_000]) {
       await receivePayment(trx, orgId, admin.id, {
