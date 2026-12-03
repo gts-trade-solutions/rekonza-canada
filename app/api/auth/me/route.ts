@@ -25,6 +25,15 @@ export const GET = route(async ({ user }) => {
   // The same rule the API enforces on every request, so the switcher never
   // offers a branch the server would refuse.
   const allowedIds = await allowedBranchIds(user);
+  // The branch the screens act in. A user with no home branch ("Primary" in
+  // Settings → Users) and none chosen this session works in the company's
+  // primary branch, as the server already treats them: left empty, a screen
+  // sent no branch and was told "That branch does not exist".
+  const allowedList = branches.filter((b) => allowedIds.has(b.id));
+  const fallback = (allowedList.find((b) => b.is_primary) ?? allowedList[0])?.id ?? null;
+  const active = user.activeBranchId && allowedIds.has(user.activeBranchId) ? user.activeBranchId
+    : user.homeBranchId && allowedIds.has(user.homeBranchId) ? user.homeBranchId
+    : fallback;
 
   return {
     user: {
@@ -33,7 +42,7 @@ export const GET = route(async ({ user }) => {
       email: user.email,
       role: user.role,
       branchId: user.homeBranchId ? asId(user.homeBranchId) : null,
-      activeBranchId: user.activeBranchId ? asId(user.activeBranchId) : null,
+      activeBranchId: active ? asId(active) : null,
       mfaSetupRequired: !!user.mfaSetupRequired,
       passwordChangeRequired: !!user.passwordChangeRequired,
       /** A custom role's grants; null means the built-in role's. */
