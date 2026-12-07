@@ -108,6 +108,13 @@ export interface OrgPolicies {
    * always be given). Any properly formed code of that length is accepted.
    */
   hsn: { digits: HsnDigits };
+  /**
+   * Month-end work the scheduler does on its own (migration 162): recognize
+   * each month's deferred revenue as it falls due (services/revenue-recognition.ts),
+   * and bring the leases up to date — their bills and period entries
+   * (services/leases.ts).
+   */
+  monthEnd: { recognizeRevenue: boolean; runLeases: boolean };
 }
 
 export const DEFAULT_CONTROLS: OrgPolicies['controls'] = {
@@ -146,6 +153,7 @@ export const DEFAULT_POLICIES: OrgPolicies = {
   password: { minLength: 8, expiryDays: 0, history: 0 },
   stockAccounting: { method: 'periodic', from: null },
   hsn: { digits: 4 },
+  monthEnd: { recognizeRevenue: false, runLeases: false },
 };
 
 // The driver hands JSON columns back already parsed, so a stored "block" arrives
@@ -158,7 +166,7 @@ function parsed(value: unknown): unknown {
 const SCOPE = 'policy';
 // stockAccounting is not here: switching it posts stock into the ledger, so only
 // services/stock-ledger.ts writes it.
-const KEYS = ['features', 'creditLimit', 'negativeStock', 'cashLimits', 'negativeCash', 'sessionIdleMinutes', 'requireMfa', 'msmeBankRatePct', 'overdueInterestPct', 'overdueGraceDays', 'stockValuation', 'signIn', 'reminders', 'recovery', 'controls', 'password', 'hsn'] as const;
+const KEYS = ['features', 'creditLimit', 'negativeStock', 'cashLimits', 'negativeCash', 'sessionIdleMinutes', 'requireMfa', 'msmeBankRatePct', 'overdueInterestPct', 'overdueGraceDays', 'stockValuation', 'signIn', 'reminders', 'recovery', 'controls', 'password', 'hsn', 'monthEnd'] as const;
 const ENFORCEMENTS = ['off', 'warn', 'block'];
 
 export async function getPolicies(ex: Executor, orgId: number): Promise<OrgPolicies> {
@@ -184,6 +192,7 @@ export async function getPolicies(ex: Executor, orgId: number): Promise<OrgPolic
       case 'controls': out.controls = { ...out.controls, ...(v as Partial<OrgPolicies['controls']>) }; break;
       case 'password': out.password = { ...out.password, ...(v as Partial<OrgPolicies['password']>) }; break;
       case 'stockAccounting': out.stockAccounting = { ...out.stockAccounting, ...(v as Partial<OrgPolicies['stockAccounting']>) }; break;
+      case 'monthEnd': out.monthEnd = { ...out.monthEnd, ...(v as Partial<OrgPolicies['monthEnd']>) }; break;
       case 'hsn': {
         const d = Number((v as { digits?: unknown } | null)?.digits);
         if (isHsnDigits(d)) out.hsn = { digits: d };
@@ -251,6 +260,10 @@ export async function setPolicies(trx: Trx, orgId: number, userId: number | null
       const d = Number((patch.hsn as { digits?: unknown } | undefined)?.digits);
       if (!isHsnDigits(d)) throw badRequest('HSN codes are printed with 4, 6 or 8 digits.');
       value = { digits: d };
+    }
+    if (key === 'monthEnd') {
+      const m = { ...current.monthEnd, ...(patch.monthEnd ?? {}) };
+      value = { recognizeRevenue: !!m.recognizeRevenue, runLeases: !!m.runLeases };
     }
     if (key === 'sessionIdleMinutes') {
       const n = Number(value);

@@ -8,6 +8,9 @@ import 'server-only';
 // fraud in a journal — none of them proof of anything, each a reason to look:
 //   * manual journals for round sums (₹50,000.00 exactly);
 //   * manual journals keyed in at night, or dated long before they were keyed;
+//   * a large manual journal keyed, or dated, on a Saturday or Sunday, when
+//     nobody should be posting — night and weekend by the company's own clock
+//     (services/company-time.ts), not the server's;
 //   * manual journals touching cash or bank, which documents normally move;
 //   * the same amount paid to the same party twice within a week;
 //   * a bill far above what that supplier usually bills;
@@ -29,14 +32,18 @@ import type { Executor } from '../db';
 import type { Paise } from '../../types';
 import { toPaiseFromSql } from '../money-sql';
 import { currencySymbol, moneyLocale } from '../../money';
+import { isWeekend, localParts, orgTimezone, weekdayOf } from '../services/company-time';
 
 const rupees = (p: Paise) => `${currencySymbol()}${Math.round(p / 100).toLocaleString(moneyLocale().locale)}`;
+/** What counts as a large journal for the weekend rule: $10,000 in Canada, ₹1,00,000 in India. */
+export const LARGE_JOURNAL_PAISE: Record<string, Paise> = { CA: 10_000_00, IN: 1_00_000_00 };
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const DAY = 86_400_000;
 const ymd = (v: unknown) => (v instanceof Date ? v.toISOString() : String(v)).slice(0, 10);
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / DAY);
 
 export interface Anomaly {
-  kind: 'round_sum' | 'odd_hours' | 'backdated' | 'manual_cash' | 'duplicate_payment' | 'unusual_bill' | 'benford';
+  kind: 'round_sum' | 'odd_hours' | 'weekend_journal' | 'backdated' | 'manual_cash' | 'duplicate_payment' | 'unusual_bill' | 'benford';
   severity: 'low' | 'medium' | 'high';
   title: string;
   detail: string;
@@ -47,6 +54,9 @@ export interface Anomaly {
 
 export async function anomalies(ex: Executor, orgId: number, from: string, to: string): Promise<Anomaly[]> {
   const out: Anomaly[] = [];
+  // The company's clock, and what a large journal is where it is.
+  const [tz, org] = await Promise.all([orgTimezone(ex, orgId), ex.selectFrom('organizations').select('country').where('id', '=', orgId).executeTakeFirst()]);
+  const large = LARGE_JOURNAL_PAISE[org?.country ?? 'IN'] ?? LARGE_JOURNAL_PAISE.IN;
 
   // Manual journals in the period, with what they touch.
   const { rows: manual } = await sql<{ id: number; entry_no: number; entry_date: string; memo: string | null; total: string; posted_at: Date; cash: number }>`
@@ -68,11 +78,19 @@ export async function anomalies(ex: Executor, orgId: number, from: string, to: s
       out.push({ kind: 'round_sum', severity: 'low', title: `${label}: a round ${rupees(amount)}`, date, amountPaise: amount, href,
         detail: 'Real transactions rarely come to an exact round sum. Check what it is supported by.' });
     }
-    // Keyed in between 10 pm and 6 am, India time.
-    const hour = (new Date(j.posted_at).getUTCHours() + 5.5 + 24) % 24;
-    if (hour >= 22 || hour < 6) {
-      out.push({ kind: 'odd_hours', severity: 'low', title: `${label} keyed at ${String(Math.floor(hour)).padStart(2, '0')}:${String(Math.round((hour % 1) * 60)).padStart(2, '0')}`,
-        date, amountPaise: amount, href, detail: 'Entered outside working hours. Usually innocent; worth knowing who and why.' });
+    // Keyed in between 10 pm and 6 am, by the company's own clock.
+    const keyed = localParts(j.posted_at, tz);
+    if (keyed.hour >= 22 || keyed.hour < 6) {
+      out.push({ kind: 'odd_hours', severity: 'low', title: `${label} keyed at ${String(keyed.hour).padStart(2, '0')}:${String(keyed.minute).padStart(2, '0')}`,
+        date, amountPaise: amount, href, detail: `Entered outside working hours (${tz}). Usually innocent; worth knowing who and why.` });
+    }
+    // A large journal keyed on a Saturday or Sunday, or dated one: the day nobody is in.
+    const keyedWeekend = isWeekend(keyed.weekday);
+    const datedWeekend = isWeekend(weekdayOf(date));
+    if (amount >= large && (keyedWeekend || datedWeekend)) {
+      const when = keyedWeekend ? `keyed on a ${DAY_NAMES[keyed.weekday]} (${keyed.date}, ${tz})` : `dated a ${DAY_NAMES[weekdayOf(date)]}`;
+      out.push({ kind: 'weekend_journal', severity: 'medium', title: `${label}: ${rupees(amount)} ${when}`, date, amountPaise: amount, href,
+        detail: `A journal of ${rupees(large)} or more on a weekend, when the office is closed. Ask who posted it and what for.` });
     }
     const lag = daysBetween(date, ymd(j.posted_at));
     if (lag > 30) {

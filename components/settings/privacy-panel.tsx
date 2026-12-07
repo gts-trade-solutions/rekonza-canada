@@ -11,6 +11,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { Switch } from '@/components/ui/switch';
 import { AsyncPage, LoadingRows } from '@/components/shared/async-state';
 import { Field } from '@/components/shared/form-bits';
 import { ContactPicker } from '@/components/forms/quick-create';
@@ -35,7 +36,7 @@ interface Breach {
 }
 interface Privacy {
   law?: 'dpdp' | 'pipeda'; extensionDays?: number;
-  settings: { grievanceOfficer: { name: string; email: string; phone: string }; retentionYears: number; responseDays: number };
+  settings: { grievanceOfficer: { name: string; email: string; phone: string }; retentionYears: number; responseDays: number; sealContacts?: boolean };
   requests: Request[]; breaches: Breach[]; encryptionAtRest: boolean;
 }
 
@@ -155,6 +156,20 @@ export function PrivacyPanel({ canEdit }: { canEdit: boolean }) {
                   onBlur={(e) => Number(e.target.value) !== d.settings.responseDays && void post('days', { action: 'settings', responseDays: Number(e.target.value) }, 'Saved')} />
               </Field>
             </div>
+          </Card>
+
+          {/* Customers' and vendors' details sealed at rest (migration 167). */}
+          <Card className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between" data-slot="privacy-seal-contacts">
+            <div className="max-w-2xl">
+              <h3 className="text-sm font-semibold">Seal customers&apos; and vendors&apos; personal details</h3>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Email, phone numbers and addresses of customers, vendors and their contact persons are stored encrypted (AES-256-GCM, like bank account numbers) and opened only when read.
+                Turning it on seals what is already on file. A sealed email is found by typing it in full; a part of one no longer matches.
+                {!d.encryptionAtRest && ' FIELD_ENCRYPTION_KEY is not set on this server, so this cannot be turned on yet.'}
+              </p>
+            </div>
+            <Switch checked={!!d.settings.sealContacts} disabled={!canEdit || !d.encryptionAtRest || busy === 'seal'} data-slot="privacy-seal-switch"
+              onCheckedChange={(v) => void post('seal', { action: 'settings', sealContacts: v }, v ? 'Personal details are sealed at rest' : 'Sealing turned off for new records')} />
           </Card>
 
           <Card className="space-y-3 p-5">

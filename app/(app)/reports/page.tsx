@@ -54,6 +54,8 @@ const CATALOGUE: { group: string; blurb: string; blurbCA?: string; reports: Repo
       { title: 'Business Performance Ratios', href: '/reports/business-ratios', description: 'Margin, liquidity and collection speed, explained in plain terms.' },
       { title: 'Movement of Equity', href: '/reports/movement-of-equity', description: "How the owners' stake changed, and why." },
       { title: 'Consolidated statements', href: '/reports/consolidated', description: 'Every company you work in, side by side and summed.' },
+      { title: 'Statements by Branch', href: '/reports/by-branch', description: 'The profit and loss and balance sheet with a column for each branch, and the total.' },
+      { title: 'Statement of Operations by Fund', href: '/reports/fund-statement', description: 'A not-for-profit’s income and expense under each fund, with the net assets of each.' },
     ],
   },
   {

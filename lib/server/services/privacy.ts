@@ -35,7 +35,8 @@ import 'server-only';
 import type { Executor, Trx } from '../db';
 import { toPaiseFromSql } from '../money-sql';
 import { badRequest, conflict, notFound } from '../http';
-import { unseal } from '../crypto/fields';
+import { encryptionConfigured, unseal } from '../crypto/fields';
+import { SEALED_CONTACT_COLUMNS, SEALED_PERSON_COLUMNS, sealContactRow, sealPersonRow } from '../crypto/contact-fields';
 
 export interface PrivacySettings {
   grievanceOfficer: { name: string; email: string; phone: string };
@@ -43,13 +44,15 @@ export interface PrivacySettings {
   retentionYears: number;
   /** Days in which a request is answered. The DPDP Rules, 2025 allow at most 90 for a grievance; PIPEDA 30. */
   responseDays: number;
+  /** Customers' and vendors' email, phones and addresses sealed at rest (migration 167; crypto/contact-fields.ts). */
+  sealContacts: boolean;
 }
 
 /** Which privacy law the company's books answer to. */
 export type PrivacyLaw = 'dpdp' | 'pipeda';
 
 export const DEFAULT_PRIVACY: PrivacySettings = {
-  grievanceOfficer: { name: '', email: '', phone: '' }, retentionYears: 8, responseDays: 30,
+  grievanceOfficer: { name: '', email: '', phone: '' }, retentionYears: 8, responseDays: 30, sealContacts: false,
 };
 /** PIPEDA's defaults: the CRA's six years, and the Act's 30 days. */
 export const DEFAULT_PIPEDA: PrivacySettings = { ...DEFAULT_PRIVACY, retentionYears: 6, responseDays: 30 };
@@ -93,6 +96,7 @@ export async function getPrivacySettings(ex: Executor, orgId: number): Promise<P
     if (r.setting_key === 'grievanceOfficer' && v && typeof v === 'object') out.grievanceOfficer = { ...out.grievanceOfficer, ...(v as object) };
     if (r.setting_key === 'retentionYears') out.retentionYears = Number(v) || defaults.retentionYears;
     if (r.setting_key === 'responseDays') out.responseDays = Number(v) || defaults.responseDays;
+    if (r.setting_key === 'sealContacts') out.sealContacts = v === true || v === 'true';
   }
   return out;
 }
@@ -105,12 +109,37 @@ export async function setPrivacySettings(trx: Trx, orgId: number, userId: number
   if (patch.responseDays !== undefined && !(Number.isInteger(patch.responseDays) && patch.responseDays >= 1 && patch.responseDays <= most)) {
     throw badRequest(most === 30 ? 'PIPEDA gives 30 days to answer: choose 1 to 30. A request can be extended once, by up to 30 more, when it is logged.' : 'Answer requests within 1 to 90 days.');
   }
+  if (patch.sealContacts && !encryptionConfigured()) {
+    throw badRequest('FIELD_ENCRYPTION_KEY is not set on this server, so nothing can be sealed. Set it (see docs/soc-controls.md) and try again.');
+  }
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) continue;
     await trx.insertInto('settings').values({ org_id: orgId, scope: 'privacy', setting_key: key, value: JSON.stringify(value), updated_by_user_id: userId })
       .onDuplicateKeyUpdate({ value: JSON.stringify(value), updated_by_user_id: userId }).execute();
   }
+  // Turned on: what is already on file is sealed now, so nothing stays in plain text behind the setting.
+  if (patch.sealContacts) await sealExistingContacts(trx, orgId);
   return getPrivacySettings(trx, orgId);
+}
+
+/** Seal every contact's and contact person's personal columns already on file; values already sealed are left alone. Returns how many rows changed. */
+export async function sealExistingContacts(trx: Trx, orgId: number): Promise<{ contacts: number; persons: number }> {
+  const out = { contacts: 0, persons: 0 };
+  const contacts = await trx.selectFrom('contacts').select(['id', ...SEALED_CONTACT_COLUMNS]).where('org_id', '=', orgId).execute();
+  for (const c of contacts) {
+    const { id, ...rest } = c;
+    // Read through the plugin the values are already open; seal() leaves a sealed one as it is.
+    const row = sealContactRow(rest as Record<string, unknown>, true);
+    await trx.updateTable('contacts').set(row as never).where('id', '=', id).execute();
+    out.contacts++;
+  }
+  const persons = await trx.selectFrom('contact_persons').select(['id', ...SEALED_PERSON_COLUMNS]).where('org_id', '=', orgId).execute();
+  for (const p of persons) {
+    const { id, ...rest } = p;
+    await trx.updateTable('contact_persons').set(sealPersonRow(rest as Record<string, unknown>, true) as never).where('id', '=', id).execute();
+    out.persons++;
+  }
+  return out;
 }
 
 // ── Requests ─────────────────────────────────────────────────────────────────
@@ -243,7 +272,8 @@ export async function retainedUntil(ex: Executor, orgId: number, contactId: numb
 export async function eraseContact(trx: Trx, orgId: number, contactId: number, today = ymd(new Date())) {
   const until = await retainedUntil(trx, orgId, contactId);
   const contactDetails = {
-    email: null, phone: null, notes: null, bank_account_name: null, bank_account_no: null, bank_ifsc: null, bank_name: null,
+    // The email's hash goes with it (migration 167): an erased contact is not found by its old address.
+    email: null, email_hash: null, phone: null, mobile: null, notes: null, bank_account_name: null, bank_account_no: null, bank_ifsc: null, bank_name: null,
   };
   if (until && until >= today) {
     await trx.updateTable('contacts').set(contactDetails).where('id', '=', contactId).where('org_id', '=', orgId).execute();

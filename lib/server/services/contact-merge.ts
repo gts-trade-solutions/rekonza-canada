@@ -20,6 +20,7 @@ import 'server-only';
 import { sql } from 'kysely';
 import type { Executor, Trx } from '../db';
 import { badRequest, conflict, notFound } from '../http';
+import { sealContactFor } from '../crypto/contact-fields';
 import { revokePortalLinks } from './portal';
 
 /** Columns that hold a contact without a foreign key to say so. */
@@ -153,7 +154,7 @@ export async function mergeContacts(trx: Trx, orgId: number, fromId: number, int
   for (const k of ['email', 'phone', 'pan', 'gstin', 'legal_name', 'billing_address', 'billing_city', 'billing_pincode', 'shipping_address', 'shipping_city', 'shipping_pincode'] as const) {
     if (!String(dst[k] ?? '').trim() && String(src[k] ?? '').trim()) fill[k] = src[k];
   }
-  if (Object.keys(fill).length) await trx.updateTable('contacts').set(fill).where('id', '=', intoId).execute();
+  if (Object.keys(fill).length) await trx.updateTable('contacts').set(await sealContactFor(trx, orgId, fill)).where('id', '=', intoId).execute();
 
   await trx.updateTable('contacts').set({
     is_archived: 1, merged_into_id: intoId, merged_at: new Date(),

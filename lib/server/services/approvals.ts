@@ -11,6 +11,10 @@ import 'server-only';
 //
 // With no rules, nothing changes: documents post as they always have.
 //
+// A rule can cover purchase orders too (migration 171): an order the rule
+// catches is saved as a draft and issued only at its last approval, and a
+// draft order cannot be billed or received.
+//
 // A rule can also cover manual journals. Those have no draft state of their
 // own, so one that a rule catches waits in held_journals (held-journals.ts)
 // and is approved from the same inbox. And payment batches: a batch the rule
@@ -36,7 +40,7 @@ import { currencySymbol, moneyLocale } from '../../money';
  * status review 7: it gives a customer money back and cuts output tax (CGST
  * Act s.34), so a rule can make a second person approve it before it posts.
  */
-export type ApprovalDoc = 'invoice' | 'bill' | 'credit_note';
+export type ApprovalDoc = 'invoice' | 'bill' | 'credit_note' | 'purchase_order';
 /** What a rule can cover: documents, and manual journals. */
 export type RuleDoc = ApprovalDoc | 'journal' | 'payment_batch';
 
@@ -86,7 +90,7 @@ export const roleName = (r: RoleName) => (r === 'admin' ? 'an admin' : r === 'ac
 /** The most steps a rule can have, its own approver included. */
 export const MAX_APPROVAL_STEPS = 5;
 
-const LABEL: Record<RuleDoc, string> = { invoice: 'Invoices', bill: 'Bills', journal: 'Journals', payment_batch: 'Payment batches', credit_note: 'Credit notes' };
+const LABEL: Record<RuleDoc, string> = { invoice: 'Invoices', bill: 'Bills', journal: 'Journals', payment_batch: 'Payment batches', credit_note: 'Credit notes', purchase_order: 'Purchase orders' };
 
 export async function listRules(ex: Executor, orgId: number): Promise<ApprovalRule[]> {
   const rows = await ex.selectFrom('approval_rules').selectAll().where('org_id', '=', orgId)
@@ -349,7 +353,7 @@ export async function assertApproved(
   );
 }
 
-const TABLE = { invoice: 'invoices', bill: 'bills', credit_note: 'credit_notes' } as const;
+const TABLE = { invoice: 'invoices', bill: 'bills', credit_note: 'credit_notes', purchase_order: 'purchase_orders' } as const;
 
 async function load(trx: Trx, orgId: number, doc: ApprovalDoc, id: number) {
   const row = doc === 'invoice'
@@ -357,6 +361,9 @@ async function load(trx: Trx, orgId: number, doc: ApprovalDoc, id: number) {
         .where('id', '=', id).where('org_id', '=', orgId).forUpdate().executeTakeFirst()
     : doc === 'credit_note'
     ? await trx.selectFrom('credit_notes').select(['id', 'number', 'status', 'total', 'approval_status', 'submitted_by_user_id'])
+        .where('id', '=', id).where('org_id', '=', orgId).forUpdate().executeTakeFirst()
+    : doc === 'purchase_order'
+    ? await trx.selectFrom('purchase_orders').select(['id', 'number', 'status', 'total', 'approval_status', 'submitted_by_user_id'])
         .where('id', '=', id).where('org_id', '=', orgId).forUpdate().executeTakeFirst()
     : await trx.selectFrom('bills').select(['id', 'internal_no as number', 'status', 'total', 'approval_status', 'submitted_by_user_id'])
         .where('id', '=', id).where('org_id', '=', orgId).forUpdate().executeTakeFirst();
@@ -376,9 +383,9 @@ export async function recordApprovalAction(trx: Trx, orgId: number, doc: RuleDoc
  * was submitted simply disappears from Approvals → Recent decisions.
  */
 export async function recordDiscardedIfPending(
-  trx: Trx, orgId: number, doc: 'invoice' | 'bill' | 'credit_note', id: number, userId: number | null, note?: string | null,
+  trx: Trx, orgId: number, doc: ApprovalDoc, id: number, userId: number | null, note?: string | null,
 ) {
-  const table = doc === 'invoice' ? 'invoices' : doc === 'bill' ? 'bills' : 'credit_notes';
+  const table = TABLE[doc];
   const row = await trx.selectFrom(table).select('approval_status').where('id', '=', id).where('org_id', '=', orgId).executeTakeFirst();
   if (row?.approval_status === 'pending') await recordApprovalAction(trx, orgId, doc, id, 'discarded', userId, note?.trim() || 'Deleted while waiting for approval');
 }
@@ -399,6 +406,7 @@ export async function submitForApproval(trx: Trx, orgId: number, userId: number 
 
 const HREF: Record<ApprovalDoc, (id: number) => string> = {
   invoice: (id) => `/sales/invoices/${id}`, bill: (id) => `/purchases/bills/${id}`, credit_note: (id) => `/sales/credit-notes/${id}`,
+  purchase_order: (id) => `/purchases/purchase-orders?edit=${id}`,
 };
 
 /**
@@ -463,7 +471,7 @@ export interface PendingApproval {
 }
 
 export async function pendingApprovals(ex: Executor, orgId: number): Promise<PendingApproval[]> {
-  const [inv, bills, journals, batches, credits] = await Promise.all([
+  const [inv, bills, journals, batches, credits, orders] = await Promise.all([
     ex.selectFrom('invoices as d').innerJoin('contacts as c', 'c.id', 'd.customer_id')
       .leftJoin('users as u', 'u.id', 'd.submitted_by_user_id')
       .select(['d.id', 'd.number', 'd.invoice_date as date', 'd.total', 'c.display_name', 'u.name as submitted_by', 'd.submitted_by_user_id', 'd.submitted_at'])
@@ -483,6 +491,11 @@ export async function pendingApprovals(ex: Executor, orgId: number): Promise<Pen
       .leftJoin('users as u', 'u.id', 'd.submitted_by_user_id')
       .select(['d.id', 'd.number', 'd.note_date as date', 'd.total', 'c.display_name', 'u.name as submitted_by', 'd.submitted_by_user_id', 'd.submitted_at'])
       .where('d.org_id', '=', orgId).where('d.approval_status', '=', 'pending').execute(),
+    // Purchase orders (migration 171).
+    ex.selectFrom('purchase_orders as d').innerJoin('contacts as c', 'c.id', 'd.vendor_id')
+      .leftJoin('users as u', 'u.id', 'd.submitted_by_user_id')
+      .select(['d.id', 'd.number', 'd.order_date as date', 'd.total', 'c.display_name', 'u.name as submitted_by', 'd.submitted_by_user_id', 'd.submitted_at'])
+      .where('d.org_id', '=', orgId).where('d.approval_status', '=', 'pending').execute(),
   ]);
   const out: PendingApproval[] = [];
   const progress = async (doc: RuleDoc, id: number, total: string) => {
@@ -492,7 +505,7 @@ export async function pendingApprovals(ex: Executor, orgId: number): Promise<Pen
       step: p?.step ?? 1, of: p?.of ?? 1, approvedBy: (p?.approvedBy ?? []).map(String),
     };
   };
-  for (const [doc, rows] of [['invoice', inv], ['bill', bills], ['credit_note', credits]] as const) {
+  for (const [doc, rows] of [['invoice', inv], ['bill', bills], ['credit_note', credits], ['purchase_order', orders]] as const) {
     for (const r of rows) {
       out.push({
         documentType: doc, id: String(r.id), number: r.number, partyName: r.display_name,
@@ -535,30 +548,31 @@ export async function recentDecisions(ex: Executor, orgId: number, limit = 25): 
     .leftJoin('payment_batches as p', (j) => j.onRef('p.id', '=', 'a.document_id').on('a.document_type', '=', 'payment_batch'))
     // A credit note by its own number; a journal waiting for approval by its H- number, and once posted by its entry number.
     .leftJoin('credit_notes as cn', (j) => j.onRef('cn.id', '=', 'a.document_id').on('a.document_type', '=', 'credit_note'))
+    .leftJoin('purchase_orders as po', (j) => j.onRef('po.id', '=', 'a.document_id').on('a.document_type', '=', 'purchase_order'))
     .leftJoin('held_journals as hj', (j) => j.onRef('hj.id', '=', 'a.document_id').on('a.document_type', '=', 'journal'))
     .leftJoin('journal_entries as je', 'je.id', 'hj.entry_id')
     // A draft deleted while it waited keeps its number in the record of deleted documents.
     .leftJoin('deleted_documents as dd', (j) => j.onRef('dd.doc_id', '=', 'a.document_id').onRef('dd.doc_type', '=', 'a.document_type').onRef('dd.org_id', '=', 'a.org_id'))
     .select(['a.document_type', 'a.document_id', 'a.action', 'a.note', 'a.created_at', 'u.name', 'b.internal_no', 'i.number as invoice_no', 'p.number as batch_no',
-      'cn.number as credit_note_no', 'je.entry_no as journal_no', 'dd.number as deleted_no', 'hj.memo as journal_memo'])
+      'cn.number as credit_note_no', 'po.number as po_no', 'je.entry_no as journal_no', 'dd.number as deleted_no', 'hj.memo as journal_memo'])
     .where('a.org_id', '=', orgId)
     // Someone who sees only their own records sees the decisions on their own
     // documents and the decisions they made themselves (own-records.ts).
     .$if(ownerScope() !== null, (q) => q.where((eb) => {
       const me = ownerScope() as number;
-      return eb.or([eb('a.user_id', '=', me), eb('b.created_by_user_id', '=', me), eb('i.created_by_user_id', '=', me), eb('p.created_by_user_id', '=', me), eb('cn.created_by_user_id', '=', me), eb('hj.created_by_user_id', '=', me)]);
+      return eb.or([eb('a.user_id', '=', me), eb('b.created_by_user_id', '=', me), eb('i.created_by_user_id', '=', me), eb('p.created_by_user_id', '=', me), eb('cn.created_by_user_id', '=', me), eb('po.created_by_user_id', '=', me), eb('hj.created_by_user_id', '=', me)]);
     }))
     .orderBy('a.created_at', 'desc').orderBy('a.id', 'desc').limit(limit).execute();
   return rows.map((r) => ({
     documentType: r.document_type as RuleDoc, id: String(r.document_id),
-    number: r.internal_no ?? r.invoice_no ?? r.batch_no ?? r.credit_note_no ?? r.deleted_no
+    number: r.internal_no ?? r.invoice_no ?? r.batch_no ?? r.credit_note_no ?? r.po_no ?? r.deleted_no
       ?? (r.document_type === 'journal' ? (r.journal_no ? `Journal #${r.journal_no}` : `Journal H-${r.document_id}`) : `${String(r.document_type).replace(/_/g, ' ')} ${r.document_id}`),
     // A discarded journal with no note says what it was.
     action: r.action, note: r.note ?? (r.action === 'discarded' && r.journal_memo ? r.journal_memo : null), by: r.name, at: new Date(r.created_at).toISOString(),
   }));
 }
 
-const ONE: Record<RuleDoc, string> = { invoice: 'invoice', bill: 'bill', journal: 'held entry', payment_batch: 'payment batch', credit_note: 'credit note' };
+const ONE: Record<RuleDoc, string> = { invoice: 'invoice', bill: 'bill', journal: 'held entry', payment_batch: 'payment batch', credit_note: 'credit note', purchase_order: 'purchase order' };
 
 /**
  * The approver's exception (own-records.ts). Someone who sees only their own

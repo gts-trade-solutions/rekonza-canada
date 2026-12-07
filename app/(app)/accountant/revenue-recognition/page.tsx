@@ -21,13 +21,13 @@ import { useApi } from '@/lib/api/use-api';
 import { usePermission } from '@/lib/store/hooks';
 import { formatINR } from '@/lib/money';
 import { dayLabel } from '@/lib/date-range';
-import { revenueLines, revenuePeriodProblem } from '@/lib/revenue/schedule';
+import { REVENUE_METHODS, revenueLinesBy, revenuePeriodProblem, type RevenueMethod } from '@/lib/revenue/schedule';
 import { cn } from '@/lib/utils';
 
 type Paise = number;
 interface Schedule {
   id: string; invoiceId: string; number: string; customer: string; description: string | null; account: string; amountPaise: Paise;
-  start: string; end: string; status: 'active' | 'cancelled'; cancelReason: string | null; recognizedPaise: Paise; deferredPaise: Paise;
+  start: string; end: string; status: 'active' | 'cancelled'; cancelReason: string | null; recognizedPaise: Paise; deferredPaise: Paise; method?: RevenueMethod;
   posted: number; months: number; due: number; lines: { period: string; recognizeOn: string; days: number; amountPaise: Paise; posted: boolean }[];
 }
 interface Data {
@@ -129,7 +129,7 @@ export default function RevenueRecognitionPage() {
                 <tr className={cn('cursor-pointer border-t hover:bg-muted/40', s.status === 'cancelled' && 'text-muted-foreground')} onClick={() => setOpen(open === s.id ? null : s.id)} data-slot="revenue-row">
                   <td className="px-3 py-2"><a className="text-link hover:underline" href={`/sales/invoices/${s.invoiceId}`} onClick={(e) => e.stopPropagation()}>{s.number}</a><p className="text-[11.5px] text-muted-foreground">{s.customer}</p></td>
                   <td className="px-3 py-2">{s.description}<p className="text-[11.5px] text-muted-foreground">{s.account}</p></td>
-                  <td className="px-3 py-2">{dayLabel(s.start)} – {dayLabel(s.end)}<p className="text-[11.5px] text-muted-foreground">{s.months} months · {s.posted} recognized</p></td>
+                  <td className="px-3 py-2">{dayLabel(s.start)} – {dayLabel(s.end)}<p className="text-[11.5px] text-muted-foreground">{s.months} months · {s.posted} recognized{s.method === 'months' ? ' · equal monthly' : ''}</p></td>
                   <td className="px-3 py-2 text-right tabular">{money(s.amountPaise)}</td>
                   <td className="px-3 py-2 text-right tabular">{money(s.recognizedPaise)}</td>
                   <td className="px-3 py-2 text-right tabular">{money(s.deferredPaise)}</td>
@@ -166,9 +166,10 @@ function SpreadDialog({ onClose, onDone }: { onClose: () => void; onDone: () => 
   const [pick, setPick] = useState<Line | null>(null);
   const [start, setStart] = useState('');
   const [end, setEnd] = useState('');
+  const [method, setMethod] = useState<RevenueMethod>('days');
   const [busy, setBusy] = useState(false);
   const problem = pick ? revenuePeriodProblem(start, end) : null;
-  const months = useMemo(() => (pick && !problem ? revenueLines(pick.amountPaise, start, end) : []), [pick, problem, start, end]);
+  const months = useMemo(() => (pick && !problem ? revenueLinesBy(method, pick.amountPaise, start, end) : []), [pick, problem, start, end, method]);
   const choose = (l: Line) => {
     setPick(l);
     setStart(l.date);
@@ -180,7 +181,7 @@ function SpreadDialog({ onClose, onDone }: { onClose: () => void; onDone: () => 
     if (!pick || problem) return;
     setBusy(true);
     try {
-      const r = await api.post<{ months: number }>('/api/revenue-schedules', { action: 'create', invoiceLineId: pick.lineId, startDate: start, endDate: end });
+      const r = await api.post<{ months: number }>('/api/revenue-schedules', { action: 'create', invoiceLineId: pick.lineId, startDate: start, endDate: end, method });
       toast.success(`${pick.number}: spread over ${r.months} months`, { description: 'Its revenue is in Deferred Revenue; recognize it month by month.' });
       onDone();
     } catch (e) { toast.error('Not spread', { description: errorText(e) }); } finally { setBusy(false); }
@@ -207,6 +208,11 @@ function SpreadDialog({ onClose, onDone }: { onClose: () => void; onDone: () => 
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Service from"><Input type="date" value={start} onChange={(e) => setStart(e.target.value)} data-slot="revenue-start" /></Field>
             <Field label="Service to"><Input type="date" value={end} onChange={(e) => setEnd(e.target.value)} data-slot="revenue-end" /></Field>
+            <Field label="Spread" hint="By days, or the same amount every month">
+              <select value={method} onChange={(e) => setMethod(e.target.value as RevenueMethod)} className="h-9 w-full rounded-[var(--radius-button)] border border-input bg-surface px-2 text-[13px]" data-slot="revenue-method">
+                {REVENUE_METHODS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+              </select>
+            </Field>
             <p className="text-[12.5px] sm:col-span-2" data-slot="revenue-preview">
               {problem ? <span className="text-destructive">{problem}</span>
                 : <>{money(pick.amountPaise)} over {months.length} months: {months.slice(0, 3).map((m) => `${monthLabel(m.period)} ${money(m.amountCents)}`).join(', ')}{months.length > 3 ? ' …' : ''}</>}

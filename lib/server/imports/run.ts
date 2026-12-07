@@ -39,6 +39,7 @@ import { contactProblems, itemProblems, unitProblem, type FieldProblem } from '.
 import { checkHsnCode, type HsnDigits } from '../../tax/hsn';
 import { getPolicies } from '../services/org-settings';
 import { homeCurrency, isCanadian } from '../services/tax-profile';
+import { sealContactFor } from '../crypto/contact-fields';
 import { OUTSIDE_CANADA, PROVINCES, isProvince } from '../../tax/canada';
 import { currencySymbol, moneyLocale } from '../../money';
 
@@ -326,14 +327,14 @@ const contacts: Handler = async (trx, ctx, l, r) => {
   // An Udyam number is India's (MSME); a Canadian party has none.
   const udyam = l.canadian ? null : opt(r.msme_udyam_no)?.toUpperCase() ?? null;
 
-  const id = Number((await trx.insertInto('contacts').values({
+  const id = Number((await trx.insertInto('contacts').values(await sealContactFor(trx, ctx.orgId, {
     org_id: ctx.orgId, kind: type as 'customer', display_name: name, legal_name: opt(r.legal_name),
     currency: await homeCurrency(trx, ctx.orgId),
     gstin, pan, state_code: st, gst_treatment: treatment as 'registered',
     email: opt(r.email), phone: opt(r.phone), billing_address: opt(r.address), billing_city: opt(r.city),
     billing_pincode: opt(r.pincode), payment_terms: days === null ? null : days === 0 ? 'due_on_receipt' : `net_${days}`,
     is_msme: udyam ? 1 : 0, msme_udyam_no: udyam,
-  }).executeTakeFirstOrThrow()).insertId);
+  })).executeTakeFirstOrThrow()).insertId);
   l.contacts.set(l.key(name), { id, display_name: name, kind: type as 'customer' });
   track(l, 'contacts', id);
   return 'created';

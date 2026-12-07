@@ -23,6 +23,7 @@ import {
   vendorCreditDetails,
 } from '@/lib/server/reports/zoho-reports';
 import { supplyMix } from '@/lib/server/reports/supply-mix';
+import { statementsByBranch } from '@/lib/server/reports/by-branch';
 
 const ReportQuery = z.object({
   report: z.enum([
@@ -39,6 +40,8 @@ const ReportQuery = z.object({
     'customer-balances', 'vendor-balances', 'sales-by-customer', 'sales-by-item',
     'sales-by-salesperson', 'purchases-by-vendor', 'expenses-by-category',
     'account-type-summary', 'cash-flow', 'fund-flow', 'business-ratios', 'movement-of-equity',
+    // Every branch side by side (lib/server/reports/by-branch.ts).
+    'by-branch',
     'time-to-get-paid', 'refund-history',
     // The order backlog: promised, not yet delivered or invoiced.
     'pending-sales-orders', 'pending-purchase-orders',
@@ -168,6 +171,11 @@ export const GET = route(
         return { report: q.report, asOf: q.to, rows: await unrealisedFx(db, orgId, q.to) };
 
       // ── Analysis. All of these cover a period, so all need a start date.
+      case 'by-branch': {
+        if (!q.from) throw badRequest('Statements by branch need a start date: the profit and loss covers a period.');
+        return { report: q.report, ...(await statementsByBranch(db, orgId, q.from, q.to, q.basis)) };
+      }
+
       default: {
         if (!q.from) throw badRequest('This report covers a period, so it needs a start date.');
         const w = { from: q.from, to: q.to };

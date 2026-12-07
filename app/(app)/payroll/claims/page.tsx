@@ -19,6 +19,7 @@ import { AsyncPage, LoadingRows } from '@/components/shared/async-state';
 import { Field, MoneyInput } from '@/components/shared/form-bits';
 import { Money } from '@/components/shared/money';
 import { Attachments } from '@/components/shared/attachments';
+import { craMileage } from '@/lib/payroll/canada-mileage';
 import { api, ApiError } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
 import { usePermission } from '@/lib/store/hooks';
@@ -31,6 +32,8 @@ interface Claim {
   amountPaise: number; status: 'submitted' | 'approved' | 'rejected'; reviewNote: string | null;
   runId: string | null; runMonth: string | null; runStatus: string | null;
   province?: string | null; gstPaise?: number; qstPaise?: number; caRun?: { id: string; payDate: string; status: string } | null;
+  /** By the kilometre (migration 166). */
+  distanceKm?: number | null; ratePerKm?: number | null;
 }
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -50,7 +53,7 @@ export default function ClaimsPage() {
   const state = useApi(() => api.get<{ claims: Claim[]; categories: string[]; canadian?: boolean }>('/api/payroll/claims'), []);
   const canadian = !!state.data?.canadian;
   const employees = useApi(() => api.get<{ employees: { id: string; code: string; name: string; dateOfLeaving: string | null }[] }>('/api/payroll/employees'), []);
-  const blank = { employeeId: '', claimDate: today(), category: 'Local conveyance', description: '', amount: 0, province: 'ON', gst: 0, qst: 0 };
+  const blank = { employeeId: '', claimDate: today(), category: 'Local conveyance', description: '', amount: 0, province: 'ON', gst: 0, qst: 0, km: '', rate: '' };
   const [f, setF] = useState(blank);
   // A category the company's list has (a Canadian company's differ): the first, if the one held is not on it.
   const categories = state.data?.categories;
@@ -65,7 +68,7 @@ export default function ClaimsPage() {
 
   const edit = (c: Claim) => {
     setEditing(c);
-    setF({ employeeId: c.employeeId, claimDate: c.claimDate, category: c.category, description: c.description ?? '', amount: c.amountPaise, province: c.province ?? 'ON', gst: c.gstPaise ?? 0, qst: c.qstPaise ?? 0 });
+    setF({ employeeId: c.employeeId, claimDate: c.claimDate, category: c.category, description: c.description ?? '', amount: c.amountPaise, province: c.province ?? 'ON', gst: c.gstPaise ?? 0, qst: c.qstPaise ?? 0, km: c.distanceKm ? String(c.distanceKm) : '', rate: c.ratePerKm ? String(c.ratePerKm) : '' });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
   const stopEditing = () => { setEditing(null); setF({ ...blank, employeeId: f.employeeId }); };
@@ -76,11 +79,17 @@ export default function ClaimsPage() {
     done: 'Claim deleted', onDone: () => { if (editing?.id === c.id) stopEditing(); void state.refetch(); },
   });
 
+  // A journey by the kilometre: the amount comes from the distance and the rate.
+  const mileage = Number(f.km) > 0;
+  const craRate = canadian ? craMileage(Number(f.km) || 0, Number(f.claimDate.slice(0, 4)), f.province).rateCents / 100 : null;
+  const mileageAmount = mileage ? Math.round(Number(f.km) * (Number(f.rate) > 0 ? Number(f.rate) : craRate ?? 0) * 100) : 0;
   const save = async () => {
     setBusy(true);
     const payload = {
-      employeeId: f.employeeId, claimDate: f.claimDate, category: f.category, description: f.description || null, amountPaise: f.amount,
-      ...(canadian ? { province: f.province, gstPaise: f.gst, qstPaise: f.province === 'QC' ? f.qst : 0 } : {}),
+      employeeId: f.employeeId, claimDate: f.claimDate, category: f.category, description: f.description || null, amountPaise: mileage ? 0 : f.amount,
+      ...(canadian ? { province: f.province, gstPaise: mileage ? 0 : f.gst, qstPaise: !mileage && f.province === 'QC' ? f.qst : 0 } : {}),
+      // By the kilometre: the amount is worked out on the server, at the CRA rate unless one is given.
+      ...(mileage ? { distanceKm: Number(f.km), ratePerKm: Number(f.rate) > 0 ? Number(f.rate) : null } : {}),
     };
     try {
       if (editing) {
@@ -144,9 +153,20 @@ export default function ClaimsPage() {
                       {d.categories.map((c) => <option key={c} value={c}>{c}</option>)}
                     </select>
                   </Field>
-                  <Field label="Amount" required><MoneyInput valuePaise={f.amount} onChangePaise={(v) => setF({ ...f, amount: v })} /></Field>
+                  <Field label="Amount" required hint={mileage ? `${f.km} km × ${Number(f.rate) > 0 ? Number(f.rate).toFixed(2) : craRate?.toFixed(2) ?? '?'}` : undefined}>
+                    {mileage ? <Input value={(mileageAmount / 100).toFixed(2)} readOnly className="bg-muted/40" data-slot="claim-mileage-amount" /> : <MoneyInput valuePaise={f.amount} onChangePaise={(v) => setF({ ...f, amount: v })} />}
+                  </Field>
                   <Field label="Details"><Input value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} placeholder="Auto to the client's site" /></Field>
                 </div>
+                {/* A journey in the employee's own car (migration 166): distance times the CRA rate for the year, or the company's own. */}
+                {/mileage|conveyance|travel|fuel/i.test(f.category) && (
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5" data-slot="claim-mileage">
+                    <Field label="Distance (km)" hint="For a journey in their own car"><Input type="number" min={0} step="0.1" value={f.km} onChange={(e) => setF({ ...f, km: e.target.value })} data-slot="claim-km" /></Field>
+                    <Field label="Rate a km" hint={canadian ? `Empty: the CRA rate (${craRate?.toFixed(2) ?? ''}, lower after 5,000 km in the year)` : 'What the company pays a kilometre'}>
+                      <Input type="number" min={0} step="0.01" value={f.rate} onChange={(e) => setF({ ...f, rate: e.target.value })} placeholder={canadian ? 'CRA rate' : '0.00'} data-slot="claim-rate" />
+                    </Field>
+                  </div>
+                )}
                 {canadian && (
                   <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5" data-slot="claim-canada">
                     <Field label="Spent in" hint="The province decides GST or HST">
@@ -159,7 +179,7 @@ export default function ClaimsPage() {
                   </div>
                 )}
                 <div className="flex gap-2">
-                  <Button size="sm" className="w-fit gap-1.5" disabled={busy || !f.employeeId || !f.amount} onClick={() => void save()}>
+                  <Button size="sm" className="w-fit gap-1.5" disabled={busy || !f.employeeId || (!f.amount && !mileage) || (mileage && !canadian && !(Number(f.rate) > 0))} onClick={() => void save()}>
                     {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />} {editing ? 'Save' : 'Record claim'}
                   </Button>
                   {editing && <Button size="sm" variant="outline" onClick={stopEditing}>Cancel</Button>}
@@ -191,7 +211,8 @@ export default function ClaimsPage() {
                             <td className="px-3 py-2">
                               <p>{c.category}{c.description ? <span className="text-muted-foreground"> · {c.description}</span> : null}</p>
                               <p className="text-xs text-muted-foreground">{new Date(`${c.claimDate}T00:00:00`).toLocaleDateString(canadian ? 'en-CA' : 'en-IN')}
-                                {canadian && c.province ? ` · ${c.province}${c.gstPaise ? ` · GST/HST ${(c.gstPaise / 100).toFixed(2)}` : ''}${c.qstPaise ? ` · QST ${(c.qstPaise / 100).toFixed(2)}` : ''}` : ''}</p>
+                                {canadian && c.province ? ` · ${c.province}${c.gstPaise ? ` · GST/HST ${(c.gstPaise / 100).toFixed(2)}` : ''}${c.qstPaise ? ` · QST ${(c.qstPaise / 100).toFixed(2)}` : ''}` : ''}
+                                {c.distanceKm ? ` · ${c.distanceKm} km × ${(c.ratePerKm ?? 0).toFixed(2)}` : ''}</p>
                             </td>
                             <td className="px-3 py-2 text-right"><Money value={c.amountPaise} /></td>
                             <td className="px-3 py-2">
@@ -220,7 +241,7 @@ export default function ClaimsPage() {
                           </tr>
                           {open === c.id && (
                             <tr className="bg-muted/10"><td colSpan={6} className="px-4 py-3">
-                              <Attachments targetType="reimbursement_claim" targetId={c.id} canEdit={canEdit && !settled} title="Bills" />
+                              <Attachments targetType="reimbursement_claim" targetId={c.id} canEdit={canEdit && !settled} title="Bills" camera />
                             </td></tr>
                           )}
                         </Fragment>

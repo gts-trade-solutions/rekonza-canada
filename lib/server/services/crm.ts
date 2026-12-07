@@ -14,18 +14,22 @@ import type { Paise } from '../../types';
 import { toPaiseFromSql, toSqlFromPaise } from '../money-sql';
 import { badRequest, conflict, notFound } from '../http';
 import { createEstimate } from './sales-documents';
+import { createInvoice } from './sales';
 import { homeCurrency } from './tax-profile';
+import { sealContactRow, sealsContacts } from '../crypto/contact-fields';
 import { addDays } from '../../leases/schedule';
 
 const p = toPaiseFromSql;
 const ymd = (v: unknown) => (v === null || v === undefined ? null : (v instanceof Date ? v.toISOString() : String(v)).slice(0, 10));
 
-export type DealStage = 'lead' | 'qualified' | 'proposal' | 'negotiation' | 'won' | 'lost';
+export type DealStage = 'lead' | 'qualified' | 'proposal' | 'negotiation' | 'approved' | 'won' | 'lost';
 export const DEAL_STAGES: { value: DealStage; label: string; probability: number }[] = [
   { value: 'lead', label: 'Lead', probability: 10 },
   { value: 'qualified', label: 'Qualified', probability: 25 },
   { value: 'proposal', label: 'Proposal sent', probability: 50 },
   { value: 'negotiation', label: 'Negotiation', probability: 75 },
+  // The customer has said yes and the paperwork is on its way (migration 163).
+  { value: 'approved', label: 'Approved', probability: 90 },
   { value: 'won', label: 'Won', probability: 100 },
   { value: 'lost', label: 'Lost', probability: 0 },
 ];
@@ -78,8 +82,15 @@ export async function moveDeal(trx: Trx, orgId: number, id: number, stage: DealS
   }).where('id', '=', id).execute();
 }
 
-/** Win a deal: a quote to its customer for the deal's amount, valid thirty days. */
-export async function winDeal(trx: Trx, orgId: number, userId: number | null, id: number, branchId: number, on?: string): Promise<{ estimateId: number; number: string }> {
+export type WinAs = 'quote' | 'invoice';
+
+/**
+ * Win a deal: a quote to its customer for the deal's amount, valid thirty
+ * days — or, when the work is done and there is nothing left to quote, a
+ * draft invoice due in thirty days (migration 163). The deal keeps whichever
+ * it made.
+ */
+export async function winDeal(trx: Trx, orgId: number, userId: number | null, id: number, branchId: number, on?: string, make: WinAs = 'quote'): Promise<{ made: WinAs; estimateId: number | null; invoiceId: number | null; number: string }> {
   const d = await trx.selectFrom('crm_deals').selectAll().where('id', '=', id).where('org_id', '=', orgId).forUpdate().executeTakeFirst();
   if (!d) throw notFound('That deal does not exist.');
   if (d.stage === 'won') throw conflict('That deal is already won.');
@@ -88,32 +99,44 @@ export async function winDeal(trx: Trx, orgId: number, userId: number | null, id
   if (c.kind === 'vendor') throw badRequest(`${c.display_name} is a vendor; a deal is won with a customer.`);
   if (p(d.amount) <= 0) throw badRequest('Give the deal an amount: the quote is for it.');
   const date = on ?? new Date().toISOString().slice(0, 10);
+  if (make === 'invoice') {
+    const inv = await createInvoice(trx, orgId, userId, {
+      branchId, customerId: d.contact_id, date, dueDate: addDays(date, 30), status: 'draft',
+      lines: [{ description: d.title, qty: 1, ratePaise: p(d.amount) }],
+      notes: d.notes ?? null,
+    });
+    await trx.updateTable('crm_deals').set({ stage: 'won', probability_pct: 100, closed_on: date, invoice_id: inv.id, lost_reason: null }).where('id', '=', id).execute();
+    return { made: 'invoice', estimateId: null, invoiceId: inv.id, number: inv.number };
+  }
   const est = await createEstimate(trx, orgId, userId, {
     branchId, customerId: d.contact_id, date, expiryDate: addDays(date, 30), status: 'draft',
     lines: [{ description: d.title, qty: 1, ratePaise: p(d.amount) }],
     notes: d.notes ?? null,
   });
   await trx.updateTable('crm_deals').set({ stage: 'won', probability_pct: 100, closed_on: date, estimate_id: est.id, lost_reason: null }).where('id', '=', id).execute();
-  return { estimateId: est.id, number: est.number };
+  return { made: 'quote', estimateId: est.id, invoiceId: null, number: est.number };
 }
 
 export async function deleteDeal(trx: Trx, orgId: number, id: number): Promise<void> {
   const d = await trx.selectFrom('crm_deals').select('stage').where('id', '=', id).where('org_id', '=', orgId).executeTakeFirst();
   if (!d) throw notFound('That deal does not exist.');
-  if (d.stage === 'won') throw conflict('A won deal is kept: its quote came from it.');
+  if (d.stage === 'won') throw conflict('A won deal is kept: its quote or invoice came from it.');
   await trx.deleteFrom('crm_deals').where('id', '=', id).execute();
 }
 
 export async function pipeline(ex: Executor, orgId: number, asOf: string) {
   const rows = await ex.selectFrom('crm_deals as d').leftJoin('contacts as c', 'c.id', 'd.contact_id').leftJoin('users as u', 'u.id', 'd.owner_user_id').leftJoin('estimates as e', 'e.id', 'd.estimate_id')
+    .leftJoin('invoices as i', 'i.id', 'd.invoice_id')
     .select(['d.id', 'd.title', 'd.contact_id', 'c.display_name as contact', 'd.amount', 'd.stage', 'd.probability_pct', 'd.expected_close', 'u.name as owner', 'd.owner_user_id', 'd.source', 'd.external_ref',
-      'd.estimate_id', 'e.number as estimate_no', 'e.status as estimate_status', 'd.closed_on', 'd.lost_reason', 'd.notes', 'd.updated_at'])
+      'd.estimate_id', 'e.number as estimate_no', 'e.status as estimate_status', 'd.invoice_id', 'i.number as invoice_no', 'i.status as invoice_status', 'd.closed_on', 'd.lost_reason', 'd.notes', 'd.updated_at'])
     .where('d.org_id', '=', orgId).orderBy('d.updated_at', 'desc').execute();
   const deals = rows.map((d) => ({
     id: String(d.id), title: d.title, contactId: d.contact_id ? String(d.contact_id) : null, contact: d.contact, amountPaise: p(d.amount), stage: d.stage as DealStage,
     probabilityPct: d.probability_pct, weightedPaise: Math.round((p(d.amount) * d.probability_pct) / 100), expectedClose: ymd(d.expected_close), owner: d.owner,
     ownerUserId: d.owner_user_id ? String(d.owner_user_id) : null, source: d.source, externalRef: d.external_ref,
-    estimate: d.estimate_id ? { id: String(d.estimate_id), number: d.estimate_no, status: d.estimate_status } : null, closedOn: ymd(d.closed_on), lostReason: d.lost_reason, notes: d.notes,
+    estimate: d.estimate_id ? { id: String(d.estimate_id), number: d.estimate_no, status: d.estimate_status } : null,
+    invoice: d.invoice_id ? { id: String(d.invoice_id), number: d.invoice_no, status: d.invoice_status } : null,
+    closedOn: ymd(d.closed_on), lostReason: d.lost_reason, notes: d.notes,
     overdue: d.stage !== 'won' && d.stage !== 'lost' && !!d.expected_close && String(ymd(d.expected_close)) < asOf,
   }));
   const open = deals.filter((d) => d.stage !== 'won' && d.stage !== 'lost');
@@ -168,6 +191,7 @@ export async function syncFromCrm(trx: Trx, orgId: number, userId: number | null
   if (!src) throw badRequest('Name the CRM the records come from (hubspot, salesforce, zoho …).');
   const out = { contacts: { created: 0, updated: 0 }, deals: { created: 0, updated: 0, skipped: 0 } };
   const currency = await homeCurrency(trx, orgId);
+  const sealing = await sealsContacts(trx, orgId);
   const home = await trx.selectFrom('branches').select('state_code').where('org_id', '=', orgId).orderBy('is_primary', 'desc').executeTakeFirst();
   const idByRef = new Map<string, number>();
   for (const c of contacts) {
@@ -180,14 +204,14 @@ export async function syncFromCrm(trx: Trx, orgId: number, userId: number | null
       ...(c.postalCode != null ? { billing_pincode: c.postalCode.replace(/\s+/g, '') } : {}),
     };
     if (there) {
-      await trx.updateTable('contacts').set(fields).where('id', '=', there.id).execute();
+      await trx.updateTable('contacts').set(sealContactRow(fields, sealing)).where('id', '=', there.id).execute();
       idByRef.set(ref, there.id); out.contacts.updated++;
     } else {
-      const id = Number((await trx.insertInto('contacts').values({
+      const id = Number((await trx.insertInto('contacts').values(sealContactRow({
         // No province or state given: the company's own, as a party with no address on record is taken to be.
-        org_id: orgId, kind: c.kind ?? 'customer', currency, gst_treatment: 'unregistered', state_code: c.stateCode ?? home?.state_code ?? '96',
+        org_id: orgId, kind: c.kind ?? 'customer', currency, gst_treatment: 'unregistered' as const, state_code: c.stateCode ?? home?.state_code ?? '96',
         crm_source: src, crm_ref: ref, ...fields,
-      }).executeTakeFirstOrThrow()).insertId);
+      }, sealing)).executeTakeFirstOrThrow()).insertId);
       idByRef.set(ref, id); out.contacts.created++;
     }
   }

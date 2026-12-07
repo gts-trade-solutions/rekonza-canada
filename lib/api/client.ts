@@ -180,6 +180,9 @@ export interface SessionResponse {
     baseCurrency: string;
     /** India or Canada (migration 140). */
     country?: 'IN' | 'CA';
+    /** A business, or a not-for-profit (migration 168). */
+    sector?: 'business' | 'npo' | 'school' | 'healthcare' | 'church';
+    timezone?: string | null;
     /** On trial: the last day, days left (negative once over) and whether it is over, when the books are read-only. */
     trial?: { until: string; daysLeft: number; ended: boolean } | null;
     address: string | null;
@@ -1450,6 +1453,9 @@ export interface PurchaseDocRow {
   /** On an order: the vendor's answer from the portal, if they gave one. */
   vendorResponse?: 'accepted' | 'declined' | null;
   vendorResponseNote?: string | null;
+  /** On an order: where it stands in the approval matrix (migration 171). */
+  approvalStatus?: 'none' | 'pending' | 'approved' | 'rejected';
+  rejectionReason?: string | null;
 }
 
 export interface PurchaseDocListResponse {
@@ -3342,7 +3348,7 @@ export const orderFlow = {
 
 // ── Approvals ────────────────────────────────────────────────────────────────
 
-export type ApprovalDoc = 'invoice' | 'bill' | 'journal' | 'payment_batch' | 'credit_note';
+export type ApprovalDoc = 'invoice' | 'bill' | 'journal' | 'payment_batch' | 'credit_note' | 'purchase_order';
 export type ApproverRole = 'admin' | 'accountant' | 'sales' | 'staff';
 
 export type ApproverKind = 'role' | 'custom_role' | 'user' | 'cost_centre_head';

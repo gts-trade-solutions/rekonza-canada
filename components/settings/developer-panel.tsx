@@ -4,6 +4,7 @@
 // and enough of a reference to start.
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { Copy, KeyRound, Loader2, Plus, Send, Webhook } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
@@ -271,6 +272,7 @@ function Reference() {
       </p>
       <pre className="overflow-x-auto rounded-md bg-muted p-3 text-xs">{`curl https://YOUR-HOST/api/invoices \\
   -H "Authorization: Bearer rk_live_…"`}</pre>
+      <p className="text-xs"><Link className="text-link hover:underline" href="/settings/api-docs" data-slot="api-docs-link">API documentation (OpenAPI 3.1)</Link>: every route with its parameters and request body, and the JSON document to download.</p>
       <table className="w-full text-xs">
         <tbody>
           {ENDPOINTS.map(([m, p, d]) => (

@@ -9,14 +9,15 @@ import { approveHeldJournal, rejectHeldJournal } from '@/lib/server/services/hel
 import { approveBatch, rejectBatch } from '@/lib/server/services/payment-batches';
 import { postInvoice } from '@/lib/server/services/sales';
 import { postBill } from '@/lib/server/services/purchases';
+import { openPurchaseOrder } from '@/lib/server/services/purchase-documents';
 import { ownerScope } from '@/lib/server/own-records';
 
 // Approvals: the rules, what is waiting, and the steps a document goes through.
 // Who may approve is the rule's business, checked by the service; this route
 // only makes sure the caller can see the kind of document at all.
 
-const MODULE: Record<RuleDoc, 'sales' | 'purchases' | 'accountant'> = { invoice: 'sales', bill: 'purchases', journal: 'accountant', payment_batch: 'purchases', credit_note: 'sales' };
-const LABEL: Record<RuleDoc, string> = { invoice: 'Invoices', bill: 'Bills', journal: 'Journals', payment_batch: 'Payment batches', credit_note: 'Credit notes' };
+const MODULE: Record<RuleDoc, 'sales' | 'purchases' | 'accountant'> = { invoice: 'sales', bill: 'purchases', journal: 'accountant', payment_batch: 'purchases', credit_note: 'sales', purchase_order: 'purchases' };
+const LABEL: Record<RuleDoc, string> = { invoice: 'Invoices', bill: 'Bills', journal: 'Journals', payment_batch: 'Payment batches', credit_note: 'Credit notes', purchase_order: 'Purchase orders' };
 
 export const GET = route(async ({ orgId, role, user, req }) => {
   const url = new URL(req.url);
@@ -56,7 +57,7 @@ export const GET = route(async ({ orgId, role, user, req }) => {
   };
 });
 
-const DOC = z.enum(['invoice', 'bill', 'journal', 'payment_batch', 'credit_note']);
+const DOC = z.enum(['invoice', 'bill', 'journal', 'payment_batch', 'credit_note', 'purchase_order']);
 const Input = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('save-rule'),
@@ -136,7 +137,8 @@ export const POST = route(async ({ orgId, user, role, req }) => {
         stepTaken = { pending: r.pending, step: r.step, of: r.of, nextRole: r.nextRole };
       } else if (doc === 'payment_batch') stepTaken = await approveBatch(trx, orgId, { userId: user.userId, role }, id, input.note);
       // A credit note posts as a draft converted to open does (services/sales-extras.ts).
-      else stepTaken = await approve(trx, orgId, { userId: user.userId, role }, doc, id, doc === 'invoice' ? postInvoice : doc === 'credit_note' ? openCreditNote : postBill, input.note);
+      // A purchase order is issued (open) at its last approval (migration 171).
+      else stepTaken = await approve(trx, orgId, { userId: user.userId, role }, doc, id, doc === 'invoice' ? postInvoice : doc === 'credit_note' ? openCreditNote : doc === 'purchase_order' ? openPurchaseOrder : postBill, input.note);
     } else if (doc === 'journal') {
       await rejectHeldJournal(trx, orgId, { userId: user.userId, role }, id, input.reason);
     } else if (doc === 'payment_batch') {
@@ -151,7 +153,7 @@ export const POST = route(async ({ orgId, user, role, req }) => {
       detail: input.action === 'submit' ? 'Submitted for approval'
         : input.action === 'approve' ? (stepTaken?.pending
           ? `Approved step ${stepTaken.step} of ${stepTaken.of}; waits for ${stepTaken.nextRole} approval${input.note ? ` — ${input.note}` : ''}`
-          : `${input.doc === 'payment_batch' ? 'Released to the bank' : reversal ? `Approved and posted: ${reversal.memo}` : 'Approved and posted'}${input.note ? ` — ${input.note}` : ''}`)
+          : `${input.doc === 'payment_batch' ? 'Released to the bank' : input.doc === 'purchase_order' ? 'Approved and issued' : reversal ? `Approved and posted: ${reversal.memo}` : 'Approved and posted'}${input.note ? ` — ${input.note}` : ''}`)
         : `Sent back: ${input.reason}`,
       ...meta,
     });

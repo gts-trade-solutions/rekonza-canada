@@ -62,6 +62,9 @@ export const GET = route(async ({ user }) => {
       baseCurrency: org.base_currency,
       // India or Canada (migration 140): which taxes, screens and returns the company has.
       country: org.country === 'CA' ? 'CA' : 'IN',
+      // A business, or a not-for-profit with funds and donation receipts (migration 168); and its clock (migration 161).
+      sector: org.sector ?? 'business',
+      timezone: org.timezone,
       address: org.address,
       email: org.email,
       phone: org.phone,

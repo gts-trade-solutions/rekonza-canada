@@ -7,6 +7,13 @@ import 'server-only';
 //   recurring journals     run on their next date, if set to run on their own
 //   recurring invoices     the same
 //   recurring bills and expenses   the same (recurring_purchases)
+//   contracts              expired or renewed past their end; the owner told
+//                          once when the notice period begins (migration 162)
+//   maintenance            whoever keeps the assets told once when a task
+//                          falls due, or is about to
+//   month end              deferred revenue recognized and leases brought up
+//                          to date, for a company that switched it on
+//                          (Settings → Controls); once a day per company
 //
 // Each item runs in its own transaction, as the person it stands in for would,
 // so one locked period or missing account stops that item and nothing else.
@@ -23,7 +30,10 @@ import { logAudit } from '../audit';
 import { indiaToday, releaseHeldJournal } from './held-journals';
 import { advancePeriod, runRecurringInvoice, runRecurringJournal, runRecurringPurchase, type Frequency } from './recurring';
 import { withOrgMoney } from '../money-context';
-import { expireContracts } from './contracts';
+import { expireContracts, noticeContracts } from './contracts';
+import { noticeMaintenance } from './asset-maintenance';
+import { recognizeRevenue } from './revenue-recognition';
+import { runLeases } from './leases';
 
 const ACTOR = 'Scheduler';
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err)).slice(0, 500);
@@ -119,6 +129,9 @@ export async function runScheduledPostings(opts: { now?: Date; trx?: Trx; orgId?
   for (const c of await ended.execute()) {
     try { await run((trx) => expireContracts(trx, c.org_id, today)); } catch (err) { console.error('[scheduler] contracts', c.org_id, message(err)); }
   }
+  // Contracts entering their notice period, and maintenance tasks falling due,
+  // are notified once (migration 162); and a company's month-end work runs, once a day.
+  await runDailyWork(ex, today, opts);
   // Invoices set to send themselves go by email once they are committed (mail/documents.ts).
   if (!opts.trx && toEmail.length) {
     const { mailStatus } = await import('../mail/mailer');
@@ -128,4 +141,66 @@ export async function runScheduledPostings(opts: { now?: Date; trx?: Trx; orgId?
     }
   }
   return result;
+}
+
+export interface DailyWork { notices: number; revenue: number; leases: number; failed: number }
+
+// The driver hands a JSON column back already parsed; a driver that does not sends the text.
+const settingValue = (v: unknown): unknown => { if (typeof v !== 'string') return v; try { return JSON.parse(v); } catch { return v; } };
+
+/**
+ * The once-a-day sweep: the notices under the bell and the month-end work
+ * each company asked for. The day it last ran is kept per company (settings
+ * scope 'scheduler'), so a tick every fifteen seconds does the work once.
+ * Confined to one company and one transaction when the tests drive it, and
+ * then not skipped by the marker when `again` is set.
+ */
+export async function runDailyWork(ex: Trx | typeof db, today: string, opts: { trx?: Trx; orgId?: number; again?: boolean } = {}): Promise<DailyWork> {
+  const out: DailyWork = { notices: 0, revenue: 0, leases: 0, failed: 0 };
+  const run = <T>(fn: (trx: Trx) => Promise<T>) => (opts.trx ? fn(opts.trx) : transaction(fn));
+  // Which companies have anything to do: an active contract with an end, an active maintenance plan, or month-end work switched on.
+  const orgIds = new Set<number>();
+  const from = async (q: Promise<{ org_id: number }[]>) => { for (const r of await q) orgIds.add(Number(r.org_id)); };
+  const scoped = <Q extends { where: (c: 'org_id', o: '=', v: number) => Q }>(q: Q) => (opts.orgId ? q.where('org_id', '=', opts.orgId) : q);
+  await from(scoped(ex.selectFrom('contracts').select('org_id').distinct().where('status', '=', 'active').where('end_date', 'is not', null)).execute());
+  await from(scoped(ex.selectFrom('asset_maintenance_plans').select('org_id').distinct().where('is_active', '=', 1)).execute());
+  const monthEnd = await scoped(ex.selectFrom('settings').select(['org_id', 'value']).where('scope', '=', 'policy').where('setting_key', '=', 'monthEnd')).execute();
+  const wants = new Map<number, { recognizeRevenue?: boolean; runLeases?: boolean }>();
+  for (const m of monthEnd) {
+    const v = settingValue(m.value) as { recognizeRevenue?: boolean; runLeases?: boolean } | null;
+    if (v && typeof v === 'object' && (v.recognizeRevenue || v.runLeases)) { wants.set(Number(m.org_id), v); orgIds.add(Number(m.org_id)); }
+  }
+  for (const orgId of orgIds) {
+    const ran = await ex.selectFrom('settings').select('value').where('org_id', '=', orgId).where('scope', '=', 'scheduler').where('setting_key', '=', 'dailyRanOn').executeTakeFirst();
+    if (!opts.again && ran && settingValue(ran.value) === today) continue;
+    try {
+      await withOrgMoney(orgId, () => run(async (trx) => {
+        out.notices += await noticeContracts(trx, orgId, today);
+        out.notices += await noticeMaintenance(trx, orgId, today);
+        const w = wants.get(orgId);
+        if (w?.recognizeRevenue) {
+          const r = await recognizeRevenue(trx, orgId, null, today);
+          if (r.entries) {
+            out.revenue += r.entries;
+            await logAudit({ trx, orgId, actorUserId: null, actorName: ACTOR, action: 'create', targetType: 'revenue_schedule', targetId: orgId, targetLabel: 'Revenue recognition',
+              detail: `Revenue recognized up to ${today} at month end: ${r.entries} month(s), ${(r.amountPaise / 100).toFixed(2)}` });
+          }
+        }
+        if (w?.runLeases) {
+          const r = await runLeases(trx, orgId, null, today);
+          if (r.bills.length || r.entries) {
+            out.leases += r.bills.length + r.entries;
+            await logAudit({ trx, orgId, actorUserId: null, actorName: ACTOR, action: 'create', targetType: 'lease', targetId: orgId, targetLabel: 'Leases',
+              detail: `Leases brought up to ${today} at month end: ${r.bills.length} bill(s), ${r.entries} entr${r.entries === 1 ? 'y' : 'ies'}` });
+          }
+        }
+        await trx.insertInto('settings').values({ org_id: orgId, scope: 'scheduler', setting_key: 'dailyRanOn', value: JSON.stringify(today), updated_by_user_id: null })
+          .onDuplicateKeyUpdate({ value: JSON.stringify(today) }).execute();
+      }));
+    } catch (err) {
+      out.failed++;
+      console.error('[scheduler] daily work', orgId, message(err));
+    }
+  }
+  return out;
 }

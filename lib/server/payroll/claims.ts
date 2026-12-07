@@ -13,11 +13,13 @@ import 'server-only';
 // tax credits, half of it on meals and entertainment (Excise Tax Act s.67.1).
 // ─────────────────────────────────────────────────────────────────────────────
 
+import { sql } from 'kysely';
 import type { Executor, Trx } from '../db';
 import type { Paise } from '../../types';
 import { toPaiseFromSql, toSqlFromPaise } from '../money-sql';
 import { badRequest, conflict, notFound } from '../http';
 import { caRatesOn, isProvince } from '../../tax/canada';
+import { craMileage } from '../../payroll/canada-mileage';
 
 const p = toPaiseFromSql;
 
@@ -32,6 +34,33 @@ export interface ClaimInput {
   employeeId: number; claimDate: string; category: string; description?: string | null; amountPaise: Paise;
   /** Canada: the province it was spent in, and the GST/HST and QST on the receipts. */
   province?: string | null; gstPaise?: Paise; qstPaise?: Paise;
+  /**
+   * A journey in the employee's own car (migration 166): the distance, and the
+   * rate a kilometre in dollars (0.73) when the company pays other than the
+   * CRA's; the amount is then distance times rate, with no tax inside it.
+   */
+  distanceKm?: number | null; ratePerKm?: number | null;
+}
+
+/** A claim by the kilometre: the amount from the distance and the rate, the CRA's for the year unless one is given. */
+export async function mileageFor(ex: Executor, orgId: number, input: ClaimInput): Promise<{ km: number; rate: number; amountPaise: Paise } | null> {
+  if (input.distanceKm == null) return null;
+  if (!(input.distanceKm > 0)) throw badRequest('The distance is above nil.');
+  if (input.ratePerKm != null && !(input.ratePerKm > 0)) throw badRequest('The rate a kilometre is above nil.');
+  const org = await ex.selectFrom('organizations').select('country').where('id', '=', orgId).executeTakeFirst();
+  if (input.ratePerKm != null) {
+    const rate = Math.round(input.ratePerKm * 10000) / 10000;
+    return { km: input.distanceKm, rate, amountPaise: Math.round(input.distanceKm * rate * 100) };
+  }
+  if (org?.country !== 'CA') throw badRequest('Give the rate a kilometre the company pays.');
+  // The employee's kilometres so far this year decide which CRA rate the next ones get.
+  const year = Number(input.claimDate.slice(0, 4));
+  const { rows } = await sql<{ km: string | null }>`
+    SELECT SUM(distance_km) AS km FROM reimbursement_claims
+     WHERE org_id = ${orgId} AND employee_id = ${input.employeeId} AND status <> 'rejected' AND YEAR(claim_date) = ${year} AND claim_date <= ${input.claimDate}`.execute(ex);
+  const before = Number(rows[0]?.km ?? 0);
+  const m = craMileage(input.distanceKm, year, input.province, before);
+  return { km: input.distanceKm, rate: m.rateCents / 100, amountPaise: m.amountCents };
 }
 
 /** A Canadian claim's tax: the province must be given, and the tax on the receipts must fit inside the amount and the province's rates. */
@@ -54,13 +83,17 @@ export async function claimTax(ex: Executor, orgId: number, input: ClaimInput): 
 export async function saveClaim(trx: Trx, orgId: number, userId: number | null, input: ClaimInput): Promise<number> {
   const e = await trx.selectFrom('employees').select('id').where('id', '=', input.employeeId).where('org_id', '=', orgId).executeTakeFirst();
   if (!e) throw notFound('That employee was not found.');
-  if (!(input.amountPaise > 0)) throw badRequest('Give the amount claimed.');
   if (!input.category.trim()) throw badRequest('Say what the expense was for.');
+  // By the kilometre: the amount is worked out, and no tax is inside it.
+  const mileage = await mileageFor(trx, orgId, input);
+  if (mileage) input = { ...input, amountPaise: mileage.amountPaise, gstPaise: 0, qstPaise: 0 };
+  if (!(input.amountPaise > 0)) throw badRequest('Give the amount claimed.');
   const tax = await claimTax(trx, orgId, input);
   return Number((await trx.insertInto('reimbursement_claims').values({
     org_id: orgId, employee_id: e.id, claim_date: input.claimDate, category: input.category.trim().slice(0, 60),
     description: input.description?.trim() || null, amount: toSqlFromPaise(input.amountPaise), created_by_user_id: userId,
     province: tax.province, gst_amount: toSqlFromPaise(tax.gst), qst_amount: toSqlFromPaise(tax.qst),
+    distance_km: mileage ? String(mileage.km) : null, rate_per_km: mileage ? mileage.rate.toFixed(4) : null,
   }).executeTakeFirstOrThrow()).insertId);
 }
 
@@ -141,7 +174,7 @@ export async function listClaims(ex: Executor, orgId: number) {
     .leftJoin('ca_pay_runs as k', 'k.id', 'c.ca_pay_run_id')
     .select(['c.id', 'c.employee_id', 'e.code', 'e.name', 'c.claim_date', 'c.category', 'c.description', 'c.amount',
       'c.status', 'c.review_note', 'c.paid_in_run_id', 'r.month', 'r.status as run_status',
-      'c.province', 'c.gst_amount', 'c.qst_amount', 'c.ca_pay_run_id', 'k.pay_date as ca_pay_date', 'k.status as ca_status'])
+      'c.province', 'c.gst_amount', 'c.qst_amount', 'c.ca_pay_run_id', 'k.pay_date as ca_pay_date', 'k.status as ca_status', 'c.distance_km', 'c.rate_per_km'])
     .where('c.org_id', '=', orgId).orderBy('c.claim_date', 'desc').orderBy('c.id', 'desc').limit(500).execute();
   return rows.map((r) => ({
     id: String(r.id), employeeId: String(r.employee_id), code: r.code, name: r.name, claimDate: String(r.claim_date).slice(0, 10),
@@ -150,5 +183,45 @@ export async function listClaims(ex: Executor, orgId: number) {
     // Canada (migration 148): the province and the tax on the receipts, and the pay run that repays it.
     province: r.province, gstPaise: p(r.gst_amount), qstPaise: p(r.qst_amount),
     caRun: r.ca_pay_run_id ? { id: String(r.ca_pay_run_id), payDate: String(r.ca_pay_date).slice(0, 10), status: String(r.ca_status) } : null,
+    // By the kilometre (migration 166).
+    distanceKm: r.distance_km == null ? null : Number(r.distance_km), ratePerKm: r.rate_per_km == null ? null : Number(r.rate_per_km),
   }));
+}
+
+// ── Self-service (2026-12-07) ────────────────────────────────────────────────
+//
+// An employee who signs in with the email on their employee record submits
+// and follows their own claims (My Expense Claims), and attaches the receipts,
+// without payroll rights. They see only their own; approving and repaying stay
+// with payroll. A claim waiting for approval can be withdrawn by them; once
+// decided, it is payroll's.
+
+/** The employee a sign-in is, by the email on the employee record; none when nobody (still employed) has it. */
+export async function employeeForUser(ex: Executor, orgId: number, email: string, today = new Date().toISOString().slice(0, 10)) {
+  const e = email.trim().toLowerCase();
+  if (!e) return null;
+  const rows = await ex.selectFrom('employees').select(['id', 'code', 'name', 'email', 'date_of_leaving'])
+    .where('org_id', '=', orgId).where('email', 'is not', null).execute();
+  const me = rows.filter((r) => (r.email ?? '').trim().toLowerCase() === e && (!r.date_of_leaving || String(r.date_of_leaving).slice(0, 10) >= today));
+  // Two employees with one email is not a link anyone can rely on.
+  return me.length === 1 ? { id: me[0].id, code: me[0].code, name: me[0].name } : null;
+}
+
+/** Whether a claim is the signed-in employee's own, and whether it can still be changed (not repaid). */
+export async function ownClaim(ex: Executor, orgId: number, email: string, claimId: number): Promise<{ own: boolean; open: boolean; status: string | null }> {
+  const me = await employeeForUser(ex, orgId, email);
+  if (!me) return { own: false, open: false, status: null };
+  const c = await ex.selectFrom('reimbursement_claims').select(['employee_id', 'status', 'paid_in_run_id', 'ca_pay_run_id']).where('id', '=', claimId).where('org_id', '=', orgId).executeTakeFirst();
+  if (!c || c.employee_id !== me.id) return { own: false, open: false, status: null };
+  return { own: true, open: !c.paid_in_run_id && !c.ca_pay_run_id, status: c.status };
+}
+
+/** Withdraw one's own claim while it waits for approval. */
+export async function withdrawOwnClaim(trx: Trx, orgId: number, email: string, claimId: number) {
+  const o = await ownClaim(trx, orgId, email, claimId);
+  if (!o.own) throw notFound('That claim was not found.');
+  if (o.status !== 'submitted') throw conflict('A claim already decided is kept; ask payroll if it needs changing.');
+  const c = await trx.selectFrom('reimbursement_claims').select(['category', 'amount']).where('id', '=', claimId).executeTakeFirstOrThrow();
+  await trx.deleteFrom('reimbursement_claims').where('id', '=', claimId).where('org_id', '=', orgId).execute();
+  return { category: c.category, amountPaise: p(c.amount) };
 }

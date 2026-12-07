@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { db, transaction } from '@/lib/server/db';
 import { route, idParam, forbidden } from '@/lib/server/http';
 import { hasPermission } from '@/lib/rbac';
+import { ownClaim } from '@/lib/server/payroll/claims';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import {
   ATTACHABLE, attachmentPermission, attachmentRow, readAttachment, removeAttachment,
@@ -12,11 +13,13 @@ import {
 /** Shown in the browser; anything else downloads. */
 const INLINE = new Set(['application/pdf', 'image/png', 'image/jpeg', 'image/webp']);
 
-export const GET = route(async ({ orgId, role, req, params }) => {
+export const GET = route(async ({ orgId, role, user, req, params }) => {
   const id = idParam(params);
   const { row, bytes } = await readAttachment(db, orgId, id);
   const { module, action } = attachmentPermission(row.type, 'read');
-  if (!hasPermission(role, module, action)) throw forbidden('You cannot see this file.');
+  // Self-service: an employee opens the receipts on their own claim (payroll/claims.ts).
+  const ownReceipt = row.type === 'reimbursement_claim' && (await ownClaim(db, orgId, user.email, Number(row.attached_to_id))).own;
+  if (!hasPermission(role, module, action) && !ownReceipt) throw forbidden('You cannot see this file.');
 
   const download = new URL(req.url).searchParams.has('download') || !INLINE.has(row.content_type);
   const name = encodeURIComponent(row.filename);

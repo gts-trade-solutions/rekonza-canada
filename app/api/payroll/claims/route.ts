@@ -23,8 +23,10 @@ const Id = z.union([z.string(), z.number()]).transform(Number);
 
 const ClaimInput = z.object({
   employeeId: Id, claimDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), category: z.string().max(60),
-  description: z.string().max(300).nullish(), amountPaise: z.number().int().positive(),
+  description: z.string().max(300).nullish(), amountPaise: z.number().int().nonnegative(),
   province: z.string().length(2).nullish(), gstPaise: z.number().int().nonnegative().optional(), qstPaise: z.number().int().nonnegative().optional(),
+  // By the kilometre (migration 166): the amount is then worked out, so it may come as nil.
+  distanceKm: z.number().positive().nullish(), ratePerKm: z.number().positive().nullish(),
 });
 
 export const POST = route(

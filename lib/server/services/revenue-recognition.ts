@@ -23,7 +23,7 @@ import { toPaiseFromSql, toSqlFromPaise } from '../money-sql';
 import { badRequest, conflict, notFound } from '../http';
 import { postEntry, reverseEntry } from '../ledger/posting';
 import { CODE, accountIds, requireAccount } from '../ledger/chart-of-accounts';
-import { revenueLines, revenuePeriodProblem } from '../../revenue/schedule';
+import { revenueLinesBy, revenuePeriodProblem, type RevenueMethod } from '../../revenue/schedule';
 import { addMonths } from '../../leases/schedule';
 
 const p = toPaiseFromSql;
@@ -48,6 +48,8 @@ export interface RevenueScheduleInput {
   invoiceLineId: number;
   startDate: string;
   endDate: string;
+  /** By the days of service (the default), or in equal monthly amounts (migration 162). */
+  method?: RevenueMethod;
 }
 
 /** Spread a posted invoice line's revenue over the days of its service. */
@@ -80,12 +82,13 @@ export async function createRevenueSchedule(trx: Trx, orgId: number, userId: num
       { accountId: deferred, credit: amount, contactId: line.customer_id, description: `${line.number}: ${description}` },
     ],
   });
+  const method: RevenueMethod = input.method === 'months' ? 'months' : 'days';
   const id = Number((await trx.insertInto('revenue_schedules').values({
     org_id: orgId, invoice_id: line.invoice_id, invoice_line_id: line.id, branch_id: line.branch_id, customer_id: line.customer_id,
     description: description.slice(0, 300), revenue_account_id: revenueAccount, amount: toSqlFromPaise(amount),
-    start_date: input.startDate, end_date: input.endDate, status: 'active', deferral_entry_id: entry.id, created_by_user_id: userId,
+    start_date: input.startDate, end_date: input.endDate, status: 'active', deferral_entry_id: entry.id, created_by_user_id: userId, method,
   }).executeTakeFirstOrThrow()).insertId);
-  const months = revenueLines(amount, input.startDate, input.endDate);
+  const months = revenueLinesBy(method, amount, input.startDate, input.endDate);
   await trx.insertInto('revenue_schedule_lines').values(months.map((m) => ({
     org_id: orgId, schedule_id: id, period: m.period, recognize_on: m.recognizeOn, days: m.days, amount: toSqlFromPaise(m.amountCents),
   }))).execute();
@@ -162,7 +165,7 @@ export async function schedulableLines(ex: Executor, orgId: number, search: stri
 export async function revenueSchedules(ex: Executor, orgId: number, asOf: string) {
   const schedules = await ex.selectFrom('revenue_schedules as s').innerJoin('invoices as i', 'i.id', 's.invoice_id').innerJoin('contacts as c', 'c.id', 's.customer_id')
     .innerJoin('accounts as a', 'a.id', 's.revenue_account_id')
-    .select(['s.id', 's.invoice_id', 's.description', 's.amount', 's.start_date', 's.end_date', 's.status', 's.cancel_reason', 'i.number', 'i.invoice_date', 'c.display_name as customer', 'a.name as account'])
+    .select(['s.id', 's.invoice_id', 's.description', 's.amount', 's.start_date', 's.end_date', 's.status', 's.cancel_reason', 's.method', 'i.number', 'i.invoice_date', 'c.display_name as customer', 'a.name as account'])
     .where('s.org_id', '=', orgId).orderBy('s.start_date', 'desc').execute();
   const lines = schedules.length
     ? await ex.selectFrom('revenue_schedule_lines').selectAll().where('org_id', '=', orgId).where('schedule_id', 'in', schedules.map((s) => s.id)).orderBy('recognize_on').execute()
@@ -186,7 +189,7 @@ export async function revenueSchedules(ex: Executor, orgId: number, asOf: string
     if (active) for (const l of mine) { const w = waterfall.find((x) => x.period === l.period); if (w && ymd(l.recognize_on) > asOf) w.amountPaise += p(l.amount); }
     return {
       id: String(s.id), invoiceId: String(s.invoice_id), number: s.number, customer: s.customer, description: s.description, account: s.account,
-      amountPaise: p(s.amount), start: ymd(s.start_date), end: ymd(s.end_date), status: s.status, cancelReason: s.cancel_reason,
+      amountPaise: p(s.amount), start: ymd(s.start_date), end: ymd(s.end_date), status: s.status, cancelReason: s.cancel_reason, method: s.method as RevenueMethod,
       recognizedPaise: active ? recognized : 0, deferredPaise: left,
       posted: mine.filter((l) => l.entry_id).length, months: mine.length,
       due: active ? mine.filter((l) => !l.entry_id && ymd(l.recognize_on) <= asOf).length : 0,

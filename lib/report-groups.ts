@@ -17,7 +17,7 @@ const GROUP: Record<string, ReportGroup> = {
   'schedule-iii-balance-sheet': 'financial', 'schedule-iii-profit-and-loss': 'financial',
   'us-gaap': 'financial', 'us-gaap-balance-sheet': 'financial', 'us-gaap-income-statement': 'financial', 'us-gaap-cash-flows': 'financial', 'us-gaap-equity': 'financial',
   'profit-and-loss-grouped': 'financial', 'balance-sheet-grouped': 'financial', 'general-ledger': 'financial',
-  'account-transactions': 'financial', 'account-type-summary': 'financial', 'cash-flow': 'financial', 'fund-flow': 'financial', 'profit-by-tag': 'financial', 'cash-forecast': 'financial',
+  'account-transactions': 'financial', 'account-type-summary': 'financial', 'cash-flow': 'financial', 'fund-flow': 'financial', 'profit-by-tag': 'financial', 'cash-forecast': 'financial', 'by-branch': 'financial', 'fund-statement': 'financial',
   'business-ratios': 'financial', 'inventory-valuation': 'financial', 'realised-fx': 'financial', 'unrealised-fx': 'financial', 'system-mails': 'financial', 'movement-of-equity': 'financial', 'consolidated': 'financial', 'journal-report': 'financial', 'day-book': 'financial',
   'ar-ageing': 'sales', 'ar-ageing-details': 'sales', 'customer-balances': 'sales', 'sales-by-customer': 'sales', 'sales-by-item': 'sales',
   'sales-by-salesperson': 'sales', 'time-to-get-paid': 'sales', 'refund-history': 'sales', 'pending-sales-orders': 'sales',

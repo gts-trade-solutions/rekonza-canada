@@ -23,11 +23,12 @@ import { RowActions, useConfirmDelete } from '@/components/shared/row-actions';
 import { AdminRequestsCard } from '@/components/approvals/admin-requests-card';
 
 const th = 'px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground';
-const DOC_LABEL: Record<ApprovalDoc, string> = { invoice: 'Invoices', bill: 'Bills', journal: 'Manual journals', payment_batch: 'Payment batches', credit_note: 'Credit notes' };
+const DOC_LABEL: Record<ApprovalDoc, string> = { invoice: 'Invoices', bill: 'Bills', journal: 'Manual journals', payment_batch: 'Payment batches', credit_note: 'Credit notes', purchase_order: 'Purchase orders' };
 const ROLES: ApproverRole[] = ['admin', 'accountant', 'sales', 'staff'];
 const href = (doc: ApprovalDoc, id: string) =>
   doc === 'invoice' ? `/sales/invoices/${id}` : doc === 'bill' ? `/purchases/bills/${id}`
     : doc === 'credit_note' ? `/sales/credit-notes/${id}`
+    : doc === 'purchase_order' ? `/purchases/purchase-orders?edit=${id}`
     : doc === 'journal' ? '/accountant/journals' : '/purchases/payment-batches';
 
 export default function ApprovalsPage() {
@@ -288,6 +289,7 @@ function Rules({ rules, canEdit, onChanged, choices }: { rules: ApprovalRule[]; 
               <option value="journal">Manual journals</option>
               <option value="payment_batch">Payment batches</option>
               <option value="credit_note">Credit notes</option>
+              <option value="purchase_order">Purchase orders</option>
             </select>
           </Field>
           <Field label="From amount"><MoneyInput valuePaise={threshold} onChangePaise={setThreshold} /></Field>

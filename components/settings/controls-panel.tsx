@@ -33,6 +33,8 @@ interface Response {
   controls: Control[];
   policies: {
     controls: Controls;
+    /** Month-end work the scheduler does on its own (migration 162). */
+    monthEnd?: { recognizeRevenue: boolean; runLeases: boolean };
     password: { minLength: number; expiryDays: number; history: number };
     stockAccounting: { method: 'periodic' | 'perpetual'; from: string | null };
   };
@@ -214,6 +216,14 @@ export function ControlsPanel({ canEdit }: { canEdit: boolean }) {
                 </Row>
                 <Row title="Timesheet approval" hint="Time logged waits for someone other than the person who logged it to approve it, before it can be billed.">
                   <Switch checked={!!c.timesheetApproval} disabled={!canEdit || busy} onCheckedChange={(v) => setControl('timesheetApproval', v)} />
+                </Row>
+                <Row title="Revenue recognition at month end" hint="Each month's share of deferred revenue (Accountant → Revenue Recognition) is recognized by itself when it falls due.">
+                  <Switch checked={!!d.policies.monthEnd?.recognizeRevenue} disabled={!canEdit || busy} data-slot="month-end-revenue"
+                    onCheckedChange={(v) => void save({ monthEnd: { ...(d.policies.monthEnd ?? { recognizeRevenue: false, runLeases: false }), recognizeRevenue: v } })} />
+                </Row>
+                <Row title="Leases at month end" hint="Each lease's bill is raised on its payment date and each period's interest and depreciation posted when the period ends (Accountant → Leases), without anyone pressing Run.">
+                  <Switch checked={!!d.policies.monthEnd?.runLeases} disabled={!canEdit || busy} data-slot="month-end-leases"
+                    onCheckedChange={(v) => void save({ monthEnd: { ...(d.policies.monthEnd ?? { recognizeRevenue: false, runLeases: false }), runLeases: v } })} />
                 </Row>
                 <Row title="Passwords" hint="Minimum length, days before a password must be changed (0 never), and how many old ones may not be reused.">
                   <div className="flex items-end gap-2">

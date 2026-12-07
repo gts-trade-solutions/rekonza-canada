@@ -30,6 +30,7 @@ import { toPaiseFromSql } from '../money-sql';
 import { badRequest, conflict, notFound } from '../http';
 import { partyStatement } from '../reports/party-statement';
 import { seal, unseal } from '../crypto/fields';
+import { sealContactFor } from '../crypto/contact-fields';
 
 export type PortalSide = 'customer' | 'vendor';
 const hash = (t: string) => createHash('sha256').update(t).digest('hex');
@@ -322,7 +323,7 @@ export async function updatePortalProfile(
       emailPending = wanted;
     }
   }
-  if (Object.keys(set).length) await trx.updateTable('contacts').set(set).where('id', '=', contactId).where('org_id', '=', orgId).execute();
+  if (Object.keys(set).length) await trx.updateTable('contacts').set(await sealContactFor(trx, orgId, set)).where('id', '=', contactId).where('org_id', '=', orgId).execute();
   const changed = Object.keys(set).filter((k) => (before as unknown as Record<string, unknown>)[k] !== set[k]);
   return { changed: changed.map((k) => k.replace(/_/g, ' ')), emailPending };
 }
@@ -375,7 +376,7 @@ export async function decidePortalRequest(trx: Trx, orgId: number, userId: numbe
   const p = (typeof r.payload === 'string' ? JSON.parse(r.payload) : r.payload) as { bankName?: string; accountName?: string; accountNo?: string; ifsc?: string; email?: string };
   if (decision === 'applied') {
     if (r.kind === 'email') {
-      await trx.updateTable('contacts').set({ email: p.email ?? null }).where('id', '=', r.contact_id).where('org_id', '=', orgId).execute();
+      await trx.updateTable('contacts').set(await sealContactFor(trx, orgId, { email: p.email ?? null })).where('id', '=', r.contact_id).where('org_id', '=', orgId).execute();
     } else {
       await trx.updateTable('contacts').set({ bank_name: p.bankName ?? null, bank_account_name: p.accountName ?? null, bank_account_no: p.accountNo ?? null, bank_ifsc: p.ifsc ?? null })
         .where('id', '=', r.contact_id).where('org_id', '=', orgId).execute();

@@ -70,7 +70,7 @@ export async function pendingForMe(
 ): Promise<boolean> {
   const role = currentRole() as RoleName | undefined;
   if (!role) return false;
-  const table = ({ invoice: 'invoices', bill: 'bills', credit_note: 'credit_notes' } as const)[doc];
+  const table = ({ invoice: 'invoices', bill: 'bills', credit_note: 'credit_notes', purchase_order: 'purchase_orders' } as const)[doc];
   const row = await (ex as typeof db).selectFrom(table as never)
     .select([sql<string>`approval_status`.as('approval_status'), sql<string>`total`.as('total')])
     .where(sql.ref('id') as never, '=', id as never).where(sql.ref('org_id') as never, '=', orgId as never)

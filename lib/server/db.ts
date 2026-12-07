@@ -14,7 +14,9 @@ import 'server-only';
 // exhausts MySQL's connection limit within a few minutes of editing.
 // ─────────────────────────────────────────────────────────────────────────────
 
-import { Kysely, MysqlDialect, sql, type Transaction } from 'kysely';
+import { Kysely, MysqlDialect, sql, type KyselyPlugin, type PluginTransformQueryArgs, type PluginTransformResultArgs, type QueryResult, type RootOperationNode, type Transaction, type UnknownRow } from 'kysely';
+import { unseal } from './crypto/fields';
+import { KEEP_SEALED } from './crypto/contact-fields';
 import mysql from 'mysql2';
 import type { DB } from './db-types';
 
@@ -94,10 +96,35 @@ function createPool(): mysql.Pool {
 export const pool: mysql.Pool = globalThis.__rekonzaPool ?? createPool();
 if (process.env.NODE_ENV !== 'production') globalThis.__rekonzaPool = pool;
 
+/**
+ * Values sealed at rest (crypto/fields.ts) are opened on the way out of the
+ * database, whatever query asked for them, so a contact's sealed email
+ * (migration 167) reads as an email everywhere. The columns the app keeps
+ * sealed on purpose — bank accounts, identity numbers, secrets — are left as
+ * they are (KEEP_SEALED). A sealed value the server cannot open (no key) is
+ * left sealed rather than failing every query; the Privacy screen says the
+ * key is missing.
+ */
+class UnsealPlugin implements KyselyPlugin {
+  transformQuery(args: PluginTransformQueryArgs): RootOperationNode { return args.node; }
+  async transformResult(args: PluginTransformResultArgs): Promise<QueryResult<UnknownRow>> {
+    for (const row of args.result.rows) {
+      for (const k in row) {
+        const v = row[k];
+        if (typeof v === 'string' && v.startsWith('enc:v1:') && !KEEP_SEALED.has(k)) {
+          try { row[k] = unseal(v); } catch { /* no key on this server: left sealed */ }
+        }
+      }
+    }
+    return args.result;
+  }
+}
+
 export const db: Kysely<DB> =
   globalThis.__rekonzaDb ??
   new Kysely<DB>({
     dialect: new MysqlDialect({ pool }),
+    plugins: [new UnsealPlugin()],
     log:
       process.env.DB_LOG === 'query'
         ? (event) => {

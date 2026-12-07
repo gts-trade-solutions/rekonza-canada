@@ -33,6 +33,7 @@ import type { Executor, Trx } from '../db';
 import type { Paise } from '../../types';
 import { toPaiseFromSql, toSqlFromPaise } from '../money-sql';
 import { badRequest, conflict, notFound } from '../http';
+import { seal } from '../crypto/fields';
 
 /** $10,000, in cents. */
 export const LCTR_THRESHOLD: Paise = 10_000_00;
@@ -217,3 +218,165 @@ export async function deleteReport(trx: Trx, orgId: number, id: number) {
   return { reference: r.reference };
 }
 
+
+// ── Know your client (migration 164) ─────────────────────────────────────────
+//
+// Who the person receiving a large cash payment is, verified against a
+// government-issued photo ID, a Canadian credit file at least three years old,
+// or two reliable sources (the dual-process method); whether a third party is
+// acting for them; whether they are a politically exposed person. The ID
+// number is sealed at rest and only its last four characters shown.
+
+
+export const KYC_METHODS = {
+  government_id: 'Government-issued photo identification',
+  credit_file: 'Canadian credit file (three years or older)',
+  dual_process: 'Dual-process method (two reliable, independent sources)',
+  affiliate: 'Relied on an affiliate or agent that verified them',
+} as const;
+export type KycMethod = keyof typeof KYC_METHODS;
+
+export const ID_TYPES = {
+  passport: 'Passport',
+  drivers_licence: "Driver's licence",
+  provincial_id: 'Provincial or territorial photo ID card',
+  permanent_resident: 'Permanent resident card',
+  citizenship: 'Citizenship card or certificate',
+  other: 'Other government-issued photo identification',
+} as const;
+export type IdType = keyof typeof ID_TYPES;
+
+export interface KycInput {
+  contactId: number;
+  method: KycMethod;
+  idType?: IdType | null;
+  idNumber?: string | null;
+  issuer?: string | null;
+  expiresOn?: string | null;
+  verifiedOn: string;
+  thirdParty?: boolean;
+  thirdPartyName?: string | null;
+  pep?: boolean;
+  relationship?: string | null;
+  notes?: string | null;
+}
+
+/** Record how a client's identity was verified. */
+export async function recordKyc(trx: Trx, orgId: number, userId: number | null, input: KycInput, today = new Date().toISOString().slice(0, 10)) {
+  const c = await trx.selectFrom('contacts').select(['id', 'display_name']).where('id', '=', input.contactId).where('org_id', '=', orgId).executeTakeFirst();
+  if (!c) throw notFound('That customer or vendor does not exist.');
+  if (!(input.method in KYC_METHODS)) throw badRequest('Say how the identity was verified.');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.verifiedOn)) throw badRequest('Give the date the identity was verified.');
+  if (input.verifiedOn > today) throw badRequest('A verification cannot be dated in the future.');
+  const idNumber = input.idNumber?.trim() || null;
+  if (input.method === 'government_id') {
+    if (!input.idType || !(input.idType in ID_TYPES)) throw badRequest('Say which identification document was seen.');
+    if (!idNumber) throw badRequest('Give the document number: FINTRAC asks for it in the record.');
+    if (!input.issuer?.trim()) throw badRequest('Say who issued the document (the province, or the country for a passport).');
+    if (input.expiresOn && input.expiresOn < input.verifiedOn) throw badRequest('An expired document does not verify identity. Record one that was valid on the day.');
+  }
+  if (input.thirdParty && !input.thirdPartyName?.trim()) throw badRequest('Name the third party acting for them.');
+  const id = Number((await trx.insertInto('fintrac_kyc').values({
+    org_id: orgId, contact_id: c.id, method: input.method, id_type: input.method === 'government_id' ? input.idType ?? null : null,
+    id_number: idNumber ? seal(idNumber) : null, id_last4: idNumber ? idNumber.slice(-4) : null, issuer: input.issuer?.trim().slice(0, 80) || null,
+    expires_on: input.expiresOn || null, verified_on: input.verifiedOn, verified_by_user_id: userId,
+    third_party: input.thirdParty ? 1 : 0, third_party_name: input.thirdParty ? input.thirdPartyName!.trim().slice(0, 150) : null,
+    pep: input.pep ? 1 : 0, relationship: input.relationship?.trim().slice(0, 200) || null, notes: input.notes?.trim().slice(0, 500) || null,
+  }).executeTakeFirstOrThrow()).insertId);
+  return { id, contact: c.display_name };
+}
+
+export interface KycRow {
+  id: string; contactId: string; contact: string; method: KycMethod; idType: IdType | null; idLast4: string | null; issuer: string | null;
+  expiresOn: string | null; verifiedOn: string; by: string | null; thirdParty: boolean; thirdPartyName: string | null; pep: boolean; relationship: string | null; notes: string | null;
+  /** The document has expired since: verify again before relying on it. */
+  expired: boolean;
+}
+
+/** Every verification on record, newest first. */
+export async function listKyc(ex: Executor, orgId: number, today = new Date().toISOString().slice(0, 10)): Promise<KycRow[]> {
+  const rows = await ex.selectFrom('fintrac_kyc as k').innerJoin('contacts as c', 'c.id', 'k.contact_id').leftJoin('users as u', 'u.id', 'k.verified_by_user_id')
+    .select(['k.id', 'k.contact_id', 'c.display_name', 'k.method', 'k.id_type', 'k.id_last4', 'k.issuer', 'k.expires_on', 'k.verified_on', 'u.name as by', 'k.third_party', 'k.third_party_name', 'k.pep', 'k.relationship', 'k.notes'])
+    .where('k.org_id', '=', orgId).orderBy('k.verified_on', 'desc').orderBy('k.id', 'desc').execute();
+  return rows.map((r) => ({
+    id: String(r.id), contactId: String(r.contact_id), contact: r.display_name, method: r.method as KycMethod, idType: (r.id_type as IdType | null) ?? null, idLast4: r.id_last4,
+    issuer: r.issuer, expiresOn: r.expires_on ? ymd(r.expires_on) : null, verifiedOn: ymd(r.verified_on), by: r.by, thirdParty: !!r.third_party, thirdPartyName: r.third_party_name,
+    pep: !!r.pep, relationship: r.relationship, notes: r.notes, expired: !!r.expires_on && ymd(r.expires_on) < today,
+  }));
+}
+
+/** The large-cash payers in a register with no identity verified: FINTRAC requires one for each. */
+export function payersWithoutKyc(rows: { contactId: string; contact: string }[], kyc: KycRow[]): { contactId: string; contact: string }[] {
+  const verified = new Set(kyc.filter((k) => !k.expired).map((k) => k.contactId));
+  const seen = new Set<string>();
+  return rows.filter((r) => !verified.has(r.contactId) && !seen.has(r.contactId) && seen.add(r.contactId));
+}
+
+// ── Suspicious transactions (migration 164) ──────────────────────────────────
+//
+// A suspicious transaction report has no threshold. What someone has
+// reasonable grounds to suspect is logged with the grounds, reviewed, and
+// either reported to FINTRAC (as soon as practicable, with its reference) or
+// recorded as considered and not reported. The record is kept five years
+// either way, and nothing here tells the client.
+
+export interface SuspiciousInput {
+  contactId?: number | null;
+  paymentId?: number | null;
+  txnDate: string;
+  amountPaise?: Paise;
+  description: string;
+  grounds: string;
+}
+
+export async function logSuspicious(trx: Trx, orgId: number, userId: number | null, input: SuspiciousInput) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.txnDate)) throw badRequest('Give the date of the transaction.');
+  if (!input.description?.trim()) throw badRequest('Describe the transaction.');
+  if (!input.grounds?.trim() || input.grounds.trim().length < 20) throw badRequest('Set out the grounds for suspicion: what was seen, and why it does not fit. A report rests on them.');
+  if ((input.amountPaise ?? 0) < 0) throw badRequest('The amount cannot be negative.');
+  if (input.contactId && !(await trx.selectFrom('contacts').select('id').where('id', '=', input.contactId).where('org_id', '=', orgId).executeTakeFirst())) throw notFound('That customer or vendor does not exist.');
+  if (input.paymentId && !(await trx.selectFrom('payments').select('id').where('id', '=', input.paymentId).where('org_id', '=', orgId).executeTakeFirst())) throw notFound('That payment does not exist.');
+  const id = Number((await trx.insertInto('fintrac_suspicious').values({
+    org_id: orgId, contact_id: input.contactId ?? null, payment_id: input.paymentId ?? null, txn_date: input.txnDate, amount: toSqlFromPaise(input.amountPaise ?? 0),
+    description: input.description.trim().slice(0, 300), grounds: input.grounds.trim().slice(0, 1000), status: 'under_review', created_by_user_id: userId,
+  }).executeTakeFirstOrThrow()).insertId);
+  return { id };
+}
+
+export type SuspiciousDecision = { status: 'reported'; reportedOn: string; reference: string; note?: string | null } | { status: 'not_reported'; note: string };
+
+/** Decide a logged transaction: reported to FINTRAC with its reference, or considered and not reported, with why. */
+export async function decideSuspicious(trx: Trx, orgId: number, userId: number | null, id: number, d: SuspiciousDecision) {
+  const r = await trx.selectFrom('fintrac_suspicious').select(['id', 'status', 'txn_date']).where('id', '=', id).where('org_id', '=', orgId).executeTakeFirst();
+  if (!r) throw notFound('That record was not found.');
+  if (r.status !== 'under_review') throw conflict('That transaction has already been decided; the record is kept as it is.');
+  if (d.status === 'reported') {
+    if (!d.reference?.trim()) throw badRequest('Give the reference FINTRAC gave the report.');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d.reportedOn) || d.reportedOn < ymd(r.txn_date)) throw badRequest('A report is made on or after the day of the transaction.');
+    await trx.updateTable('fintrac_suspicious').set({ status: 'reported', reported_on: d.reportedOn, reference: d.reference.trim().slice(0, 60), decision_note: d.note?.trim().slice(0, 500) || null, decided_by_user_id: userId }).where('id', '=', id).execute();
+  } else {
+    if (!d.note?.trim()) throw badRequest('Say why it was not reported: the reasoning is part of the record.');
+    await trx.updateTable('fintrac_suspicious').set({ status: 'not_reported', decision_note: d.note.trim().slice(0, 500), decided_by_user_id: userId }).where('id', '=', id).execute();
+  }
+}
+
+export interface SuspiciousRow {
+  id: string; contactId: string | null; contact: string | null; paymentId: string | null; paymentNo: string | null; txnDate: string; amountPaise: Paise;
+  description: string; grounds: string; status: 'under_review' | 'reported' | 'not_reported'; reportedOn: string | null; reference: string | null; note: string | null;
+  by: string | null; decidedBy: string | null; loggedAt: string; keepUntil: string;
+}
+
+export async function listSuspicious(ex: Executor, orgId: number): Promise<SuspiciousRow[]> {
+  const rows = await ex.selectFrom('fintrac_suspicious as s').leftJoin('contacts as c', 'c.id', 's.contact_id').leftJoin('payments as p', 'p.id', 's.payment_id')
+    .leftJoin('users as u', 'u.id', 's.created_by_user_id').leftJoin('users as d', 'd.id', 's.decided_by_user_id')
+    .select(['s.id', 's.contact_id', 'c.display_name', 's.payment_id', 'p.number as payment_no', 's.txn_date', 's.amount', 's.description', 's.grounds', 's.status', 's.reported_on', 's.reference', 's.decision_note', 'u.name as by', 'd.name as decided_by', 's.created_at'])
+    .where('s.org_id', '=', orgId).orderBy('s.txn_date', 'desc').orderBy('s.id', 'desc').execute();
+  return rows.map((r) => {
+    const logged = new Date(r.created_at).toISOString().slice(0, 10);
+    return {
+      id: String(r.id), contactId: r.contact_id ? String(r.contact_id) : null, contact: r.display_name, paymentId: r.payment_id ? String(r.payment_id) : null, paymentNo: r.payment_no,
+      txnDate: ymd(r.txn_date), amountPaise: toPaiseFromSql(r.amount), description: r.description, grounds: r.grounds, status: r.status, reportedOn: r.reported_on ? ymd(r.reported_on) : null,
+      reference: r.reference, note: r.decision_note, by: r.by, decidedBy: r.decided_by, loggedAt: logged, keepUntil: `${Number(logged.slice(0, 4)) + FINTRAC_KEEP_YEARS}${logged.slice(4)}`,
+    };
+  });
+}

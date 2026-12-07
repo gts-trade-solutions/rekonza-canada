@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { sql } from 'kysely';
 import { db, transaction } from '@/lib/server/db';
+import { emailHash, sealContactFor } from '@/lib/server/crypto/contact-fields';
 import { route, body, query, asId, ApiError, badRequest, conflict, forbidden } from '@/lib/server/http';
 import { hasPermission } from '@/lib/rbac';
 import { toPaiseFromSql } from '@/lib/server/money-sql';
@@ -56,6 +57,8 @@ export const GET = route(
           eb('gstin', 'like', term),
           eb('email', 'like', term),
           eb('phone', 'like', term),
+          // A sealed email (migration 167) is found by its hash, typed in full.
+          eb('email_hash', '=', emailHash(q.search) ?? ''),
         ]),
       );
     }
@@ -492,9 +495,10 @@ export const POST = route(
     const warnings = await duplicates(orgId, input);
 
     const id = await transaction(async (trx) => {
+      // Personal details sealed at rest when the company seals them (migration 167).
       const inserted = await trx
         .insertInto('contacts')
-        .values({ org_id: orgId, ...toRow(input, await homeCurrency(trx, orgId)) })
+        .values(await sealContactFor(trx, orgId, { org_id: orgId, ...toRow(input, await homeCurrency(trx, orgId)) }))
         .executeTakeFirstOrThrow();
       const id = Number(inserted.insertId);
       if (input.openingBalancePaise) {
@@ -636,7 +640,7 @@ export const PATCH = route(
     await assertFresh(db, 'contacts', orgId, id, input.expectedUpdatedAt, existing.display_name);
     const before = await snapshot(db, 'contacts', orgId, id, Object.keys(patch));
     if (Object.keys(patch).length) {
-      await db.updateTable('contacts').set(patch).where('id', '=', id).where('org_id', '=', orgId).execute();
+      await db.updateTable('contacts').set(await sealContactFor(db, orgId, patch)).where('id', '=', id).where('org_id', '=', orgId).execute();
     }
     const changes = changesBetween(before, patch);
 

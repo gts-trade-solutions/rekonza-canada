@@ -3,6 +3,7 @@ import { db, transaction } from '@/lib/server/db';
 import { route, query, badRequest, forbidden } from '@/lib/server/http';
 import { hasPermission } from '@/lib/rbac';
 import { logAudit, auditMeta } from '@/lib/server/audit';
+import { ownClaim } from '@/lib/server/payroll/claims';
 import {
   ATTACHABLE, ATTACHABLE_TYPES, attachFile, attachmentPermission, listAttachments, MAX_FILE_BYTES,
   type AttachableType,
@@ -16,16 +17,21 @@ const Target = z.object({
   targetId: z.coerce.number().int().positive(),
 });
 
-function allow(role: Parameters<typeof hasPermission>[0], type: AttachableType, intent: 'read' | 'write') {
+async function allow(role: Parameters<typeof hasPermission>[0], type: AttachableType, intent: 'read' | 'write', self?: { orgId: number; email: string; targetId: number }) {
   const { module, action } = attachmentPermission(type, intent);
   if (!hasPermission(role, module, action)) {
+    // Self-service: an employee sees and adds the receipts on their own claim while it is not yet repaid (payroll/claims.ts).
+    if (type === 'reimbursement_claim' && self) {
+      const o = await ownClaim(db, self.orgId, self.email, self.targetId);
+      if (o.own && (intent === 'read' || o.open)) return;
+    }
     throw forbidden(`Your role (${role}) cannot ${intent === 'read' ? 'see' : 'change'} attachments on a ${ATTACHABLE[type].label}.`);
   }
 }
 
-export const GET = route(async ({ orgId, role, req }) => {
+export const GET = route(async ({ orgId, role, user, req }) => {
   const q = query(req, Target);
-  allow(role, q.targetType, 'read');
+  await allow(role, q.targetType, 'read', { orgId, email: user.email, targetId: q.targetId });
   return { attachments: await listAttachments(db, orgId, q.targetType, q.targetId) };
 });
 
@@ -37,7 +43,7 @@ export const POST = route(async ({ orgId, user, role, req }) => {
     throw badRequest('Send the file as a form upload.');
   }
   const q = Target.parse({ targetType: form.get('targetType'), targetId: form.get('targetId') });
-  allow(role, q.targetType, 'write');
+  await allow(role, q.targetType, 'write', { orgId, email: user.email, targetId: q.targetId });
 
   const file = form.get('file');
   if (!(file instanceof File)) throw badRequest('Choose a file to attach.');

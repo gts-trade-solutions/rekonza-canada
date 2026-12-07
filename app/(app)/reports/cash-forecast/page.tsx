@@ -18,7 +18,7 @@ import { useApi } from '@/lib/api/use-api';
 import { toRupees } from '@/lib/money';
 import { cn } from '@/lib/utils';
 
-type Kind = 'receivable' | 'payable' | 'cheque' | 'recurring_invoice' | 'recurring_journal' | 'payroll' | 'post_dated';
+type Kind = 'receivable' | 'payable' | 'cheque' | 'recurring_invoice' | 'recurring_journal' | 'payroll' | 'remittance' | 'post_dated';
 interface Item { date: string; kind: Kind; label: string; amountPaise: number; href: string | null; overdue?: boolean }
 interface Week { start: string; end: string; inPaise: number; outPaise: number; closingPaise: number; items: Item[] }
 interface Forecast {
@@ -29,7 +29,7 @@ interface Forecast {
 
 const KIND: Record<Kind, string> = {
   receivable: 'Invoice due', payable: 'Bill due', cheque: 'Cheque', recurring_invoice: 'Recurring invoice', recurring_journal: 'Recurring entry',
-  payroll: 'Salaries', post_dated: 'Post-dated entry',
+  payroll: 'Salaries', remittance: 'Payroll remittance', post_dated: 'Post-dated entry',
 };
 const short = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 

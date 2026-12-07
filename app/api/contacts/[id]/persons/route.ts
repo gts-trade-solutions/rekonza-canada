@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { db, transaction } from '@/lib/server/db';
+import { sealPersonFor } from '@/lib/server/crypto/contact-fields';
 import { route, body, idParam, asId, forbidden, notFound, badRequest } from '@/lib/server/http';
 import { hasPermission } from '@/lib/rbac';
 import { logAudit, auditMeta } from '@/lib/server/audit';
@@ -58,8 +59,8 @@ export const PUT = route(async ({ orgId, user, role, params, req }) => {
         email: p.email || null, phone: p.phone || null, designation: p.designation || null,
         department: p.department || null, is_primary: p.isPrimary ? 1 : 0, receives_documents: p.receivesDocuments === false ? 0 : 1,
       };
-      if (p.id) await trx.updateTable('contact_persons').set(row).where('id', '=', Number(p.id)).where('contact_id', '=', contactId).execute();
-      else await trx.insertInto('contact_persons').values({ org_id: orgId, contact_id: contactId, ...row }).execute();
+      if (p.id) await trx.updateTable('contact_persons').set(await sealPersonFor(trx, orgId, row)).where('id', '=', Number(p.id)).where('contact_id', '=', contactId).execute();
+      else await trx.insertInto('contact_persons').values(await sealPersonFor(trx, orgId, { org_id: orgId, contact_id: contactId, ...row })).execute();
     }
     await logAudit({
       trx, orgId, actorUserId: user.userId, actorName: user.name, action: 'update', targetType: 'contact', targetId: contactId,

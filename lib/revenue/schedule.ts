@@ -6,6 +6,12 @@
 // amount exactly.
 // ─────────────────────────────────────────────────────────────────────────────
 
+export type RevenueMethod = 'days' | 'months';
+export const REVENUE_METHODS: { value: RevenueMethod; label: string }[] = [
+  { value: 'days', label: 'By the days of service' },
+  { value: 'months', label: 'Equal monthly amounts' },
+];
+
 export interface RevenueLine {
   /** yyyy-mm. */
   period: string;
@@ -46,4 +52,27 @@ export function revenueLines(amountCents: number, start: string, end: string): R
     cursor = iso(t(until) + DAY);
   }
   return out;
+}
+
+/** Equal monthly amounts: every calendar month the service touches takes the same share; the rounding goes to the last. */
+export function revenueLinesMonthly(amountCents: number, start: string, end: string): RevenueLine[] {
+  const problem = revenuePeriodProblem(start, end);
+  if (problem) throw new Error(problem);
+  const out: RevenueLine[] = [];
+  let cursor = start;
+  while (cursor <= end) {
+    const [y, m] = cursor.split('-').map(Number);
+    const monthEnd = iso(Date.UTC(y, m, 0));
+    const until = monthEnd < end ? monthEnd : end;
+    out.push({ period: cursor.slice(0, 7), recognizeOn: until, days: Math.round((t(until) - t(cursor)) / DAY) + 1, amountCents: 0 });
+    cursor = iso(t(until) + DAY);
+  }
+  const n = out.length;
+  const each = Math.floor(amountCents / n);
+  out.forEach((line, i) => { line.amountCents = i === n - 1 ? amountCents - each * (n - 1) : each; });
+  return out;
+}
+
+export function revenueLinesBy(method: RevenueMethod, amountCents: number, start: string, end: string): RevenueLine[] {
+  return method === 'months' ? revenueLinesMonthly(amountCents, start, end) : revenueLines(amountCents, start, end);
 }

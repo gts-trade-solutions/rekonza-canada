@@ -5,7 +5,7 @@ import { route, body, query, asId, badRequest } from '@/lib/server/http';
 import { toPaiseFromSql } from '@/lib/server/money-sql';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import {
-  createPurchaseOrder, createVendorCredit, refundVendorCredit, voidVendorCredit,
+  assertPurchaseOrderIssuable, createPurchaseOrder, createVendorCredit, refundVendorCredit, voidVendorCredit,
 } from '@/lib/server/services/purchase-documents';
 import { billFromPurchaseOrder, receiveFromPurchaseOrder } from '@/lib/server/services/order-flow';
 import { ownerScope } from '@/lib/server/own-records';
@@ -62,8 +62,8 @@ export const GET = route(
 
     const extra =
       q.kind === 'purchase-order'
-        ? sql`, d.expected_date AS expected, d.subtotal, NULL AS reason, NULL AS linked, NULL AS linked_no, NULL AS linked_ref, d.billed_amount AS applied, d.vendor_response AS response, d.vendor_response_note AS response_note`
-        : sql`, NULL AS expected, d.total AS subtotal, d.reason, d.against_bill_id AS linked, lb.internal_no AS linked_no, lb.vendor_invoice_no AS linked_ref, d.applied_amount AS applied, NULL AS response, NULL AS response_note`;
+        ? sql`, d.expected_date AS expected, d.subtotal, NULL AS reason, NULL AS linked, NULL AS linked_no, NULL AS linked_ref, d.billed_amount AS applied, d.vendor_response AS response, d.vendor_response_note AS response_note, d.approval_status AS approval, d.rejection_reason AS rejection`
+        : sql`, NULL AS expected, d.total AS subtotal, d.reason, d.against_bill_id AS linked, lb.internal_no AS linked_no, lb.vendor_invoice_no AS linked_ref, d.applied_amount AS applied, NULL AS response, NULL AS response_note, NULL AS approval, NULL AS rejection`;
     // A vendor credit names its bill by the bill's number, never by the row id.
     const linkedJoin = q.kind === 'purchase-order' ? sql`` : sql`LEFT JOIN bills lb ON lb.id = d.against_bill_id AND lb.org_id = d.org_id`;
 
@@ -72,6 +72,7 @@ export const GET = route(
       vendor_name: string; is_msme: number; total: string; subtotal: string;
       expected: string | null; reason: string | null; linked: number | null; linked_no: string | null; linked_ref: string | null; applied: string;
       response: 'accepted' | 'declined' | null; response_note: string | null;
+      approval: 'none' | 'pending' | 'approved' | 'rejected' | null; rejection: string | null;
     }>`
       SELECT d.id, d.number, ${dateCol} AS dt, d.status, d.vendor_id,
              c.display_name AS vendor_name, c.is_msme, d.total ${extra}
@@ -113,6 +114,8 @@ export const GET = route(
         linkedNumber: r.linked_no, linkedRef: r.linked_ref,
         // The vendor's answer from the portal (migration 094).
         vendorResponse: r.response, vendorResponseNote: r.response_note,
+        // Where an order stands in the approval matrix (migration 171).
+        approvalStatus: r.approval ?? 'none', rejectionReason: r.rejection,
       })),
       statusCounts,
       summary: {
@@ -215,6 +218,8 @@ export const POST = route(
       number: created.number,
       totalPaise: created.totalPaise,
       journalEntryId: created.journalEntryId === null ? null : asId(created.journalEntryId),
+      // An order an approval rule caught is a draft waiting for its approvers (migration 171).
+      ...('heldForApproval' in created && created.heldForApproval ? { heldForApproval: true } : {}),
     };
   },
   { permission: { module: 'purchases', action: 'create' } },
@@ -349,6 +354,8 @@ export const PATCH = route(
         if (existing.status === 'billed') {
           throw badRequest('A fully billed order cannot be reopened or cancelled.');
         }
+        // Issuing a draft that an approval rule covers waits for its approvers (migration 171).
+        if (existing.status === 'draft' && input.status === 'open') await assertPurchaseOrderIssuable(db, orgId, id);
         await db
           .updateTable('purchase_orders').set({ status: input.status })
           .where('id', '=', id).where('org_id', '=', orgId).execute();

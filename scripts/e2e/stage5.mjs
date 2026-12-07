@@ -55,7 +55,7 @@ try {
   await go('/approvals');
   await page.locator('[data-slot=approval-rule-roles]').first().waitFor();
   const roles = await page.locator('[data-slot=approval-rule-roles]').allInnerTexts();
-  check('a rule with two steps: accountant, then admin', roles.some((r) => /accountant → admin/i.test(r)), roles.join(' | '));
+  check('a rule with two steps: accountant, then admin', roles.some((r) => /accountant → (an )?admin/i.test(r)), roles.join(' | '));
   const steps = await page.locator('[data-slot=approval-step]').allInnerTexts();
   check('the seeded racking bill waits at step 1 of 2', steps.some((s) => /step 1 of 2/.test(s)), steps.join(' | '));
   await shot('s5-01-approvals');

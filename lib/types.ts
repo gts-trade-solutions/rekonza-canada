@@ -54,6 +54,10 @@ export interface Org {
   baseCurrency: string;
   /** India or Canada (migration 140): which taxes, currency and screens the company has. */
   country?: 'IN' | 'CA';
+  /** A business, or a not-for-profit (npo, school, healthcare, church) with funds and donation receipts (migration 168). */
+  sector?: 'business' | 'npo' | 'school' | 'healthcare' | 'church';
+  /** The zone the company works in (migration 161), when it has named one. */
+  timezone?: string | null;
   /** Canada: the provinces whose PST/RST/QST it is registered to collect, with its number there. */
   provincialRegistrations?: Record<string, string>;
   /** Its GST (India) or GST/HST (Canada) return period. */

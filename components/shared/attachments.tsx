@@ -6,7 +6,7 @@
 // the audit trail records who did it.
 
 import { useRef, useState } from 'react';
-import { FileText, FolderOpen, Image as ImageIcon, Loader2, Paperclip, Trash2, Upload } from 'lucide-react';
+import { Camera, FileText, FolderOpen, Image as ImageIcon, Loader2, Paperclip, Trash2, Upload } from 'lucide-react';
 import { toast } from 'sonner';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -83,14 +83,17 @@ export async function uploadPending(targetType: AttachableType, targetId: string
 }
 
 export function Attachments({
-  targetType, targetId, canEdit, title = 'Attachments',
+  targetType, targetId, canEdit, title = 'Attachments', camera = false,
 }: {
   targetType: AttachableType;
   targetId: string;
   canEdit: boolean;
   title?: string;
+  /** Offer the phone's camera as well: a receipt photographed on the spot (expense claims). */
+  camera?: boolean;
 }) {
   const input = useRef<HTMLInputElement>(null);
+  const cameraInput = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [picking, setPicking] = useState(false);
   const state = useApi(() => files.list(targetType, targetId), [targetType, targetId]);
@@ -140,7 +143,18 @@ export function Attachments({
               ref={input} type="file" accept={ACCEPT} multiple className="hidden"
               onChange={(e) => void upload(e.target.files)} data-slot="attachment-input"
             />
+            {camera && (
+              <input
+                ref={cameraInput} type="file" accept="image/*" capture="environment" className="hidden"
+                onChange={(e) => void upload(e.target.files)} data-slot="attachment-camera-input"
+              />
+            )}
             <div className="flex gap-1.5">
+              {camera && (
+                <Button size="sm" variant="outline" className="gap-1.5" disabled={busy} onClick={() => cameraInput.current?.click()} title="Photograph the receipt with the phone's camera" data-slot="attachment-camera">
+                  <Camera className="size-3.5" /> Take a photo
+                </Button>
+              )}
               <Button size="sm" variant="ghost" className="gap-1.5" disabled={busy} onClick={() => setPicking(true)} title="A file already uploaded to Documents">
                 <FolderOpen className="size-3.5" /> From Documents
               </Button>

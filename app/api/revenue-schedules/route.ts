@@ -24,7 +24,7 @@ export const GET = route(async ({ orgId, req }) => {
 }, { permission: { module: 'accountant', action: 'view' } });
 
 const Input = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('create'), invoiceLineId: z.coerce.number().int().positive(), startDate: ymd, endDate: ymd }),
+  z.object({ action: z.literal('create'), invoiceLineId: z.coerce.number().int().positive(), startDate: ymd, endDate: ymd, method: z.enum(['days', 'months']).default('days') }),
   z.object({ action: z.literal('recognize'), through: ymd, id: z.coerce.number().int().positive().optional() }),
   z.object({ action: z.literal('cancel'), id: z.coerce.number().int().positive(), reason: z.string().trim().max(300).nullish() }),
 ]);
@@ -39,7 +39,7 @@ export const POST = route(async ({ orgId, user, req }) => {
     switch (input.action) {
       case 'create': {
         const r = await createRevenueSchedule(trx, orgId, user.userId, input);
-        await audit(trx, 'create', r.id, `Revenue of invoice line ${input.invoiceLineId} spread from ${input.startDate} to ${input.endDate} (${r.months} months)`);
+        await audit(trx, 'create', r.id, `Revenue of invoice line ${input.invoiceLineId} spread from ${input.startDate} to ${input.endDate} (${r.months} months, ${input.method === 'months' ? 'equal monthly amounts' : 'by days'})`);
         return { id: String(r.id), months: r.months };
       }
       case 'recognize': {

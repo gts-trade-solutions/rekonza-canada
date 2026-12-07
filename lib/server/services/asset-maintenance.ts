@@ -15,6 +15,7 @@ import type { Paise } from '../../types';
 import { toPaiseFromSql, toSqlFromPaise } from '../money-sql';
 import { badRequest, notFound } from '../http';
 import { addDays, addMonths } from '../../leases/schedule';
+import { notify, usersWhoCan } from './notifications';
 
 const p = toPaiseFromSql;
 const ymd = (v: unknown) => (v === null || v === undefined ? null : (v instanceof Date ? v.toISOString() : String(v)).slice(0, 10));
@@ -138,7 +139,7 @@ export async function recordReading(trx: Trx, orgId: number, userId: number | nu
 export async function maintenanceSchedule(ex: Executor, orgId: number, asOf: string, soonDays = 30) {
   const plans = await ex.selectFrom('asset_maintenance_plans as m').innerJoin('fixed_assets as a', 'a.id', 'm.asset_id').leftJoin('contacts as v', 'v.id', 'm.vendor_id')
     .select(['m.id', 'm.asset_id', 'a.tag_no', 'a.name', 'a.status', 'm.task', 'm.interval_value', 'm.interval_unit', 'm.last_done_on', 'm.last_reading',
-      'm.next_due_on', 'm.next_due_reading', 'm.estimated_cost', 'm.is_active', 'm.notes', 'v.display_name as vendor', 'm.vendor_id'])
+      'm.next_due_on', 'm.next_due_reading', 'm.estimated_cost', 'm.is_active', 'm.notes', 'v.display_name as vendor', 'm.vendor_id', 'm.due_notified_for'])
     .where('m.org_id', '=', orgId).where('a.status', '<>', 'disposed').orderBy('m.next_due_on').execute();
   const readings = plans.length
     ? await ex.selectFrom('asset_meter_readings').select(['asset_id', 'reading', 'read_on']).where('org_id', '=', orgId)
@@ -170,8 +171,35 @@ export async function maintenanceSchedule(ex: Executor, orgId: number, asOf: str
       lastDoneOn: ymd(m.last_done_on), lastReading: m.last_reading == null ? null : Number(m.last_reading), nextDueOn: dueOn, nextDueReading: dueReading,
       currentReading: reading, left, state, isActive: !!m.is_active, estimatedCostPaise: m.estimated_cost == null ? null : p(m.estimated_cost),
       vendor: m.vendor, vendorId: m.vendor_id ? String(m.vendor_id) : null, notes: m.notes,
+      /** The due state already notified (migration 162), so a sweep does not say it twice. */
+      notifiedFor: m.due_notified_for,
     };
   });
+}
+
+/**
+ * Tasks due or due soon are put under the bell of whoever keeps the assets
+ * (migration 162), once for each due date or reading: a service done moves
+ * the plan on, and the next due is notified afresh. Returns how many tasks were notified.
+ */
+export async function noticeMaintenance(trx: Trx, orgId: number, today: string): Promise<number> {
+  const plans = await maintenanceSchedule(trx, orgId, today);
+  let sent = 0;
+  let who: number[] | null = null;
+  for (const m of plans) {
+    if (!m.isActive || (m.state !== 'due' && m.state !== 'soon')) continue;
+    const key = `${m.state}:${m.nextDueOn ?? m.nextDueReading ?? ''}`.slice(0, 20);
+    if (m.notifiedFor === key) continue;
+    who ??= await usersWhoCan(trx, orgId, 'accountant', 'create');
+    const when = m.nextDueOn ? `due ${m.nextDueOn}` : `due at ${m.nextDueReading} ${m.unit}${m.currentReading != null ? ` (now ${m.currentReading})` : ''}`;
+    await notify(trx, orgId, who, {
+      kind: 'maintenance_due', title: `${m.asset}: ${m.task} ${m.state === 'due' ? 'is due' : 'is due soon'}`,
+      body: `${m.tagNo} · ${when}${m.vendor ? ` · ${m.vendor}` : ''}`, href: '/accountant/asset-maintenance',
+    });
+    sent++;
+    await trx.updateTable('asset_maintenance_plans').set({ due_notified_on: today, due_notified_for: key }).where('id', '=', Number(m.id)).execute();
+  }
+  return sent;
 }
 
 /** An asset's services, newest first, and what they cost in all. */

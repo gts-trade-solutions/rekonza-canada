@@ -27,6 +27,8 @@ const Input = z.discriminatedUnion('action', [
     action: z.literal('settings'),
     grievanceOfficer: z.object({ name: z.string().max(100), email: z.string().max(150), phone: z.string().max(20) }).optional(),
     retentionYears: z.number().int().optional(), responseDays: z.number().int().optional(),
+    /** Customers' and vendors' details sealed at rest (migration 167). */
+    sealContacts: z.boolean().optional(),
   }),
   z.object({
     action: z.literal('log-request'), subjectType: z.enum(['contact', 'employee', 'user', 'other']), subjectId: Id.nullish(),

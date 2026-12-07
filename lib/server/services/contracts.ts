@@ -16,6 +16,7 @@ import { badRequest, conflict, notFound } from '../http';
 import { allocateOrgNumber } from '../ledger/posting';
 import { fyLabelFor } from './sales';
 import { addDays, addMonths } from '../../leases/schedule';
+import { notify, usersWhoCan } from './notifications';
 
 const p = toPaiseFromSql;
 const ymd = (v: unknown) => (v === null || v === undefined ? null : (v instanceof Date ? v.toISOString() : String(v)).slice(0, 10));
@@ -151,6 +152,32 @@ export async function expireContracts(trx: Trx, orgId: number, today: string): P
     }
   }
   return out;
+}
+
+/**
+ * Contracts that have entered their notice period (migration 162): the owner,
+ * or whoever may make contracts, is told under the bell, once for each end
+ * date. A renewal moves the end date on, and the notice goes again before
+ * the new one. Returns how many contracts were notified.
+ */
+export async function noticeContracts(trx: Trx, orgId: number, today: string): Promise<number> {
+  const rows = await trx.selectFrom('contracts').select(['id', 'number', 'title', 'end_date', 'notice_days', 'owner_user_id', 'notice_notified_end'])
+    .where('org_id', '=', orgId).where('status', '=', 'active').where('end_date', 'is not', null).where('end_date', '>=', today).execute();
+  let sent = 0;
+  let everyone: number[] | null = null;
+  for (const c of rows) {
+    const end = ymd(c.end_date)!;
+    if (addDays(end, -c.notice_days) > today) continue;
+    if (c.notice_notified_end && ymd(c.notice_notified_end) === end) continue;
+    const who = c.owner_user_id ? [c.owner_user_id] : (everyone ??= await usersWhoCan(trx, orgId, 'sales', 'create'));
+    await notify(trx, orgId, who, {
+      kind: 'contract_notice', title: `${c.number} ${c.title} ends ${end}: decide on renewal`,
+      body: `Its notice period of ${c.notice_days} days has begun. Renew it, or give notice.`, href: '/contracts',
+    });
+    sent++;
+    await trx.updateTable('contracts').set({ notice_notified_on: today, notice_notified_end: end }).where('id', '=', c.id).execute();
+  }
+  return sent;
 }
 
 const DOC_TABLE = {

@@ -22,10 +22,11 @@ import { dayLabel } from '@/lib/date-range';
 import { cn } from '@/lib/utils';
 
 type Paise = number;
-type Stage = 'lead' | 'qualified' | 'proposal' | 'negotiation' | 'won' | 'lost';
+type Stage = 'lead' | 'qualified' | 'proposal' | 'negotiation' | 'approved' | 'won' | 'lost';
 interface Deal {
   id: string; title: string; contactId: string | null; contact: string | null; amountPaise: Paise; stage: Stage; probabilityPct: number; weightedPaise: Paise; expectedClose: string | null;
-  owner: string | null; source: string | null; externalRef: string | null; estimate: { id: string; number: string; status: string } | null; closedOn: string | null; lostReason: string | null; notes: string | null; overdue: boolean;
+  owner: string | null; source: string | null; externalRef: string | null; estimate: { id: string; number: string; status: string } | null;
+  invoice?: { id: string; number: string; status: string } | null; closedOn: string | null; lostReason: string | null; notes: string | null; overdue: boolean;
 }
 interface Pipeline {
   asOf: string; deals: Deal[]; stages: { value: Stage; label: string; probability: number; count: number; amountPaise: Paise }[];
@@ -35,7 +36,7 @@ interface Pipeline {
 const money = (p: Paise) => formatINR(p);
 const today = () => new Date().toISOString().slice(0, 10);
 const errorText = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong');
-const OPEN: Stage[] = ['lead', 'qualified', 'proposal', 'negotiation'];
+const OPEN: Stage[] = ['lead', 'qualified', 'proposal', 'negotiation', 'approved'];
 
 export default function CrmPage() {
   const canCreate = usePermission('sales', 'create');
@@ -53,7 +54,7 @@ export default function CrmPage() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-[22px] font-semibold">CRM</h1>
-          <p className="max-w-3xl text-[13px] text-muted-foreground">Deals from lead to won or lost. A won deal becomes a quote to its customer. Another CRM syncs its contacts and deals here through the API with an API key (Settings → Developer).</p>
+          <p className="max-w-3xl text-[13px] text-muted-foreground">Deals from lead through approved to won or lost. A won deal becomes a quote to its customer, or a draft invoice when the work is already done. Another CRM syncs its contacts and deals here through the API with an API key (Settings → Developer).</p>
         </div>
         {canCreate && <Button onClick={() => setEditing('new')} data-slot="crm-new"><Plus className="mr-1 size-3.5" />New deal</Button>}
       </div>
@@ -86,7 +87,8 @@ export default function CrmPage() {
                           }} aria-label="Stage" data-slot="crm-move">
                             {OPEN.map((s) => <option key={s} value={s}>{d.stages.find((y) => y.value === s)!.label}</option>)}<option value="lost">Lost</option>
                           </select>
-                          <Button size="xs" disabled={busy || !x.contactId || x.amountPaise <= 0} onClick={() => act({ action: 'win', id: x.id }, 'Won; quote made')} data-slot="crm-win">Win → quote</Button>
+                          <Button size="xs" disabled={busy || !x.contactId || x.amountPaise <= 0} onClick={() => act({ action: 'win', id: x.id, make: 'quote' }, 'Won; quote made')} data-slot="crm-win">Win → quote</Button>
+                          <Button size="xs" variant="outline" disabled={busy || !x.contactId || x.amountPaise <= 0} onClick={() => act({ action: 'win', id: x.id, make: 'invoice' }, 'Won; draft invoice made')} data-slot="crm-win-invoice">Win → invoice</Button>
                           <Button size="xs" variant="ghost" onClick={() => setEditing(x)}>Edit</Button>
                         </div>
                       )}
@@ -102,12 +104,12 @@ export default function CrmPage() {
       {d && d.deals.some((x) => x.stage === 'won' || x.stage === 'lost') && (
         <Card className="overflow-x-auto p-0">
           <table className="w-full text-[12.5px]" data-slot="crm-closed">
-            <thead className="bg-muted/60 text-[10px] uppercase tracking-wide text-muted-foreground"><tr><th className="px-3 py-2 text-left">Closed deal</th><th className="px-3 py-2 text-left">Customer</th><th className="px-3 py-2 text-right">Amount</th><th className="px-3 py-2 text-left">Outcome</th><th className="px-3 py-2 text-left">Quote</th></tr></thead>
+            <thead className="bg-muted/60 text-[10px] uppercase tracking-wide text-muted-foreground"><tr><th className="px-3 py-2 text-left">Closed deal</th><th className="px-3 py-2 text-left">Customer</th><th className="px-3 py-2 text-right">Amount</th><th className="px-3 py-2 text-left">Outcome</th><th className="px-3 py-2 text-left">Quote / invoice</th></tr></thead>
             <tbody>
               {d.deals.filter((x) => x.stage === 'won' || x.stage === 'lost').map((x) => (
                 <tr key={x.id} className="border-t"><td className="px-3 py-2">{x.title}</td><td className="px-3 py-2">{x.contact ?? '—'}</td><td className="px-3 py-2 text-right tabular">{money(x.amountPaise)}</td>
                   <td className="px-3 py-2">{x.stage === 'won' ? <span className="text-emerald-700 dark:text-emerald-400">Won</span> : <span className="text-muted-foreground">Lost{x.lostReason ? `: ${x.lostReason}` : ''}</span>}{x.closedOn ? <span className="text-muted-foreground"> · {dayLabel(x.closedOn)}</span> : ''}</td>
-                  <td className="px-3 py-2">{x.estimate ? <Link className="text-link hover:underline" href="/sales/estimates">{x.estimate.number}</Link> : '—'}</td></tr>
+                  <td className="px-3 py-2">{x.estimate ? <Link className="text-link hover:underline" href="/sales/estimates">{x.estimate.number}</Link> : x.invoice ? <Link className="text-link hover:underline" href={`/sales/invoices/${x.invoice.id}`}>{x.invoice.number}</Link> : '—'}</td></tr>
               ))}
             </tbody>
           </table>

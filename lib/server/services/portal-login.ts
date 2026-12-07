@@ -17,6 +17,7 @@ import { createHash, randomInt } from 'node:crypto';
 import { sql } from 'kysely';
 import type { Executor, Trx } from '../db';
 import { ApiError, badRequest } from '../http';
+import { emailHash } from '../crypto/contact-fields';
 import { mailReady, sendMail } from '../mail/mailer';
 import { createPortalLink, logPortalActivity, type PortalSide } from './portal';
 
@@ -33,6 +34,7 @@ interface Match { orgId: number; orgName: string; contactId: number; contactName
 /** Every portal the address may open: its contact's (or a contact person's), where the portal is on. */
 export async function portalsFor(ex: Executor, email: string): Promise<Match[]> {
   const e = norm(email);
+  const h = emailHash(e) ?? '';
   const { rows } = await sql<{ org_id: number; org_name: string; contact_id: number; contact_name: string; side: PortalSide }>`
     SELECT DISTINCT a.org_id, COALESCE(o.legal_name, o.name) AS org_name, c.id AS contact_id, c.display_name AS contact_name, a.side
       FROM portal_access a
@@ -40,7 +42,9 @@ export async function portalsFor(ex: Executor, email: string): Promise<Match[]> 
       JOIN organizations o ON o.id = a.org_id
       LEFT JOIN contact_persons p ON p.contact_id = c.id
      WHERE a.revoked_at IS NULL AND a.expires_at > NOW() AND c.erased_at IS NULL
-       AND (LOWER(c.email) = ${e} OR LOWER(a.email) = ${e} OR LOWER(p.email) = ${e})
+       AND (LOWER(c.email) = ${e} OR LOWER(a.email) = ${e} OR LOWER(p.email) = ${e}
+            -- A sealed email (migrations 167 and 170) is matched by its keyed hash.
+            OR c.email_hash = ${h} OR p.email_hash = ${h})
      ORDER BY org_name, contact_name`.execute(ex);
   return rows.map((r) => ({ orgId: r.org_id, orgName: r.org_name, contactId: r.contact_id, contactName: r.contact_name, side: r.side }));
 }

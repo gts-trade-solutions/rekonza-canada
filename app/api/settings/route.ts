@@ -1,7 +1,9 @@
 import { z } from 'zod';
 import { sql } from 'kysely';
-import { db } from '@/lib/server/db';
+import { db, transaction } from '@/lib/server/db';
 import { lutPatch } from '@/lib/server/services/trade-profile';
+import { defaultTimezone, isValidTimezone } from '@/lib/server/services/company-time';
+import { applySectorTemplate } from '@/lib/server/services/npo';
 import { route, body, asId, badRequest } from '@/lib/server/http';
 import { isValidGstin } from '@/lib/tax/gst';
 import { logAudit, auditMeta, snapshot, changesBetween, describeChanges } from '@/lib/server/audit';
@@ -71,6 +73,12 @@ export const GET = route(
         address: org.address,
         fiscalYearStartMonth: org.fiscal_year_start_month,
         currency: org.base_currency,
+        // The company's clock (migration 161): named, or taken from where it is.
+        timezone: org.timezone,
+        timezoneDefault: defaultTimezone(org.country, branches.find((b) => b.is_primary)?.state_code ?? branches[0]?.state_code),
+        // A business, or a not-for-profit with funds and donation receipts (migration 168).
+        sector: org.sector,
+        charityNumber: org.charity_number,
         gstRegistrationType: org.gst_registration_type,
         // Aggregate turnover above ₹5 crore makes e-invoicing mandatory.
         einvoiceApplicable: !!org.aato_above_5cr,
@@ -160,6 +168,15 @@ const OrgInput = z.object({
     .or(z.literal('').transform(() => null)),
   incorporatedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish().or(z.literal('').transform(() => null)),
   gstRegisteredOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish().or(z.literal('').transform(() => null)),
+  /** The zone the company works in (migration 161); empty takes the default for where it is. */
+  timezone: z.string().trim().max(64).refine((v) => isValidTimezone(v), 'That is not a time zone the server knows.').nullish()
+    .or(z.literal('').transform(() => null)),
+  /** A business or a not-for-profit; choosing a not-for-profit sector lays out its accounts and funds. */
+  sector: z.enum(['business', 'npo', 'school', 'healthcare', 'church']).optional(),
+  /** A registered charity's number: the business number with RR and four digits (123456789RR0001). */
+  charityNumber: z.string().trim().toUpperCase().transform((v) => v.replace(/\s+/g, ''))
+    .refine((v) => /^\d{9}RR\d{4}$/.test(v), 'A charity registration number is nine digits, RR and four digits: 123456789RR0001.').nullish()
+    .or(z.literal('').transform(() => null)),
 });
 
 /**
@@ -195,6 +212,9 @@ export const PATCH = route(
       ...(input.gstRegisteredOn !== undefined ? { gst_registered_on: input.gstRegisteredOn } : {}),
       ...(input.tradeScope !== undefined ? { trade_scope: input.tradeScope } : {}),
       ...(input.supplies !== undefined ? { supplies: input.supplies } : {}),
+      ...(input.timezone !== undefined ? { timezone: input.timezone } : {}),
+      ...(input.sector !== undefined ? { sector: input.sector } : {}),
+      ...(input.charityNumber !== undefined ? { charity_number: input.charityNumber } : {}),
     };
     // The LUT as a yes or no. A yes needs its ARN and its dates (sent now or
     // already on file); without one, exports cannot go with IGST nil, so they
@@ -208,6 +228,10 @@ export const PATCH = route(
     const before = await snapshot(db, 'organizations', orgId, orgId, Object.keys(patch));
     await db.updateTable('organizations').set(patch).where('id', '=', orgId).execute();
     const changes = changesBetween(before, patch);
+    // A not-for-profit sector lays out its accounts and funds the first time it is chosen (services/npo.ts).
+    if (input.sector && input.sector !== 'business' && before.sector !== input.sector) {
+      await transaction((trx) => applySectorTemplate(trx, orgId, user.userId, input.sector!));
+    }
 
     await logAudit({
       orgId, actorUserId: user.userId, actorName: user.name, action: 'update',

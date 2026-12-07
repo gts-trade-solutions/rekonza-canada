@@ -109,6 +109,11 @@ export async function emailDocument(orgId: number, userId: number | null, kind: 
   if (!to.length) throw badRequest(`${d.party.name} has no email address. Add one to the contact, or to a contact person.`);
   const from = await sender(db, orgId);
 
+  // A draft order an approval rule covers is not sent (sending issues it) until it is approved (migration 171).
+  if (kind === 'purchase-order' && d.status === 'draft') {
+    const { assertPurchaseOrderIssuable } = await import('../services/purchase-documents');
+    await assertPurchaseOrderIssuable(db, orgId, id);
+  }
   return transaction(async (trx) => {
     if (d.status === 'draft') {
       if (kind === 'estimate') await trx.updateTable('estimates').set({ status: 'sent' }).where('id', '=', id).where('org_id', '=', orgId).execute();

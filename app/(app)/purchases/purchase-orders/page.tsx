@@ -123,9 +123,14 @@ export default function PurchaseOrdersPage() {
       lines: [{ itemId, qty, ratePaise: rate }],
     });
     if (!result) return;
-    toast.success(`${result.number} raised`, {
-      description: 'Nothing posts yet — an order is a commitment, not a payable.',
-    });
+    // An order an approval rule covers is saved as a draft and goes to its approvers (migration 171).
+    if ((result as { heldForApproval?: boolean }).heldForApproval) {
+      toast.success(`${result.number} sent for approval`, { description: 'It is issued to the vendor once the last approver approves it (Accountant → Approvals).' });
+    } else {
+      toast.success(`${result.number} raised`, {
+        description: 'Nothing posts yet — an order is a commitment, not a payable.',
+      });
+    }
     setOpen(false);
     setVendorId('');
     setItemId('');
@@ -144,6 +149,12 @@ export default function PurchaseOrdersPage() {
       cell: (r) => (
         <span className="inline-flex flex-wrap items-center gap-1">
           <StatusBadge status={r.status} />
+          {r.approvalStatus && r.approvalStatus !== 'none' && (
+            <span title={r.rejectionReason ? `Sent back: ${r.rejectionReason}` : undefined} data-slot="po-approval" data-approval={r.approvalStatus}
+              className={`rounded border px-1 text-[10px] ${r.approvalStatus === 'approved' ? 'border-emerald-500/40 text-emerald-700 dark:text-emerald-300' : r.approvalStatus === 'rejected' ? 'border-destructive/40 text-destructive' : 'border-amber-500/50 text-amber-700 dark:text-amber-400'}`}>
+              {r.approvalStatus === 'pending' ? 'Waiting for approval' : r.approvalStatus === 'approved' ? 'Approved' : 'Sent back'}
+            </span>
+          )}
           {r.vendorResponse && (
             <span title={r.vendorResponseNote ? `Vendor's note: ${r.vendorResponseNote}` : 'Answered on the vendor portal'}
               className={`rounded border px-1 text-[10px] ${r.vendorResponse === 'accepted' ? 'border-emerald-500/40 text-emerald-700 dark:text-emerald-300' : 'border-destructive/40 text-destructive'}`}>

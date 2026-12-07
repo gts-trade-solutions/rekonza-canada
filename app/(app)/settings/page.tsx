@@ -53,6 +53,7 @@ import { useApi, useApiAction } from '@/lib/api/use-api';
 import { useAppStore } from '@/lib/store';
 import { usePermission } from '@/lib/store/hooks';
 import { stateName } from '@/lib/tax/gst';
+import { SECTORS, TIMEZONES, type Sector } from '@/lib/timezones';
 
 interface SettingsResponse {
   org: {
@@ -63,6 +64,7 @@ interface SettingsResponse {
     email: string | null; phone: string | null; address: string | null;
     fiscalYearStartMonth: number; currency: string;
     gstRegistrationType: string; einvoiceApplicable: boolean;
+    timezone?: string | null; timezoneDefault?: string; sector?: Sector; charityNumber?: string | null;
   };
   branches: {
     id: string; name: string; gstin: string | null; stateCode: string;
@@ -133,6 +135,7 @@ function SettingsPage() {
     name: '', legalName: '', pan: '', tan: '', email: '', phone: '', address: '', lutArn: '', lutValidFrom: '', lutValidTo: '',
     constitution: '', businessNature: [] as string[], cin: '', incorporatedOn: '', gstRegisteredOn: '',
     tradeScope: 'domestic' as TradeForm['tradeScope'], supplies: 'both' as TradeForm['supplies'], lutDeclared: false, exportIgst: 'nil_lut' as TradeForm['exportIgst'],
+    timezone: '', sector: 'business' as Sector, charityNumber: '',
   });
   const [editingBranch, setEditingBranch] = useState<EditableBranch | null>(null);
   // The setting open is the address's ?tab= — "Settings → Integrations" from
@@ -167,6 +170,9 @@ function SettingsPage() {
       supplies: o.supplies ?? 'both',
       lutDeclared: !!o.lutDeclared,
       exportIgst: o.exportIgst ?? 'nil_lut',
+      timezone: o.timezone ?? '',
+      sector: o.sector ?? 'business',
+      charityNumber: o.charityNumber ?? '',
     });
   }, [state.data]);
 
@@ -189,6 +195,9 @@ function SettingsPage() {
       gstRegisteredOn: form.gstRegisteredOn || null,
       tradeScope: form.tradeScope,
       supplies: form.supplies,
+      timezone: form.timezone || null,
+      sector: form.sector,
+      charityNumber: form.sector === 'business' ? null : form.charityNumber || null,
       // The LUT section shows only for a business that sells abroad; nothing
       // about it is sent, or checked, for one that does not.
       ...(form.tradeScope !== 'domestic' ? { lutDeclared: form.lutDeclared, exportIgst: form.lutDeclared ? form.exportIgst : 'paid' } : {}),
@@ -302,6 +311,36 @@ function SettingsPage() {
                       className="bg-muted/40"
                     />
                   </Field>
+                  {/* The company's own clock (migration 161): night and weekend postings are judged by it. */}
+                  <Field label="Time zone" hint={`Empty takes ${d.org.timezoneDefault ?? 'the country’s'}; the audit review judges night and weekend postings by it`}>
+                    <select
+                      value={form.timezone}
+                      onChange={(e) => setForm({ ...form, timezone: e.target.value })}
+                      disabled={!canEdit}
+                      className="h-9 w-full rounded-[var(--radius-button)] border border-input bg-surface px-2 text-[13px]"
+                      data-slot="org-timezone"
+                    >
+                      <option value="">Default ({d.org.timezoneDefault ?? 'by country'})</option>
+                      {TIMEZONES.filter((t) => t.country === (canadian ? 'CA' : 'IN') || t.country === 'other').map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+                    </select>
+                  </Field>
+                  {/* A not-for-profit keeps funds and issues donation receipts (migration 168). */}
+                  <Field label="Organisation type" hint="A not-for-profit accounts by fund and issues official donation receipts">
+                    <select
+                      value={form.sector}
+                      onChange={(e) => setForm({ ...form, sector: e.target.value as Sector })}
+                      disabled={!canEdit}
+                      className="h-9 w-full rounded-[var(--radius-button)] border border-input bg-surface px-2 text-[13px]"
+                      data-slot="org-sector"
+                    >
+                      {SECTORS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+                    </select>
+                  </Field>
+                  {form.sector !== 'business' && (
+                    <Field label="Charity registration number" hint="Printed on every official donation receipt (123456789RR0001); leave empty if not a registered charity" className="sm:col-span-2">
+                      <Input value={form.charityNumber} onChange={(e) => setForm({ ...form, charityNumber: e.target.value })} disabled={!canEdit} placeholder="123456789RR0001" data-slot="org-charity-number" />
+                    </Field>
+                  )}
                 </div>
                 {/* India's e-invoicing threshold; a Canadian company has none. */}
                 {!canadian && <div className="flex items-center justify-between gap-3 rounded-md border p-3">

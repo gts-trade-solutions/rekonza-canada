@@ -10,7 +10,7 @@ import { deleteDeal, moveDeal, pipeline, saveDeal, syncFromCrm, winDeal } from '
 
 const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a yyyy-mm-dd date.');
 const today = () => new Date().toISOString().slice(0, 10);
-const STAGE = z.enum(['lead', 'qualified', 'proposal', 'negotiation', 'won', 'lost']);
+const STAGE = z.enum(['lead', 'qualified', 'proposal', 'negotiation', 'approved', 'won', 'lost']);
 
 export const GET = route(async ({ orgId, req }) => {
   const q = query(req, z.object({ asOf: ymd.optional() }));
@@ -33,7 +33,7 @@ const Deal = z.object({
 const Input = z.discriminatedUnion('action', [
   z.object({ action: z.literal('save'), id: z.coerce.number().int().positive().optional(), deal: Deal }),
   z.object({ action: z.literal('move'), id: z.coerce.number().int().positive(), stage: STAGE, lostReason: z.string().max(300).nullish() }),
-  z.object({ action: z.literal('win'), id: z.coerce.number().int().positive(), on: ymd.optional() }),
+  z.object({ action: z.literal('win'), id: z.coerce.number().int().positive(), on: ymd.optional(), make: z.enum(['quote', 'invoice']).default('quote') }),
   z.object({ action: z.literal('delete'), id: z.coerce.number().int().positive() }),
   z.object({
     action: z.literal('sync'), source: z.string().trim().min(1).max(40),
@@ -62,9 +62,9 @@ export const POST = route(async ({ orgId, user, branchId, req }) => {
       }
       case 'move': await moveDeal(trx, orgId, input.id, input.stage, input.lostReason); await audit(trx, 'update', input.id, `Deal moved to ${input.stage}${input.lostReason ? `: ${input.lostReason}` : ''}`); return { ok: true };
       case 'win': {
-        const r = await winDeal(trx, orgId, user.userId, input.id, branchId, input.on);
-        await audit(trx, 'update', input.id, `Deal won: quote ${r.number} made`);
-        return { estimateId: String(r.estimateId), number: r.number };
+        const r = await winDeal(trx, orgId, user.userId, input.id, branchId, input.on, input.make);
+        await audit(trx, 'update', input.id, `Deal won: ${r.made} ${r.number} made`);
+        return { made: r.made, estimateId: r.estimateId ? String(r.estimateId) : null, invoiceId: r.invoiceId ? String(r.invoiceId) : null, number: r.number };
       }
       case 'delete': await deleteDeal(trx, orgId, input.id); await audit(trx, 'delete', input.id, 'Deal deleted'); return { ok: true };
       case 'sync': {

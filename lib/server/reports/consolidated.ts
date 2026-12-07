@@ -14,8 +14,10 @@ import 'server-only';
 //
 //   1. Inter-company balances and trade eliminated (AS 21 para 16; Ind AS 110
 //      B86(c)). A company's customer or vendor is another group company when
-//      its PAN (or the PAN inside its GSTIN) is that company's PAN, or when the
-//      group set-up links it by hand. What each is owed by the others and owes
+//      its PAN (or the PAN inside its GSTIN) is that company's PAN — or, for
+//      Canadian companies, when the nine digits of its business number are
+//      that company's (the BN is the first nine of the GST/HST number) — or
+//      when the group set-up links it by hand. What each is owed by the others and owes
 //      them (as at the date), and what each sold to and bought from the others
 //      (over the period, taxable value), come out. Where one side's figure does
 //      not agree with the other's (a bill not yet entered, money in transit),
@@ -71,18 +73,22 @@ export interface InterCompany {
   salesPaise: Paise; counterpartPurchasesPaise: Paise;
 }
 
-type Company = { orgId: string; name: string; pan: string | null; role: string };
+type Company = { orgId: string; name: string; pan: string | null; /** A Canadian company's business number: the first nine digits of its GST/HST number. */ bn: string | null; role: string };
 
 /** The companies whose statements this person may see. */
 export async function companiesFor(ex: Executor, email: string): Promise<Company[]> {
   const rows = await ex.selectFrom('users as u').innerJoin('organizations as o', 'o.id', 'u.org_id')
     .leftJoin('custom_roles as r', 'r.id', 'u.custom_role_id')
-    .select(['u.org_id', 'o.name', 'o.legal_name', 'o.pan', 'u.role', 'r.permissions'])
+    .leftJoin('branches as b', (j) => j.onRef('b.org_id', '=', 'o.id').on('b.is_primary', '=', 1))
+    .select(['u.org_id', 'o.name', 'o.legal_name', 'o.pan', 'o.country', 'b.gstin', 'u.role', 'r.permissions'])
     .where('u.email', '=', email).where('u.is_active', '=', 1).orderBy('o.name').execute();
   return rows
     .filter((r) => hasPermission(r.role as RoleName, 'reports.financial', 'view',
       r.role !== 'admin' && r.permissions ? (typeof r.permissions === 'string' ? JSON.parse(r.permissions) : r.permissions) as CustomPermissions : null))
-    .map((r) => ({ orgId: String(r.org_id), name: r.legal_name ?? r.name, pan: r.pan?.toUpperCase() ?? null, role: r.role }));
+    .map((r) => ({
+      orgId: String(r.org_id), name: r.legal_name ?? r.name, pan: r.pan?.toUpperCase() ?? null,
+      bn: r.country === 'CA' && r.gstin && /^\d{9}/.test(r.gstin) ? r.gstin.slice(0, 9) : null, role: r.role,
+    }));
 }
 
 /** Rows merged by account code, or by name for figures the statements compute (closing stock, earnings). */
@@ -110,9 +116,10 @@ function merge(sets: { orgId: string; rows: AccountBalance[] }[], elim: Map<stri
 /** An eliminations-only row: a figure that exists only in the group's statements. */
 const groupRow = (_key: string, name: string, elimination: Paise): ConsolidatedRow => ({ code: '', name, by: {}, elimination, total: elimination, computed: true });
 
-/** In each chosen company: which of its contacts is which other group company (PAN, or linked by hand). */
+/** In each chosen company: which of its contacts is which other group company (PAN or business number, or linked by hand). */
 async function groupContacts(ex: Executor, companies: Company[]) {
   const byPan = new Map(companies.filter((c) => c.pan).map((c) => [c.pan!, c]));
+  const byBn = new Map(companies.filter((c) => c.bn).map((c) => [c.bn!, c]));
   const ids = companies.map((c) => Number(c.orgId));
   const links = ids.length ? await ex.selectFrom('consolidation_contact_links').select(['org_id', 'contact_id', 'counterpart_org_id']).where('org_id', 'in', ids).execute() : [];
   const out = new Map<string, Map<number, Company>>();
@@ -127,6 +134,16 @@ async function groupContacts(ex: Executor, companies: Company[]) {
         .execute();
       for (const k of contacts) {
         const co = byPan.get((k.pan ?? k.gstin?.slice(2, 12) ?? '').toUpperCase());
+        if (co && co.orgId !== c.orgId) map.set(Number(k.id), co);
+      }
+    }
+    if (byBn.size) {
+      // A Canadian contact's GST/HST number starts with its business number.
+      const bns = [...byBn.keys()];
+      const contacts = await ex.selectFrom('contacts').select(['id', 'gstin']).where('org_id', '=', orgId)
+        .where(sql<string>`SUBSTRING(gstin, 1, 9)`, 'in', bns).execute();
+      for (const k of contacts) {
+        const co = byBn.get((k.gstin ?? '').slice(0, 9));
         if (co && co.orgId !== c.orgId) map.set(Number(k.id), co);
       }
     }

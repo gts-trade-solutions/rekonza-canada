@@ -10,7 +10,11 @@ import 'server-only';
 //               each will fall due; post-dated entries into the bank
 //   money out   cheques issued and not yet presented; open bills on their
 //               due dates; recurring journals paid from the bank; salaries at
-//               the last run's net pay, monthly; post-dated entries out
+//               the last run's net pay, monthly; a Canadian company's pay
+//               runs at the last run's net pay and frequency, and its CRA and
+//               Revenu Québec remittances on the 15th (unpaid ones as they
+//               stand, the months ahead at the latest month's figure);
+//               post-dated entries out
 //
 // A cheque already given for an invoice is that invoice being paid, on the
 // cheque's date: the party's open invoices or bills, oldest first, are taken
@@ -27,8 +31,9 @@ import type { Executor } from '../db';
 import type { Paise } from '../../types';
 import { toPaiseFromSql } from '../money-sql';
 import { advancePeriod, TERM_DAYS, type Frequency, type TemplateLine } from '../services/recurring';
+import { remittancesDue } from '../payroll/canada-payroll';
 
-export type ForecastKind = 'receivable' | 'payable' | 'cheque' | 'recurring_invoice' | 'recurring_journal' | 'payroll' | 'post_dated';
+export type ForecastKind = 'receivable' | 'payable' | 'cheque' | 'recurring_invoice' | 'recurring_journal' | 'payroll' | 'remittance' | 'post_dated';
 
 export interface ForecastItem {
   date: string;
@@ -221,6 +226,50 @@ export async function cashForecast(
       if (paid > horizon) break;
       if (paid < today) continue;
       items.push({ date: paid, kind: 'payroll', label: `Salaries for ${monthName(month)}, at the last run's net pay`, amountPaise: -net, href: '/payroll/runs' });
+    }
+  }
+
+  // ── A Canadian company's pay runs and remittances (migration 141) ─────────
+  // The last posted or paid run's net pay, again at its frequency; the
+  // remittances not yet paid as they stand (due the 15th of the next month),
+  // and each month ahead at the latest month's figure.
+  const caRun = await ex.selectFrom('ca_pay_runs as r').innerJoin('ca_pay_lines as l', 'l.run_id', 'r.id')
+    .select((eb) => ['r.id', 'r.pay_date', 'r.paid_on', 'r.status', 'r.frequency', eb.fn.sum<string>('l.net_pay').as('net')])
+    .where('r.org_id', '=', orgId).where('r.status', 'in', ['posted', 'paid'])
+    .groupBy(['r.id', 'r.pay_date', 'r.paid_on', 'r.status', 'r.frequency']).orderBy('r.pay_date', 'desc').limit(1).executeTakeFirst();
+  if (caRun && toPaiseFromSql(caRun.net) > 0) {
+    const net = toPaiseFromSql(caRun.net);
+    const step = (d: string) => caRun.frequency === 'weekly' ? addDays(d, 7) : caRun.frequency === 'biweekly' ? addDays(d, 14) : caRun.frequency === 'semimonthly' ? addDays(d, 15) : advancePeriod(d, 'monthly');
+    let pay = ymd(caRun.pay_date);
+    if (caRun.status === 'posted' && !caRun.paid_on) {
+      const owed = pay < today ? today : pay;
+      if (owed <= horizon) items.push({ date: owed, kind: 'payroll', label: `Pay run of ${pay}, posted and not yet paid`, amountPaise: -net, href: '/payroll/canada' });
+    }
+    for (let k = 0; k < 60; k++) {
+      pay = step(pay);
+      if (pay > horizon) break;
+      if (pay < today) continue;
+      items.push({ date: pay, kind: 'payroll', label: `Pay run due ${pay}, at the last run's net pay`, amountPaise: -net, href: '/payroll/canada' });
+    }
+    const year = Number(today.slice(0, 4));
+    const all = [...(await remittancesDue(ex, orgId, year - 1)), ...(await remittancesDue(ex, orgId, year))];
+    for (const d of all) {
+      if (d.paid || d.totalPaise <= 0) continue;
+      const when = d.dueDate < today ? today : d.dueDate;
+      if (when > horizon) continue;
+      items.push({ date: when, kind: 'remittance', label: `${d.authority === 'RQ' ? 'Revenu Québec' : 'CRA'} payroll remittance for ${d.period}`, amountPaise: -d.totalPaise, href: '/payroll/canada?tab=remittances', overdue: d.dueDate < today });
+    }
+    // The months ahead, at the latest month's figure for each authority.
+    const latest = all.map((d) => d.period).sort().at(-1);
+    if (latest) {
+      for (const d of all.filter((x) => x.period === latest && x.totalPaise > 0)) {
+        for (let period = advancePeriod(`${latest}-01`, 'monthly').slice(0, 7), k = 0; k < 8; period = advancePeriod(`${period}-01`, 'monthly').slice(0, 7), k++) {
+          const due = `${advancePeriod(`${period}-01`, 'monthly').slice(0, 7)}-15`;
+          if (due > horizon) break;
+          if (due < today) continue;
+          items.push({ date: due, kind: 'remittance', label: `${d.authority === 'RQ' ? 'Revenu Québec' : 'CRA'} payroll remittance for ${period}, at ${latest}'s figure`, amountPaise: -d.totalPaise, href: '/payroll/canada?tab=remittances' });
+        }
+      }
     }
   }
 

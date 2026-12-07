@@ -46,6 +46,8 @@ export interface NavGroup {
   extra?: boolean;
   /** Only in a company of this country (migration 140). */
   country?: 'IN' | 'CA';
+  /** Only in a not-for-profit (migration 168): funds and donation receipts. */
+  nonProfit?: boolean;
 }
 
 export const NAV_GROUPS: NavGroup[] = [
@@ -98,6 +100,8 @@ export const NAV_GROUPS: NavGroup[] = [
       { label: 'Payment Reminders', href: '/sales/reminders', icon: BellRing, module: 'sales' },
       { label: 'Collections', href: '/sales/collections', icon: PhoneCall, module: 'sales' },
       { label: 'Pre-authorized Debits', href: '/sales/pad', icon: Landmark, module: 'sales', country: 'CA' },
+      // A marketplace's settlement report booked in one go (migration 169).
+      { label: 'Marketplace Settlements', href: '/sales/marketplace', icon: ShoppingBag, module: 'sales', country: 'CA' },
     ],
   },
   {
@@ -108,6 +112,8 @@ export const NAV_GROUPS: NavGroup[] = [
       { label: 'Vendors', href: '/purchases/vendors', icon: Building2, module: 'purchases' },
       { label: 'Expenses', href: '/purchases/expenses', icon: CreditCard, module: 'purchases' },
       { label: 'Recurring Expenses', href: '/purchases/recurring?kind=expense', icon: Repeat, module: 'purchases' },
+      // The ask before the order (migration 165).
+      { label: 'Purchase Requisitions', href: '/purchases/requisitions', icon: ClipboardList, module: 'purchases' },
       { label: 'Purchase Orders', href: '/purchases/purchase-orders', icon: ClipboardList, module: 'purchases' },
       { label: 'Bills', href: '/purchases/bills', icon: FileText, module: 'purchases' },
       { label: 'Recurring Bills', href: '/purchases/recurring?kind=bill', icon: Repeat, module: 'purchases' },
@@ -178,6 +184,20 @@ export const NAV_GROUPS: NavGroup[] = [
   },
   { label: 'Reports', icon: ChartNoAxesColumn, module: 'reports', href: '/reports', items: [] },
   { label: 'Documents', icon: Folder, module: 'accountant', href: '/documents', items: [] },
+
+  // A not-for-profit's funds, donation receipts and statements by fund (migration 168).
+  {
+    label: 'Not-for-profit',
+    icon: HandCoins,
+    module: 'accountant',
+    extra: true,
+    nonProfit: true,
+    items: [
+      { label: 'Funds', href: '/npo/funds', icon: Split, module: 'accountant' },
+      { label: 'Donation Receipts', href: '/npo/receipts', icon: Receipt, module: 'accountant' },
+      { label: 'Statements by Fund', href: '/reports/fund-statement', icon: BarChart3, module: 'reports' },
+    ],
+  },
 
   // ── What Rekonza has and Zoho has not, below a rule ───────────────────────
   // A Canadian company's sales taxes (migration 140): the CRA's GST/HST return,
@@ -330,6 +350,8 @@ export const BOTTOM_LEVEL: NavItem[] = [
   { label: 'Settings', href: '/settings', icon: Settings, module: 'settings', sidebar: false },
   // Everyone may open the web tabs, as everyone may open Help.
   { label: 'Web Tabs', href: '/web-tabs', icon: Globe, module: 'help' },
+  // An employee's own expense claims, whatever their role (self-service).
+  { label: 'My Expense Claims', href: '/my-claims', icon: Receipt, module: 'help' },
   { label: 'Help', href: '/help', icon: LifeBuoy, module: 'help' },
 ];
 

@@ -97,7 +97,7 @@ export default function ConsolidatedPage() {
                   <ol className="list-decimal space-y-1 pl-6 text-muted-foreground">
                     <li>Add the second company: click your company&apos;s name at the top right ▸ <span className="font-medium text-foreground">Add a company</span>, give its name and state, and <span className="font-medium text-foreground">Create and move there</span>. You are its admin with the same password.</li>
                     <li>Record what the companies did with each other: one company&apos;s invoice to the other, the other&apos;s bill from it, payments.</li>
-                    <li>Come back here (Reports ▸ Consolidated statements), tick both companies and choose the period. Use <span className="font-medium text-foreground">Group set-up</span> to name the parent, the ownership, and which customer or vendor is the other company if their PANs do not say so.</li>
+                    <li>Come back here (Reports ▸ Consolidated statements), tick both companies and choose the period. Use <span className="font-medium text-foreground">Group set-up</span> to name the parent, the ownership, and which customer or vendor is the other company if their PANs or business numbers do not say so.</li>
                   </ol>
                 </Card>
               )}
@@ -288,7 +288,7 @@ function EliminationsView({ d }: { d: ConsolidatedReport }) {
       <Card className="space-y-2 p-4" data-slot="consolidated-intercompany">
         <p className="text-sm font-semibold">Inter-company balances and trade</p>
         {d.interCompany.length === 0 ? (
-          <p className="text-xs text-muted-foreground">No dealings between these companies were found. A customer or vendor counts as a group company when its PAN, or the PAN in its GSTIN, is that company&apos;s PAN — or when Group set-up links it.</p>
+          <p className="text-xs text-muted-foreground">No dealings between these companies were found. A customer or vendor counts as a group company when its PAN, or the PAN in its GSTIN, is that company&apos;s PAN; for Canadian companies, when its business number (the first nine digits of its GST/HST number) is that company&apos;s — or when Group set-up links it.</p>
         ) : (
           <>
             <table className="w-full text-xs">
@@ -437,7 +437,7 @@ function SetupDialog({ orgIds, onClose, onSaved }: { orgIds?: string[]; onClose:
       <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-3xl" data-slot="consolidated-setup-dialog">
         <DialogHeader>
           <DialogTitle>Group set-up</DialogTitle>
-          <DialogDescription>Name the parent and each subsidiary&apos;s ownership (default 100%), and the account in the parent&apos;s books that holds the investment in it. Link a customer or vendor to the group company it is, when their PANs do not say so.</DialogDescription>
+          <DialogDescription>Name the parent and each subsidiary&apos;s ownership (default 100%), and the account in the parent&apos;s books that holds the investment in it. Link a customer or vendor to the group company it is, when their PANs or business numbers do not say so.</DialogDescription>
         </DialogHeader>
         <AsyncPage state={state} loading={<LoadingRows rows={5} />}>
           {(s) => s.companies.length < 2 ? <p className="text-sm text-muted-foreground">Only one company is open to you. Add another from the company menu at the top first.</p> : (

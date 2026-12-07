@@ -15,6 +15,7 @@ import 'server-only';
 
 import type { Trx } from '../db';
 import { badRequest, notFound } from '../http';
+import { sealPersonFor } from '../crypto/contact-fields';
 import { plain } from './doc-delete';
 
 export interface PersonInput {
@@ -56,12 +57,12 @@ export async function updatePerson(trx: Trx, orgId: number, contactId: number, p
     await trx.updateTable('contact_persons').set({ is_primary: 0 })
       .where('org_id', '=', orgId).where('contact_id', '=', contactId).where('id', '<>', personId).execute();
   }
-  await trx.updateTable('contact_persons').set({
+  await trx.updateTable('contact_persons').set(await sealPersonFor(trx, orgId, {
     salutation: cut(input.salutation, 10), name: name.slice(0, 150), first_name: cut(input.firstName, 100), last_name: cut(input.lastName, 100),
     email: email?.slice(0, 190) ?? null, phone: cut(input.phone, 30), mobile: cut(input.mobile, 30),
     designation: cut(input.designation, 100), department: cut(input.department, 100),
     is_primary: input.isPrimary ? 1 : 0, receives_documents: input.receivesDocuments === false ? 0 : 1,
-  }).where('id', '=', personId).execute();
+  })).where('id', '=', personId).execute();
   return { id: personId, name, before: plain(before), after: plain(await findPerson(trx, orgId, contactId, personId)) };
 }
 

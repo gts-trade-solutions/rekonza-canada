@@ -15,7 +15,7 @@ import 'server-only';
 // really paid to the government on our behalf.
 // ─────────────────────────────────────────────────────────────────────────────
 
-import type { Trx } from '../db';
+import type { Executor, Trx } from '../db';
 import type { Paise, SupplyType } from '../../types';
 import { computeLineTax, resolveSupplyType, sumTax, totalTaxPaise } from '../../tax/gst';
 import { toPaiseFromSql, toSqlFromPaise } from '../money-sql';
@@ -31,6 +31,7 @@ import { ApiError, badRequest, conflict, notFound } from '../http';
 import { voidReason, voidStamp } from './void-reason';
 import { afterStockMoved, itemValues, perpetualOn } from './stock-ledger';
 import { assertOwned } from '../own-records';
+import { assertApproved, notifyNextApprovers, recordApprovalAction, ruleFor } from './approvals';
 
 interface VendorContext {
   vendorName: string;
@@ -94,6 +95,8 @@ export interface CreatedPurchaseDoc {
   number: string;
   totalPaise: Paise;
   journalEntryId: number | null;
+  /** A purchase order an approval rule caught (migration 171): saved as a draft and sent to its approvers. */
+  heldForApproval?: boolean;
 }
 
 // ── Purchase orders ──────────────────────────────────────────────────────────
@@ -150,11 +153,27 @@ export async function createPurchaseOrder(
     total: toSqlFromPaise(rounded),
     notes: input.notes ?? null,
   };
+  // The approval matrix (migration 171): an order a rule covers is issued only once approved. A new
+  // one asked for as open is saved as a draft and sent to its approvers; an approved one changed to a
+  // different amount goes back to them. An order still waiting stays waiting whatever its new amount.
+  const wanted = replace ? replace.status : input.status ?? 'open';
+  const rule = await ruleFor(trx, orgId, 'purchase_order', rounded);
+  const was = replace
+    ? await trx.selectFrom('purchase_orders').select(['total', 'approval_status']).where('id', '=', replace.id).executeTakeFirstOrThrow()
+    : null;
+  const stillApproved = !!was && was.approval_status === 'approved' && toPaiseFromSql(was.total) === rounded;
+  const hold = !!rule && (wanted === 'open' || was?.approval_status === 'pending') && !stillApproved;
+  const status = hold ? 'draft' : replace ? replace.status : input.status ?? 'open';
+  const approval = hold
+    ? { approval_status: 'pending' as const, submitted_by_user_id: userId, submitted_at: new Date(), rejection_reason: null, approved_by_user_id: null, approved_at: null }
+    : was && was.approval_status !== 'none' && !stillApproved && !rule
+      ? { approval_status: 'none' as const }
+      : {};
   let id: number;
   if (replace) {
     // The vendor's answer on the portal was to the order as it stood; the changed one waits for a new one.
     await trx.updateTable('purchase_orders')
-      .set({ ...head, status: replace.status, vendor_response: null, vendor_response_at: null, vendor_response_note: null })
+      .set({ ...head, status, ...approval, vendor_response: null, vendor_response_at: null, vendor_response_note: null })
       .where('id', '=', replace.id).where('org_id', '=', orgId).execute();
     id = replace.id;
   } else {
@@ -164,7 +183,8 @@ export async function createPurchaseOrder(
         org_id: orgId,
         number,
         ...head,
-        status: input.status ?? 'open',
+        status,
+        ...approval,
         billed_amount: toSqlFromPaise(0),
         created_by_user_id: userId,
       })
@@ -197,7 +217,11 @@ export async function createPurchaseOrder(
     )
     .execute();
 
-  return { id, number, totalPaise: rounded, journalEntryId: null };
+  if (hold) {
+    await recordApprovalAction(trx, orgId, 'purchase_order', id, 'submitted', userId);
+    await notifyNextApprovers(trx, orgId, 'purchase_order', id, rounded, number, `/purchases/purchase-orders?edit=${id}`, userId ? [userId] : []);
+  }
+  return { id, number, totalPaise: rounded, journalEntryId: null, ...(hold ? { heldForApproval: true } : {}) };
 }
 
 /**
@@ -218,6 +242,22 @@ export async function convertPoToBill(
   const { billFromPurchaseOrder } = await import('./order-flow');
   const bill = await billFromPurchaseOrder(trx, orgId, userId, poId, input);
   return { id: bill.id, internalNo: bill.internalNo, totalPaise: bill.totalPaise };
+}
+
+/**
+ * Issue an approved purchase order (approvals.ts calls it at the last step):
+ * the draft becomes open, and can be received and billed.
+ */
+export async function openPurchaseOrder(trx: Trx, orgId: number, _userId: number, id: number): Promise<void> {
+  await trx.updateTable('purchase_orders').set({ status: 'open' }).where('id', '=', id).where('org_id', '=', orgId).where('status', '=', 'draft').execute();
+}
+
+/** A draft order issued by hand or by sending it: refused while a rule says it needs approving and it is not approved. */
+export async function assertPurchaseOrderIssuable(ex: Executor, orgId: number, id: number): Promise<void> {
+  const po = await ex.selectFrom('purchase_orders').select(['number', 'total', 'approval_status', 'status']).where('id', '=', id).where('org_id', '=', orgId).executeTakeFirst();
+  if (!po || po.status !== 'draft') return;
+  if (po.approval_status === 'pending') throw conflict(`${po.number} is waiting for approval; it is issued when the last approver approves it.`);
+  await assertApproved(ex, orgId, 'purchase_order', po);
 }
 
 // ── Vendor credits ───────────────────────────────────────────────────────────

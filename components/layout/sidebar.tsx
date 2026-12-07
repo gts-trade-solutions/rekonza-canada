@@ -180,7 +180,9 @@ export function Sidebar({ onNavigate, forceExpanded = false }: { onNavigate?: ()
   const mine = (href?: string) => !restricted || !href || !isCompanyWideScreen(href);
 
   const groupItems = (g: NavGroup) => g.items.filter((i) => visible(i.module, i.feature) && forBook(i) && mine(i.href));
-  const groups = NAV_GROUPS.filter((g) => visible(g.module, g.feature) && (!g.country || g.country === country) && (g.items.length === 0 ? mine(g.href) : groupItems(g).length > 0));
+  // A not-for-profit's menu (migration 168) only when the company is one.
+  const nonProfit = !!session.org?.sector && session.org.sector !== 'business';
+  const groups = NAV_GROUPS.filter((g) => visible(g.module, g.feature) && (!g.country || g.country === country) && (!g.nonProfit || nonProfit) && (g.items.length === 0 ? mine(g.href) : groupItems(g).length > 0));
   const top = TOP_LEVEL.filter((i) => visible(i.module, i.feature));
   const bottom = BOTTOM_LEVEL.filter((i) => i.sidebar !== false && visible(i.module, i.feature) && mine(i.href));
 
