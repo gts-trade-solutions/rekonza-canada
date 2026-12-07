@@ -4,6 +4,7 @@ import { route, body, forbidden } from '@/lib/server/http';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import { deleteSsoConfig, discover, getSsoConfig, issuerProblem, saveSsoConfig } from '@/lib/server/auth/oidc';
 import { siteUrl } from '@/lib/server/mail/mailer';
+import { entryPointProblem, readCertificates, samlUrls } from '@/lib/server/auth/saml';
 import { createScimToken, revokeScimToken, scimStatus } from '@/lib/server/auth/scim';
 
 // The company's single sign-on (lib/server/auth/oidc.ts): its identity
@@ -14,6 +15,8 @@ export const GET = route(async ({ orgId, user, req }) => {
   if (user.role !== 'admin') throw forbidden('Only an admin sets up single sign-on.');
   return {
     config: await getSsoConfig(db, orgId), redirectUri: `${siteUrl(req)}/api/auth/sso/callback`,
+    // SAML (migration 172): this app's entity ID, assertion consumer URL and metadata, for the provider.
+    saml: samlUrls(siteUrl(req), orgId),
     // SCIM user provisioning (lib/server/auth/scim.ts).
     scim: { ...(await scimStatus(db, orgId)), baseUrl: `${siteUrl(req)}/api/scim/v2` },
   };
@@ -21,11 +24,14 @@ export const GET = route(async ({ orgId, user, req }) => {
 
 const Input = z.discriminatedUnion('action', [
   z.object({
-    action: z.literal('save'), issuer: z.string().max(300), clientId: z.string().max(300), clientSecret: z.string().max(1000).nullish(),
+    action: z.literal('save'), protocol: z.enum(['oidc', 'saml']).default('oidc'),
+    issuer: z.string().max(300), clientId: z.string().max(300).nullish(), clientSecret: z.string().max(1000).nullish(),
     domains: z.array(z.string().max(253)).max(20), enabled: z.boolean(), enforce: z.boolean(),
+    // SAML: the provider's sign-on URL and signing certificate (PEM or base64; left out on an edit, the one on file stays).
+    samlEntryPoint: z.string().max(500).nullish(), samlCertificate: z.string().max(20_000).nullish(),
   }),
-  // Reach the provider: its discovery document, as a check before saving.
-  z.object({ action: z.literal('test'), issuer: z.string().max(300) }),
+  // OpenID: reach the provider's discovery document. SAML: read the certificate and the sign-on URL.
+  z.object({ action: z.literal('test'), protocol: z.enum(['oidc', 'saml']).default('oidc'), issuer: z.string().max(300), samlEntryPoint: z.string().max(500).nullish(), samlCertificate: z.string().max(20_000).nullish() }),
   z.object({ action: z.literal('delete') }),
   // A provisioning token for the identity provider (shown once), or revoking it.
   z.object({ action: z.literal('scim-token'), defaultRole: z.enum(['accountant', 'sales', 'staff', 'viewer']) }),
@@ -35,6 +41,15 @@ const Input = z.discriminatedUnion('action', [
 export const POST = route(async ({ orgId, user, req }) => {
   if (user.role !== 'admin') throw forbidden('Only an admin sets up single sign-on.');
   const input = await body(req, Input);
+  if (input.action === 'test' && input.protocol === 'saml') {
+    const ep = entryPointProblem((input.samlEntryPoint ?? '').trim());
+    if (ep) return { ok: false, message: ep };
+    if (!input.samlCertificate?.trim()) return { ok: true, message: 'The sign-on URL is well formed. Paste the certificate to check it too.' };
+    const r = readCertificates(input.samlCertificate);
+    if ('problem' in r) return { ok: false, message: r.problem };
+    const c = r.info[0];
+    return { ok: !c.expired, message: c.expired ? `The certificate expired on ${c.validTo}.` : `Certificate for ${c.subject}, valid until ${c.validTo}${r.info.length > 1 ? ` (and ${r.info.length - 1} more)` : ''}.` };
+  }
   if (input.action === 'test') {
     const issuer = input.issuer.trim().replace(/\/+$/, '');
     const p = issuerProblem(issuer);
@@ -64,8 +79,12 @@ export const POST = route(async ({ orgId, user, req }) => {
       return { config: null };
     }
     // An edit that sends no secret keeps the one on file.
-    const config = await saveSsoConfig(trx, orgId, user.userId, { ...input, clientSecret: input.clientSecret === null || input.clientSecret === undefined || input.clientSecret === '' ? undefined : input.clientSecret });
-    await audit(`Single sign-on ${config!.enabled ? 'on' : 'off'} through ${config!.issuer} for ${config!.domains.join(', ')}${config!.enforce ? '; passwords refused except to admins' : ''}`);
+    const config = await saveSsoConfig(trx, orgId, user.userId, {
+      ...input,
+      clientSecret: input.clientSecret === null || input.clientSecret === undefined || input.clientSecret === '' ? undefined : input.clientSecret,
+      samlCertificate: input.samlCertificate?.trim() ? input.samlCertificate : undefined,
+    });
+    await audit(`Single sign-on (${config!.protocol === 'saml' ? 'SAML' : 'OpenID Connect'}) ${config!.enabled ? 'on' : 'off'} through ${config!.issuer} for ${config!.domains.join(', ')}${config!.enforce ? '; passwords refused except to admins' : ''}`);
     return { config };
   });
 }, { permission: { module: 'settings', action: 'edit' } });

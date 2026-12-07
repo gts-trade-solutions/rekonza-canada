@@ -32,6 +32,7 @@ import { api } from './client';
 import { useAppStore } from '@/lib/store';
 import type { Account, BankAccount, Contact, HsnCode, Item, Org, TradeSettings, User } from '@/lib/types';
 import { moneyLocaleFor, setMoneyLocale, type MoneyLocale } from '@/lib/money';
+import { DEFAULT_BARCODE, type BarcodeSetting } from '@/lib/barcode';
 
 const MONEY_KEY = 'rk-money';
 // The last company's currency, until this one's settings arrive.
@@ -68,6 +69,7 @@ interface MastersResponse {
     origin?: 'local' | 'imported';
     description?: string; purchaseDescription?: string;
     itemType?: 'sales' | 'purchases' | 'sales_and_purchases'; preferredVendorId?: string | null;
+    upc?: string | null; ean?: string | null; isbn?: string | null; mpn?: string | null;
   }[];
   hsnCodes: {
     id: string; code: string; kind: 'hsn' | 'sac'; description: string;
@@ -96,6 +98,8 @@ interface MastersResponse {
   nextInvoiceNumber: string | null;
   nextBillNumber: string | null;
   invoiceDefaults: { terms: string | null; notes: string | null };
+  /** Absent from replies recorded before scanning existed: the default applies. */
+  barcode?: BarcodeSetting;
 }
 
 const AVATAR = ['#4f7ce8', '#2fa4a0', '#e0883a', '#8a63d2', '#d9556b', '#3f9f5f'];
@@ -217,6 +221,10 @@ export function useMasters(): {
             purchaseDescription: i.purchaseDescription,
             itemType: i.itemType,
             preferredVendorId: i.preferredVendorId ?? null,
+            upc: i.upc ?? null,
+            ean: i.ean ?? null,
+            isbn: i.isbn ?? null,
+            mpn: i.mpn ?? null,
           })),
 
           hsnCodes: m.hsnCodes.map<HsnCode>((h) => ({
@@ -285,6 +293,7 @@ export function useMasters(): {
         useAppStore.setState({
           nextNumbers: { invoice: m.nextInvoiceNumber, bill: m.nextBillNumber },
           invoiceDefaults: m.invoiceDefaults ?? { terms: null, notes: null },
+          barcode: m.barcode ?? DEFAULT_BARCODE,
         });
         setReady(true);
       })

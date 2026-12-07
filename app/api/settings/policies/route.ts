@@ -67,6 +67,7 @@ const Input = z.object({
   hsn: z.object({ digits: z.union([z.literal(4), z.literal(6), z.literal(8)]) }).optional(),
   /** Month-end work the scheduler does on its own (migration 162). */
   monthEnd: z.object({ recognizeRevenue: z.boolean(), runLeases: z.boolean() }).partial().optional(),
+  barcode: z.object({ enabled: z.boolean(), field: z.enum(['any', 'sku', 'upc', 'ean', 'isbn', 'mpn']) }).partial().optional(),
   password: z.object({
     minLength: z.number().int().min(8).max(64),
     expiryDays: z.number().int().min(0).max(365),

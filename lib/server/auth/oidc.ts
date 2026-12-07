@@ -27,15 +27,25 @@ import 'server-only';
 //
 // The provider's address must be https, except on this machine (localhost),
 // for testing. No library: node's crypto reads a JWK and checks RS256.
+//
+// A company's provider may speak SAML 2.0 instead (migration 172, saml.ts):
+// the same domains, the same "require it", the same user check at the end.
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { createHash, createPublicKey, randomBytes, verify as verifySignature, type JsonWebKey } from 'node:crypto';
 import type { Executor, Trx } from '../db';
 import { ApiError, badRequest, notFound } from '../http';
 import { seal, unseal } from '../crypto/fields';
+import { certificateInfo, entryPointProblem, readCertificates, samlAssertionEmail, samlAuthorizeUrl, type CertInfo } from './saml';
+
+export type SsoProtocol = 'oidc' | 'saml';
 
 export interface SsoConfig {
-  issuer: string; clientId: string; hasSecret: boolean; domains: string[]; enabled: boolean; enforce: boolean;
+  protocol: SsoProtocol;
+  /** OpenID: the issuer. SAML: the provider's entity ID. */
+  issuer: string; clientId: string | null; hasSecret: boolean; domains: string[]; enabled: boolean; enforce: boolean;
+  /** SAML (migration 172): the provider's single sign-on URL and what its certificate(s) say. */
+  samlEntryPoint: string | null; certificates: CertInfo[];
 }
 
 const STATE_MINUTES = 10;
@@ -65,16 +75,31 @@ const parseDomains = (v: unknown): string[] => {
 export async function getSsoConfig(ex: Executor, orgId: number): Promise<SsoConfig | null> {
   const r = await ex.selectFrom('sso_configs').selectAll().where('org_id', '=', orgId).executeTakeFirst();
   if (!r) return null;
-  return { issuer: r.issuer, clientId: r.client_id, hasSecret: !!r.client_secret, domains: parseDomains(r.domains), enabled: !!r.enabled, enforce: !!r.enforce };
+  return {
+    protocol: r.protocol as SsoProtocol, issuer: r.issuer, clientId: r.client_id, hasSecret: !!r.client_secret, domains: parseDomains(r.domains), enabled: !!r.enabled, enforce: !!r.enforce,
+    samlEntryPoint: r.saml_entry_point, certificates: certificateInfo(r.saml_idp_cert),
+  };
 }
 
 export async function saveSsoConfig(trx: Trx, orgId: number, userId: number, input: {
-  issuer: string; clientId: string; clientSecret?: string | null; domains: string[]; enabled: boolean; enforce: boolean;
+  protocol?: SsoProtocol;
+  issuer: string; clientId?: string | null; clientSecret?: string | null; domains: string[]; enabled: boolean; enforce: boolean;
+  /** SAML: the provider's single sign-on URL and signing certificate (left out on an edit, the one on file stays). */
+  samlEntryPoint?: string | null; samlCertificate?: string | null;
 }) {
-  const issuer = trimSlash(input.issuer.trim());
-  const p = issuerProblem(issuer);
-  if (p) throw badRequest(p);
-  if (!input.clientId.trim()) throw badRequest('Give the client (application) id the provider gave this app.');
+  const protocol: SsoProtocol = input.protocol === 'saml' ? 'saml' : 'oidc';
+  const saml = protocol === 'saml';
+  // OpenID: the issuer is an address. SAML: the entity ID is any URI the provider names itself by (Okta's is http://www.okta.com/…).
+  const issuer = saml ? input.issuer.trim() : trimSlash(input.issuer.trim());
+  if (saml) {
+    if (!issuer || issuer.length > 300) throw badRequest('Give the provider’s entity ID (its Issuer), as its SAML set-up shows it.');
+    const ep = entryPointProblem((input.samlEntryPoint ?? '').trim());
+    if (ep) throw badRequest(ep);
+  } else {
+    const p = issuerProblem(issuer);
+    if (p) throw badRequest(p);
+    if (!input.clientId?.trim()) throw badRequest('Give the client (application) id the provider gave this app.');
+  }
   const domains = [...new Set(input.domains.map((d) => d.trim().toLowerCase().replace(/^@/, '')).filter(Boolean))];
   if (!domains.length) throw badRequest('Name at least one email domain the provider signs in, such as example.ca.');
   const bad = domains.find((d) => !DOMAIN.test(d));
@@ -83,11 +108,24 @@ export async function saveSsoConfig(trx: Trx, orgId: number, userId: number, inp
   const taken = await trx.selectFrom('sso_configs').select(['org_id', 'domains']).where('org_id', '<>', orgId).execute();
   const clash = domains.find((d) => taken.some((t) => parseDomains(t.domains).includes(d)));
   if (clash) throw badRequest(`${clash} is already signed in through another company's provider.`);
-  const existing = await trx.selectFrom('sso_configs').select('client_secret').where('org_id', '=', orgId).executeTakeFirst();
-  // A secret left out on an edit stays as it was; sent, it replaces the one on file.
-  const secret = input.clientSecret === undefined ? existing?.client_secret ?? null : seal(input.clientSecret?.trim() || null);
+  const existing = await trx.selectFrom('sso_configs').select(['client_secret', 'saml_idp_cert', 'protocol']).where('org_id', '=', orgId).executeTakeFirst();
+  // A secret or certificate left out on an edit stays as it was; sent, it replaces the one on file.
+  const secret = saml ? null : input.clientSecret === undefined ? existing?.client_secret ?? null : seal(input.clientSecret?.trim() || null);
+  let certificate: string | null = null;
+  if (saml) {
+    const sent = input.samlCertificate?.trim();
+    const kept = existing?.protocol === 'saml' ? existing.saml_idp_cert : null;
+    if (sent) {
+      const r = readCertificates(sent);
+      if ('problem' in r) throw badRequest(r.problem);
+      if (r.info.every((i) => i.expired)) throw badRequest(`That certificate expired on ${r.info[0].validTo}. Download the provider’s current one.`);
+      certificate = r.pems.join('\n');
+    } else if (kept) certificate = kept;
+    else throw badRequest('Paste the provider’s signing certificate: every assertion is checked against it.');
+  }
   const values = {
-    issuer, client_id: input.clientId.trim(), client_secret: secret, domains: JSON.stringify(domains),
+    protocol, issuer, client_id: saml ? null : input.clientId!.trim(), client_secret: secret, domains: JSON.stringify(domains),
+    saml_entry_point: saml ? input.samlEntryPoint!.trim() : null, saml_idp_cert: certificate,
     enabled: input.enabled ? 1 : 0, enforce: input.enabled && input.enforce ? 1 : 0, updated_by_user_id: userId,
   };
   if (existing) await trx.updateTable('sso_configs').set(values).where('org_id', '=', orgId).execute();
@@ -202,9 +240,14 @@ async function configForEmail(ex: Executor, email: string) {
   return match;
 }
 
-export async function startSignIn(trx: Trx, input: { email: string; redirectUri: string }) {
+export async function startSignIn(trx: Trx, input: { email: string; redirectUri: string; /** This app's address, for a SAML provider's addresses. */ site?: string }) {
   const email = input.email.trim().toLowerCase();
   const c = await configForEmail(trx, email);
+  // SAML (migration 172): an AuthnRequest to the provider's sign-on URL; its ID is kept to match the answer.
+  if (c.protocol === 'saml') {
+    const url = await samlAuthorizeUrl(trx, { orgId: Number(c.org_id), idpEntityId: c.issuer, entryPoint: c.saml_entry_point ?? '', certificates: c.saml_idp_cert ?? '' }, input.site ?? new URL(input.redirectUri).origin, email);
+    return { url, orgId: Number(c.org_id) };
+  }
   const d = await discover(c.issuer);
   const state = b64url(randomBytes(32));
   const nonce = b64url(randomBytes(24));
@@ -216,7 +259,7 @@ export async function startSignIn(trx: Trx, input: { email: string; redirectUri:
   }).execute();
   const url = new URL(d.authorization_endpoint);
   url.search = new URLSearchParams({
-    response_type: 'code', client_id: c.client_id, redirect_uri: input.redirectUri, scope: 'openid email profile',
+    response_type: 'code', client_id: c.client_id ?? '', redirect_uri: input.redirectUri, scope: 'openid email profile',
     state, nonce, code_challenge: b64url(sha256(verifier)), code_challenge_method: 'S256', login_hint: email,
   }).toString();
   return { url: url.toString(), orgId: Number(c.org_id) };
@@ -229,8 +272,8 @@ export async function finishSignIn(trx: Trx, input: { code: string; state: strin
   if (!st) throw new ApiError(400, 'That sign-in has already been used or was never started. Start again.', 'sso_state');
   await trx.deleteFrom('sso_states').where('state_hash', '=', hash).execute();
   if (new Date(st.expires_at) < new Date()) throw new ApiError(400, 'That sign-in took longer than ten minutes. Start again.', 'sso_state');
-  const c = await trx.selectFrom('sso_configs').selectAll().where('org_id', '=', st.org_id).where('enabled', '=', 1).executeTakeFirst();
-  if (!c) throw new ApiError(400, 'Single sign-on has been turned off for this company.', 'sso_state');
+  const c = await trx.selectFrom('sso_configs').selectAll().where('org_id', '=', st.org_id).where('enabled', '=', 1).where('protocol', '=', 'oidc').executeTakeFirst();
+  if (!c || !c.client_id) throw new ApiError(400, 'Single sign-on by OpenID has been turned off for this company.', 'sso_state');
   const d = await discover(c.issuer);
   const secret = unseal(c.client_secret);
   const form = new URLSearchParams({ grant_type: 'authorization_code', code: input.code, redirect_uri: st.redirect_uri, code_verifier: st.code_verifier, client_id: c.client_id });
@@ -244,11 +287,32 @@ export async function finishSignIn(trx: Trx, input: { code: string; state: strin
   if (!tokens.id_token) throw new ApiError(502, 'The provider sent no ID token. Is the "openid" scope allowed for the application?', 'sso_provider');
   const claims = await verifyIdToken(tokens.id_token, { issuer: c.issuer, clientId: c.client_id, nonce: st.nonce, jwksUri: d.jwks_uri });
   const email = tokenEmail(claims);
-  if (!parseDomains(c.domains).includes(email.split('@')[1])) throw new ApiError(403, `${email} is not of a domain this company signs in.`, 'sso_email');
+  const user = await ssoUser(trx, Number(st.org_id), email, parseDomains(c.domains));
+  return { user, issuer: c.issuer, subject: claims.sub };
+}
+
+/** The user a provider's sign-in names: of one of the company's domains, an active user of that company. Shared by OpenID and SAML. */
+async function ssoUser(trx: Trx, orgId: number, email: string, domains: string[]) {
+  if (!domains.includes(email.split('@')[1])) throw new ApiError(403, `${email} is not of a domain this company signs in.`, 'sso_email');
   const user = await trx.selectFrom('users')
     .select(['id', 'org_id', 'name', 'email', 'role', 'home_branch_id', 'is_active', 'mfa_enabled_at'])
-    .where('org_id', '=', st.org_id).where('email', '=', email).executeTakeFirst();
+    .where('org_id', '=', orgId).where('email', '=', email).executeTakeFirst();
   if (!user) throw new ApiError(403, `${email} is not a user of this company. An admin adds you under Settings → Users first.`, 'sso_no_user');
   if (!user.is_active) throw new ApiError(403, 'This account has been disabled.', 'disabled');
-  return { user, issuer: c.issuer, subject: claims.sub };
+  return user;
+}
+
+/** A SAML provider's answer, posted to this company's assertion consumer URL (saml.ts): checked, and the user found. */
+export async function finishSamlSignIn(trx: Trx, input: { orgId: number; samlResponse: string; site: string }) {
+  const c = await trx.selectFrom('sso_configs').selectAll().where('org_id', '=', input.orgId).where('enabled', '=', 1).where('protocol', '=', 'saml').executeTakeFirst();
+  if (!c || !c.saml_idp_cert || !c.saml_entry_point) throw new ApiError(400, 'Single sign-on by SAML is not set up for this company.', 'sso_state');
+  const { email, profile } = await samlAssertionEmail(trx, { orgId: input.orgId, idpEntityId: c.issuer, entryPoint: c.saml_entry_point, certificates: c.saml_idp_cert }, input.site, input.samlResponse);
+  const user = await ssoUser(trx, input.orgId, email, parseDomains(c.domains));
+  return { user, issuer: c.issuer, subject: profile.nameID };
+}
+
+/** A company's SAML settings, for its metadata: null when it does not sign in by SAML. */
+export async function samlSettingsOf(ex: Executor, orgId: number) {
+  const c = await ex.selectFrom('sso_configs').select(['org_id', 'issuer', 'saml_entry_point', 'saml_idp_cert']).where('org_id', '=', orgId).where('protocol', '=', 'saml').executeTakeFirst();
+  return c && c.saml_entry_point && c.saml_idp_cert ? { orgId, idpEntityId: c.issuer, entryPoint: c.saml_entry_point, certificates: c.saml_idp_cert } : null;
 }

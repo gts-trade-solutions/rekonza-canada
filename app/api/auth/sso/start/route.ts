@@ -16,7 +16,7 @@ export async function GET(req: Request) {
   const email = new URL(req.url).searchParams.get('email')?.trim() ?? '';
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return back('Give your work email to sign in with single sign-on.');
   try {
-    const { url } = await transaction((trx) => startSignIn(trx, { email, redirectUri: `${site}/api/auth/sso/callback` }));
+    const { url } = await transaction((trx) => startSignIn(trx, { email, redirectUri: `${site}/api/auth/sso/callback`, site }));
     return NextResponse.redirect(url, 303);
   } catch (e) {
     if (e instanceof ApiError) return back(e.message);

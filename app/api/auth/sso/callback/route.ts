@@ -1,10 +1,8 @@
 import { NextResponse } from 'next/server';
-import { db, transaction } from '@/lib/server/db';
+import { transaction } from '@/lib/server/db';
 import { ApiError } from '@/lib/server/http';
-import { logAudit } from '@/lib/server/audit';
 import { finishSignIn } from '@/lib/server/auth/oidc';
-import { createSession, cookieOptions, SESSION_COOKIE } from '@/lib/server/auth/session';
-import { afterSignIn, assertSignInAllowed, knownDevice } from '@/lib/server/auth/sign-in-rules';
+import { completeSsoSignIn } from '@/lib/server/auth/sso-session';
 import { clientIp } from '@/lib/server/client-ip';
 import { siteUrl } from '@/lib/server/mail/mailer';
 
@@ -28,19 +26,7 @@ export async function GET(req: Request) {
   const userAgent = req.headers.get('user-agent');
   try {
     const { user, issuer } = await transaction((trx) => finishSignIn(trx, { code, state }));
-    const who = { id: user.id, orgId: user.org_id, name: user.name, role: user.role };
-    await assertSignInAllowed(db, who, ip, userAgent);
-    await db.updateTable('users').set({ failed_logins: 0, locked_until: null, last_login_at: new Date() }).where('id', '=', user.id).execute();
-    const device = await knownDevice(db, user.id, userAgent);
-    const { token, expiresAt } = await createSession(user.id, user.org_id, { ip, userAgent, activeBranchId: user.home_branch_id });
-    await afterSignIn(db, who, ip, userAgent, device);
-    await logAudit({
-      orgId: user.org_id, actorUserId: user.id, actorName: user.name, action: 'login', targetType: 'session', targetId: String(user.id),
-      detail: `Signed in with single sign-on (${new URL(issuer).host})${user.mfa_enabled_at ? '; the provider\'s sign-in stands for the two-step code' : ''}`, ip, userAgent,
-    });
-    const res = NextResponse.redirect(`${site}/`, 303);
-    res.cookies.set(SESSION_COOKIE, token, cookieOptions(expiresAt));
-    return res;
+    return await completeSsoSignIn(user, { ip, userAgent, site, how: new URL(issuer).host });
   } catch (e) {
     if (e instanceof ApiError) return back(e.message);
     console.error('[sso] callback failed', e);

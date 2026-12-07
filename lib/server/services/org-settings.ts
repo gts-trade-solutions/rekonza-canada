@@ -1,5 +1,6 @@
 import 'server-only';
 import { isHsnDigits, type HsnDigits } from '../../tax/hsn';
+import { DEFAULT_BARCODE, isBarcodeField, type BarcodeSetting } from '../../barcode';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // A book's own policies.
@@ -115,6 +116,12 @@ export interface OrgPolicies {
    * (services/leases.ts).
    */
   monthEnd: { recognizeRevenue: boolean; runLeases: boolean };
+  /**
+   * Barcode scanning, beside HSN in Settings → Items: whether invoices, bills
+   * and orders offer "Scan Item", and which of the item's codes a scan reads
+   * (lib/barcode.ts). On, reading any code, until the business says otherwise.
+   */
+  barcode: BarcodeSetting;
 }
 
 export const DEFAULT_CONTROLS: OrgPolicies['controls'] = {
@@ -154,6 +161,7 @@ export const DEFAULT_POLICIES: OrgPolicies = {
   stockAccounting: { method: 'periodic', from: null },
   hsn: { digits: 4 },
   monthEnd: { recognizeRevenue: false, runLeases: false },
+  barcode: DEFAULT_BARCODE,
 };
 
 // The driver hands JSON columns back already parsed, so a stored "block" arrives
@@ -166,7 +174,7 @@ function parsed(value: unknown): unknown {
 const SCOPE = 'policy';
 // stockAccounting is not here: switching it posts stock into the ledger, so only
 // services/stock-ledger.ts writes it.
-const KEYS = ['features', 'creditLimit', 'negativeStock', 'cashLimits', 'negativeCash', 'sessionIdleMinutes', 'requireMfa', 'msmeBankRatePct', 'overdueInterestPct', 'overdueGraceDays', 'stockValuation', 'signIn', 'reminders', 'recovery', 'controls', 'password', 'hsn', 'monthEnd'] as const;
+const KEYS = ['features', 'creditLimit', 'negativeStock', 'cashLimits', 'negativeCash', 'sessionIdleMinutes', 'requireMfa', 'msmeBankRatePct', 'overdueInterestPct', 'overdueGraceDays', 'stockValuation', 'signIn', 'reminders', 'recovery', 'controls', 'password', 'hsn', 'monthEnd', 'barcode'] as const;
 const ENFORCEMENTS = ['off', 'warn', 'block'];
 
 export async function getPolicies(ex: Executor, orgId: number): Promise<OrgPolicies> {
@@ -196,6 +204,14 @@ export async function getPolicies(ex: Executor, orgId: number): Promise<OrgPolic
       case 'hsn': {
         const d = Number((v as { digits?: unknown } | null)?.digits);
         if (isHsnDigits(d)) out.hsn = { digits: d };
+        break;
+      }
+      case 'barcode': {
+        const b = (v ?? {}) as Partial<BarcodeSetting>;
+        out.barcode = {
+          enabled: typeof b.enabled === 'boolean' ? b.enabled : DEFAULT_BARCODE.enabled,
+          field: isBarcodeField(b.field) ? b.field : DEFAULT_BARCODE.field,
+        };
         break;
       }
     }
@@ -264,6 +280,12 @@ export async function setPolicies(trx: Trx, orgId: number, userId: number | null
     if (key === 'monthEnd') {
       const m = { ...current.monthEnd, ...(patch.monthEnd ?? {}) };
       value = { recognizeRevenue: !!m.recognizeRevenue, runLeases: !!m.runLeases };
+    }
+    if (key === 'barcode') {
+      const b = { ...current.barcode, ...(patch.barcode ?? {}) };
+      if (typeof b.enabled !== 'boolean') throw badRequest('Barcode scanning is on or off.');
+      if (!isBarcodeField(b.field)) throw badRequest('A scan reads the SKU, UPC, EAN, ISBN or MPN, or any of them.');
+      value = { enabled: b.enabled, field: b.field };
     }
     if (key === 'sessionIdleMinutes') {
       const n = Number(value);

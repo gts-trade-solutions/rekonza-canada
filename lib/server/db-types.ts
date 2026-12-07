@@ -4167,13 +4167,16 @@ export interface ShareLinks {
 }
 
 export interface SsoConfigs {
-  client_id: string;
+  client_id: string | null;
   client_secret: string | null;
   domains: Json;
   enabled: Generated<number>;
   enforce: Generated<number>;
   issuer: string;
   org_id: number;
+  protocol: Generated<"oidc" | "saml">;
+  saml_entry_point: string | null;
+  saml_idp_cert: string | null;
   updated_at: Generated<Date>;
   updated_by_user_id: number | null;
 }
