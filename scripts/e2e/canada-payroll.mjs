@@ -140,7 +140,13 @@ try {
     m ? `A ${m.boxA} B.A ${m.boxBA} H ${m.boxH}` : 'no slip');
   check('box E holds the Quebec tax, which the T4 leaves out', m && m.boxE > 0);
   const rqDue = (await api('GET', '/api/payroll/canada?view=remittances&year=2026')).json.remittances.filter((r) => r.authority === 'RQ' && !r.paid).reduce((t, r) => t + r.totalPaise, 0);
-  check('the RLZ-1.S summary\'s balance is exactly what is still owed to Revenu Québec', rl1.summary.difference === rqDue, `${rl1.summary.difference} vs ${rqDue}`);
+  check('of the RLZ-1.S source deductions, what is left is exactly what is still to remit to Revenu Québec', rl1.summary.deductions - rl1.summary.deductionsRemitted === rqDue, `${rl1.summary.deductions - rl1.summary.deductionsRemitted} vs ${rqDue}`);
+  const et = (await api('GET', '/api/payroll/canada?view=employer-taxes&year=2026')).json;
+  const etOwed = (k) => et.taxes.find((t) => t.key === k)?.owedPaise ?? 0;
+  const E = rl1.summary.employer;
+  check('its employer contributions are the Employer taxes tab’s: HSF, CNT and WSDRF', E && E.hsf === etOwed('hsf') && E.cnt === etOwed('cnt') && E.wsdrf === etOwed('wsdrf') && E.hsf > 0, E ? `HSF ${E.hsf} vs ${etOwed('hsf')}, CNT ${E.cnt} vs ${etOwed('cnt')}` : 'none');
+  check('and the balance due adds what of them is unpaid', E && rl1.summary.difference === rqDue + E.total - E.paid, E ? `${rl1.summary.difference} vs ${rqDue} + ${E.total} - ${E.paid}` : 'none');
+  check('the summary on screen shows the employer contributions', /Health Services Fund: [\d.]+% of \$[\d,]+\.\d\d/.test(await text('[data-slot="ca-rl1-summary"]')));
   check('due the last day of February', rl1.dueDate === '2027-02-28', rl1.dueDate);
   await shot('pay-05b-rl1');
 

@@ -29,9 +29,9 @@
 // The employer pays CPP equal to the employee's, EI at 1.4 times, and its own
 // QPIP rate.
 //
-// Kept simple, and said where: a bonus is taxed as pay of its period (the
-// CRA's separate bonus method takes a little less); the commission and
-// TD1X forms, and credits beyond the TD1 total, are not worked out.
+// A bonus is taxed by the CRA's bonus method (T4127's B and B1), and a
+// commission employee who filed Form TD1X on the year's estimate (I1, E);
+// migration 153. Credits beyond the TD1 total are not worked out.
 //
 // Amounts in and out are cents; the formulas work in dollars, as printed.
 // ─────────────────────────────────────────────────────────────────────────────

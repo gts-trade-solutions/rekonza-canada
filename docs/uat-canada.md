@@ -75,6 +75,7 @@ Pass: ☐
 | 6.3 | Remittances tab. | The month's CRA (and Revenu Québec) remittance due the 15th of the next month; record it; it goes from payable. |
 | 6.4 | Employer Taxes tab. | Ontario EHT (or Quebec HSF/CNESST) accrued for the month. |
 | 6.5 | T4 Slips for the year; e-file. | One slip per employee; a T619/T4 XML file downloads. ROE for a leaver: ROE Web XML. |
+| 6.5a | RL-1 Slips (Quebec) for the year. | One slip per employee working in Quebec (boxes A to I). The RLZ-1.S summary: source deductions against what was remitted, then the employer contributions (HSF at the year's rate, CNT, WSDRF) equal to the Employer Taxes tab's, and the balance due. The RL-1 itself is keyed into Revenu Québec's service: its XML needs certified software. |
 | 6.6 | Reports → Cash-flow Forecast. | The coming pay runs at the last run's net pay, and the remittances on the 15th, in the weeks ahead. |
 
 Pass: ☐

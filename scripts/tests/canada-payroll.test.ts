@@ -7,6 +7,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { payEmployerTax } from '../../lib/server/payroll/canada-employer-taxes';
 import { CA_YEARS, caYear, caTableNotes } from '../../lib/payroll/canada-rates';
 import { computeCaPay, federalBasicAmount, nextPeriod, periodContaining, remittanceDueDate, sinProblem, maskSin } from '../../lib/payroll/canada';
 import { db, type Trx } from '../../lib/server/db';
@@ -312,7 +313,29 @@ test('the RL-1 gives the year of an employee in Quebec: QPP in B.A and B.B, Queb
     assert.equal(s.boxI, 103_000_00, 'the QPIP eligible salary stops at its maximum');
     // December not yet remitted: the summary shows it as owing.
     const dec = (await remittancesDue(f.trx, f.orgId, 2026)).find((x) => x.authority === 'RQ' && x.period === '2026-12')!;
-    assert.equal(rl1.summary.difference, dec.totalPaise, 'what is left to remit is the last month');
+    assert.equal(rl1.summary.deductions - rl1.summary.deductionsRemitted, dec.totalPaise, 'of the source deductions, what is left to remit is the last month');
+    // The employer's contributions on the summary: a $180,000 payroll is under $1 million, so HSF at 1.65% of the
+    // Quebec pay; CNT at 0.06% of it up to $103,000; no WSDRF under $2 million.
+    const E = rl1.summary.employer;
+    assert.equal(E.quebecPayroll, 120_000_00);
+    assert.equal(E.hsfRatePct, 1.65);
+    assert.equal(E.hsf, 1_980_00, '1.65% of $120,000');
+    assert.equal(E.cntBase, 103_000_00, 'the CNT stops at the maximum insurable earnings');
+    assert.equal(E.cnt, 61_80, '0.06% of $103,000');
+    assert.equal(E.wsdrf, 0);
+    assert.equal(E.total, 2_041_80);
+    assert.equal(rl1.summary.total, rl1.summary.deductions + E.total);
+    assert.equal(rl1.summary.difference, dec.totalPaise + 2_041_80, 'December’s remittance and the year’s employer contributions are still owed');
+    // A payment of the Quebec contributions in the year counts toward it.
+    await payEmployerTax(f.trx, f.orgId, null, { liability: 'quebec', amountPaise: 1_500_00, paidOn: '2026-12-15', bankAccountId: f.bank });
+    const paid = await rl1Slips(f.trx, f.orgId, 2026);
+    assert.equal(paid.summary.employer.paid, 1_500_00);
+    assert.equal(paid.summary.difference, dec.totalPaise + 541_80);
+    // More than the year owes is not counted to it: it goes to the next year.
+    await payEmployerTax(f.trx, f.orgId, null, { liability: 'quebec', amountPaise: 1_000_00, paidOn: '2027-02-20', bankAccountId: f.bank });
+    const over = await rl1Slips(f.trx, f.orgId, 2026);
+    assert.equal(over.summary.employer.paid, 2_041_80, 'at most what the year owes');
+    assert.equal(over.summary.difference, dec.totalPaise);
     const t4 = await t4Slips(f.trx, f.orgId, 2026);
     const q = t4.slips.find((x) => x.province === 'QC')!;
     assert.equal(q.box56, 103_000_00, 'T4 box 56 stops at the QPIP maximum too');

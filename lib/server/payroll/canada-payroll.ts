@@ -42,6 +42,8 @@ import {
 import { caTableNotes, caYear } from '../../payroll/canada-rates';
 import { taxProfile } from '../services/tax-profile';
 import { caRunClaimsSplit, claimsForCaRun } from './claims';
+import { employerTaxYear } from './canada-employer-taxes';
+import { employerTaxTable } from '../../payroll/canada-employer-taxes';
 
 const p = toPaiseFromSql;
 const s = toSqlFromPaise;
@@ -749,13 +751,36 @@ export async function rl1Slips(ex: Executor, orgId: number, year: number) {
   const remitted = await ex.selectFrom('ca_remittances').select((eb) => eb.fn.sum<string>('amount').as('a'))
     .where('org_id', '=', orgId).where('authority', '=', 'RQ').where('period', 'like', `${year}-%`).executeTakeFirst();
   // The RLZ-1.S summary's source deductions: Quebec tax, QPP and QPIP, both
-  // shares, against what was remitted to Revenu Québec. The employer's own
-  // contributions (Health Services Fund, CNESST, the workforce skills fund and
-  // labour standards) are not worked out here.
+  // shares, against what was remitted to Revenu Québec for the year's months.
   const qpp = sum('boxBA') + sum('boxBB') + sum('employerQppPaise');
   const qpip = sum('boxH') + sum('employerQpipPaise');
-  const total = sum('boxE') + qpp + qpip;
+  const deductions = sum('boxE') + qpp + qpip;
   const remittedPaise = p(remitted?.a ?? '0');
+  // And the employer's own contributions on it: the Health Services Fund,
+  // labour standards (CNT) and the workforce skills fund (WSDRF), as the
+  // employer-taxes tab works them out from the same pay runs. CNESST is not on
+  // the RLZ-1.S: it is squared with the CNESST's own annual statement of wages.
+  const et = await employerTaxYear(ex, orgId, year);
+  const owed = (k: 'hsf' | 'cnt' | 'wsdrf') => et.taxes.find((t) => t.key === k)?.owedPaise ?? 0;
+  const employerOwed = owed('hsf') + owed('cnt') + owed('wsdrf');
+  // Their payments carry a date, not a year: a January payment is December's
+  // HSF, February's may be last year's CNT and WSDRF. So they clear what is
+  // owed oldest first: what the earlier years' posted months owed, then this
+  // year's, which takes at most what it owes (the rest goes to the next year).
+  const [paidAll, before] = await Promise.all([
+    ex.selectFrom('ca_employer_tax_payments').select((eb) => eb.fn.sum<string>('amount').as('a'))
+      .where('org_id', '=', orgId).where('liability', '=', 'quebec').executeTakeFirst(),
+    ex.selectFrom('ca_employer_tax_accruals').select('amounts').where('org_id', '=', orgId).where('period', '<', `${year}-01`).execute(),
+  ]);
+  const owedBefore = before.reduce((t, r) => {
+    const a = (typeof r.amounts === 'string' ? JSON.parse(r.amounts) : r.amounts) as Record<string, number | undefined>;
+    return t + (a.hsf ?? 0) + (a.cnt ?? 0) + (a.wsdrf ?? 0);
+  }, 0);
+  const employerPaid = Math.min(employerOwed, Math.max(0, p(paidAll?.a ?? '0') - owedBefore));
+  const quebecPayroll = et.payroll.byProvince.QC ?? 0;
+  const { table } = employerTaxTable(year);
+  const cntBase = slips.reduce((t, x) => t + Math.min(x.boxA, Math.round(table.cnt.maxCents)), 0);
+  const total = deductions + employerOwed;
   const profile = await taxProfile(ex, orgId);
   const feb = new Date(Date.UTC(year + 1, 2, 0)).toISOString().slice(0, 10);
   return {
@@ -768,7 +793,16 @@ export async function rl1Slips(ex: Executor, orgId: number, year: number) {
       slips: slips.length, boxA: sum('boxA'), quebecTax: sum('boxE'),
       qppEmployees: sum('boxBA') + sum('boxBB'), qppEmployer: sum('employerQppPaise'),
       qpipEmployees: sum('boxH'), qpipEmployer: sum('employerQpipPaise'),
-      total, remitted: remittedPaise, difference: total - remittedPaise,
+      /** Source deductions, against what was remitted for the year's months. */
+      deductions, deductionsRemitted: remittedPaise,
+      /** The employer's contributions: HSF on the Quebec payroll at the year's rate, CNT on each employee's pay to its maximum, WSDRF less training. */
+      employer: {
+        quebecPayroll, hsfRatePct: et.rates.hsfPct, hsf: owed('hsf'),
+        cntBase, cntRatePct: table.cnt.ratePct, cnt: owed('cnt'),
+        wsdrf: owed('wsdrf'), wsdrfTraining: et.settings.wsdrfTraining[String(year)] ?? 0,
+        total: employerOwed, paid: employerPaid,
+      },
+      total, remitted: remittedPaise + employerPaid, difference: total - remittedPaise - employerPaid,
     },
   };
 }

@@ -56,7 +56,12 @@ interface T4Slip { employeeId: string; code: string; name: string; sinMasked: st
 interface Rl1Slip { employeeId: string; code: string; name: string; sinMasked: string; boxA: Paise; boxBA: Paise; boxBB: Paise; boxC: Paise; boxD: Paise; boxE: Paise; boxG: Paise; boxH: Paise; boxI: Paise }
 interface Rl1Response {
   year: number; dueDate: string; quebecId: string | null; slips: Rl1Slip[];
-  summary: { slips: number; boxA: Paise; quebecTax: Paise; qppEmployees: Paise; qppEmployer: Paise; qpipEmployees: Paise; qpipEmployer: Paise; total: Paise; remitted: Paise; difference: Paise };
+  summary: {
+    slips: number; boxA: Paise; quebecTax: Paise; qppEmployees: Paise; qppEmployer: Paise; qpipEmployees: Paise; qpipEmployer: Paise;
+    deductions: Paise; deductionsRemitted: Paise;
+    employer: { quebecPayroll: Paise; hsfRatePct: number; hsf: Paise; cntBase: Paise; cntRatePct: number; cnt: Paise; wsdrf: Paise; wsdrfTraining: Paise; total: Paise; paid: Paise };
+    total: Paise; remitted: Paise; difference: Paise;
+  };
 }
 interface T4Response { year: number; slips: T4Slip[]; summary: { slips: number; box14: Paise; box16: Paise; box18: Paise; box22: Paise; employerCpp: Paise; employerEi: Paise; totalDeductions: Paise; remitted: Paise; difference: Paise } }
 interface Roe {
@@ -615,11 +620,20 @@ function Rl1() {
           <Row label="Employer's QPP" value={S.qppEmployer} />
           <Row label="Employees' QPIP (box H)" value={S.qpipEmployees} />
           <Row label="Employer's QPIP" value={S.qpipEmployer} />
-          <Row label="Source deductions and contributions" value={S.total} strong />
-          <Row label="Remitted to Revenu Québec" value={S.remitted} />
+          <Row label="Source deductions" value={S.deductions} strong />
+          <p className="col-span-full pt-2 font-medium" data-slot="ca-rl1-employer">Employer contributions</p>
+          <Row label={`Health Services Fund: ${S.employer.hsfRatePct}% of ${money(S.employer.quebecPayroll)}`} value={S.employer.hsf} />
+          <Row label={`Labour standards (CNT): ${S.employer.cntRatePct}% of ${money(S.employer.cntBase)}`} value={S.employer.cnt} />
+          <Row label={S.employer.wsdrfTraining ? `Workforce skills fund (WSDRF), less ${money(S.employer.wsdrfTraining)} of training` : 'Workforce skills fund (WSDRF)'} value={S.employer.wsdrf} />
+          <Row label="Employer contributions" value={S.employer.total} strong />
+          <p className="col-span-full pt-2" />
+          <Row label="Total deductions and contributions" value={S.total} strong />
+          <Row label="Source deductions remitted" value={S.deductionsRemitted} />
+          <Row label="Employer contributions paid" value={S.employer.paid} />
           <Row label={S.difference > 0 ? 'Balance due' : S.difference < 0 ? 'Overpayment' : 'Difference'} value={S.difference} strong />
           <p className="col-span-full pt-1 text-[11.5px] text-muted-foreground">
-            The employer&apos;s own contributions on the summary — the Health Services Fund, CNESST, the workforce skills development fund and labour standards — are not worked out here.
+            The employer contributions are the Employer taxes tab&apos;s, from the same pay runs; their payments clear the oldest owed first.
+            CNESST is not on the RLZ-1.S: it is squared on the CNESST&apos;s own annual statement of wages.
           </p>
         </Card>
       )}
