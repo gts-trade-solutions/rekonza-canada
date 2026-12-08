@@ -67,4 +67,8 @@ Settings → Backups shows the last backup against the recovery point and the da
 
 | Date | Database size | Backup took | Restore and compare took | Result | By |
 |---|---|---|---|---|---|
+| 2026-12-08 | 16.1 MB (production, rekonza_canada) | 2 s (257 KB encrypted, 3 attachments) | 26 s into `rekonza_canada_restore_check` | **PASS**: 1,563 journal lines match the live books | Claude |
+| 2026-12-08 | 21.3 MB (development laptop, usgaap) | 4 s (466 KB encrypted, 28 attachments) | 32 s into `usgaap_restore_check` | **PASS**: 2,445 journal lines match the live books | Claude |
 | *(filled in by each drill)* | | | | | |
+
+On a development copy the database user needs the scratch database once, as root: `CREATE DATABASE <db>_restore_check; GRANT ALL PRIVILEGES ON <db>_restore_check.* TO '<user>'@'127.0.0.1';` (the production server had it already).

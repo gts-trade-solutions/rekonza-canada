@@ -133,15 +133,24 @@ async function crossCompany(a, b) {
 // ── 5. Injection and odd input ───────────────────────────────────────────────
 async function injection(a) {
   const probes = [`' OR '1'='1`, `1; DROP TABLE users; --`, `%' UNION SELECT password_hash FROM users --`, `\\'"\`)(;`, '<script>alert(1)</script>', '../../etc/passwd', '9'.repeat(40), '-1', '{"$gt":""}'];
-  const where = ['/api/invoices', '/api/contacts', '/api/bills', '/api/reports/trial-balance', '/api/audit'];
+  // Reports are one route, named by ?report=.
+  const where = ['/api/invoices', '/api/contacts', '/api/bills', '/api/reports?report=trial-balance', '/api/audit'];
   const params = ['q', 'search', 'status', 'sort', 'from', 'to', 'page', 'limit', 'id', 'branchId'];
+  // What only a server's insides say: MySQL's error codes are capitals (ER_PARSE_ERROR), so not
+  // "inter_" in a page's font class; a stack trace's "at fn (file:line)" begins a line.
+  const leaks = (t) => /sql syntax|stack trace|mysql/i.test(t) || /\bER_[A-Z][A-Z_]+\b/.test(t) || /\n\s+at [\w.<>$]+ \(/.test(t);
   let tries = 0;
   const broke = [];
-  for (const w of where) for (const p of params) for (const v of probes) {
-    tries++;
-    const r = await req(`${w}?${p}=${encodeURIComponent(v)}`, { cookie: a.cookie });
-    if (r.status >= 500) broke.push(`${w}?${p}=${v.slice(0, 20)} → ${r.status}`);
-    if (/sql syntax|ER_|mysql|stack trace|at \w+ \(/i.test(r.text) && r.status >= 400) broke.push(`${w}?${p}: error text leaks internals`);
+  for (const w of where) {
+    // A route that is not there answers every probe with the 404 page, and tests nothing.
+    const plain = await req(w, { cookie: a.cookie });
+    if (plain.status === 404) { broke.push(`${w} is not a route: probing it tests nothing`); continue; }
+    for (const p of params) for (const v of probes) {
+      tries++;
+      const r = await req(`${w}${w.includes('?') ? '&' : '?'}${p}=${encodeURIComponent(v)}`, { cookie: a.cookie });
+      if (r.status >= 500) broke.push(`${w} ${p}=${v.slice(0, 20)} → ${r.status}`);
+      if (r.status >= 400 && leaks(r.text)) broke.push(`${w} ${p}: error text leaks internals`);
+    }
   }
   note(broke.length ? 'FAIL' : 'PASS', 'Input', `${tries} injection and odd-input probes on query strings: no server error, no database error shown`, broke.slice(0, 8).join('; '));
   const form = await req('/api/contacts', { cookie: a.cookie, method: 'POST', body: 'display_name=x&kind=customer', headers: { 'content-type': 'application/x-www-form-urlencoded', origin: BASE } });
