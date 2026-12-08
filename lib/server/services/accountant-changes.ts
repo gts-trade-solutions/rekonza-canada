@@ -227,7 +227,8 @@ export interface RestatementRow { entryId: string; entryNo: number; date: string
 export async function listRestatements(ex: Executor, orgId: number): Promise<RestatementRow[]> {
   const { rows } = await sql<{ id: number; entry_no: number; entry_date: string | Date; total_debit: string; memo: string | null; reversed_on: string | Date | null }>`
     SELECT e.id, e.entry_no, e.entry_date, e.total_debit, e.memo,
-           (SELECT MIN(r.entry_date) FROM journal_entries r WHERE r.org_id = e.org_id AND r.reversal_of_entry_id = e.id) AS reversed_on
+           -- By reversal_of_entry_id alone, so MySQL uses its index (not every entry of the company; reports/statements.ts).
+           (SELECT MIN(r.entry_date) FROM journal_entries r WHERE r.reversal_of_entry_id = e.id) AS reversed_on
       FROM journal_entries e
      WHERE e.org_id = ${orgId} AND e.source_type = 'fx_revaluation' AND e.reversal_of_entry_id IS NULL
        AND NOT EXISTS (SELECT 1 FROM deleted_documents d WHERE d.org_id = e.org_id AND d.doc_type = 'fx_restatement' AND d.doc_id = e.id)

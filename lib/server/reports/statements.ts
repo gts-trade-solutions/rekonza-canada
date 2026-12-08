@@ -543,9 +543,12 @@ export interface LedgerLine {
  * date (an accrual reversed next month) is real movement between the two
  * dates and always shows. Written against `journal_entries`, unaliased.
  */
+// The reversing entry is found by reversal_of_entry_id alone, as in generalLedger: with org_id
+// beside it, stale statistics can send MySQL through every entry of the company for each line.
+// A reversal is always made in the company of the entry it reverses (ledger/posting.ts).
 export const UNDONE_ENTRY = sql`(
-  EXISTS (SELECT 1 FROM journal_entries rv WHERE rv.org_id = journal_entries.org_id
-           AND rv.reversal_of_entry_id = journal_entries.id AND rv.entry_date = journal_entries.entry_date)
+  EXISTS (SELECT 1 FROM journal_entries rv WHERE rv.reversal_of_entry_id = journal_entries.id
+           AND rv.entry_date = journal_entries.entry_date)
   OR EXISTS (SELECT 1 FROM journal_entries og WHERE og.id = journal_entries.reversal_of_entry_id
            AND og.entry_date = journal_entries.entry_date)
 )`;
@@ -642,13 +645,16 @@ export async function generalLedger(
         WHERE l2.entry_id = journal_lines.entry_id AND l2.contact_id IS NOT NULL ORDER BY l2.line_no LIMIT 1))`.as('contact_name'),
       'journal_entries.reversal_of_entry_id',
       sql<number | null>`(SELECT o.entry_no FROM journal_entries o WHERE o.id = journal_entries.reversal_of_entry_id)`.as('reversal_of_no'),
-      // The first entry that reverses this one. MIN, not ORDER BY id LIMIT 1: with the LIMIT, MySQL
-      // walks the primary key in order to skip a sort, through every entry when there is no reversal
-      // (nearly always), once per line: 378 s for a month's receivables in a 100,000-transaction year.
-      // MIN uses the reversal_of_entry_id index (perf-transactions.ts, 2026-12-08).
-      sql<number | null>`(SELECT MIN(r.id) FROM journal_entries r WHERE r.org_id = journal_entries.org_id AND r.reversal_of_entry_id = journal_entries.id)`.as('reversed_by_id'),
-      sql<number | null>`(SELECT r.entry_no FROM journal_entries r WHERE r.id = (SELECT MIN(r2.id) FROM journal_entries r2
-        WHERE r2.org_id = journal_entries.org_id AND r2.reversal_of_entry_id = journal_entries.id))`.as('reversed_by_no'),
+      // The first entry that reverses this one, found by reversal_of_entry_id alone, so the only index
+      // MySQL can use is that column's. Asked once per line, two shapes went quadratic on a busy year
+      // (perf-transactions.ts, 2026-12-08): ORDER BY id LIMIT 1 walked the primary key through every
+      // entry (378 s for a month's receivables at 100,000 transactions); and with org_id beside it,
+      // stale statistics sent MySQL down the (org_id, entry_no) index, through every entry of the
+      // company (97 s at 20,000). The company is checked on the reversing entry's primary key instead.
+      sql<number | null>`(SELECT r.id FROM journal_entries r WHERE r.org_id = journal_entries.org_id
+        AND r.id = (SELECT MIN(r2.id) FROM journal_entries r2 WHERE r2.reversal_of_entry_id = journal_entries.id))`.as('reversed_by_id'),
+      sql<number | null>`(SELECT r.entry_no FROM journal_entries r WHERE r.org_id = journal_entries.org_id
+        AND r.id = (SELECT MIN(r2.id) FROM journal_entries r2 WHERE r2.reversal_of_entry_id = journal_entries.id))`.as('reversed_by_no'),
     ])
     .where('journal_lines.org_id', '=', orgId)
     .where('journal_lines.account_id', '=', accountId)
