@@ -30,6 +30,7 @@ Written for whoever sizes the server and signs off the release.
 |---|---|
 | 100,000 transactions, first full run | **FAIL on one report.** Processing passed: 100,000 in 32.1 min (52 a second, 270,000 ledger lines). Trial balance 2.43 s, P&L 1.84 s, balance sheet 1.75 s, bank ledger 0.05 s. But **a month of the receivables ledger took 377.78 s**. |
 | 100,000 transactions, after the first fix below | **PASS**, but with a plan that later proved fragile: 100,000 in 31.4 min (53 a second). Trial balance 2.07 s, P&L 1.63 s, balance sheet 1.66 s, bank ledger 0.01 s, **receivables ledger 2.11 s**. |
+| 100,000 transactions, with the final fix (43b2e53) | **PASS**: 100,000 in 38.1 min (44 a second; a browser test ran on the same machine for part of it). Trial balance 2.10 s, P&L 1.64 s, balance sheet 1.72 s, bank ledger 0.01 s, **receivables ledger 0.37 s**. |
 | Load test (25 users, 60 s) | **PASS**: 3,928 requests (65.5 a second), 0 errors, p50 22 ms, p95 52 ms, p99 90 ms, max 463 ms. |
 
 ### The receivables ledger: a query that grew with the square of the book
