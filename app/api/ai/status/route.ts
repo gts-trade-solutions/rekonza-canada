@@ -3,7 +3,7 @@ import { route } from '@/lib/server/http';
 import { hasPermission } from '@/lib/rbac';
 import { planByCode } from '@/lib/billing/catalog';
 import { prepareWallet, userSpendSince, walletView } from '@/lib/server/billing/wallet';
-import { activeModel, aiMode, questionCapMc } from '@/lib/server/ai/config';
+import { activeModel, aiModeFor, questionCapMc } from '@/lib/server/ai/config';
 import { detectFlags, suggestedPrompts } from '@/lib/server/ai/insights';
 import { aiSettingsFor } from '@/lib/server/ai/settings';
 import { hiddenAreas } from '@/lib/server/ai/tools';
@@ -52,8 +52,9 @@ export const GET = route(
       consentGiven: !!settings.consentAt,
       isDemo: settings.isDemo,
       canManage: hasPermission(role, 'billing', 'edit') && !settings.isDemo,
-      mode: aiMode(),
-      model: activeModel(),
+      // The stand-in answers on a demo book with no provider (lib/server/ai/config.ts aiModeFor).
+      mode: aiModeFor(settings.isDemo),
+      model: activeModel(settings.isDemo),
       wallet: {
         availableMc: wallet.availableMc,
         totalMc: wallet.totalMc,

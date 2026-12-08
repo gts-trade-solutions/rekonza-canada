@@ -30,7 +30,7 @@ import { holdCredits, settleUsage, walletView } from '../billing/wallet';
 import { runAgent, type AgentEvent, type AgentResult } from './agent';
 import { answerCache, answerKey, booksVersion, cacheStats } from './cache';
 import { NO_USAGE } from './types';
-import { aiMode, creditCostUsd, openAiSettings, questionCapMc } from './config';
+import { aiModeFor, creditCostUsd, openAiSettings, questionCapMc } from './config';
 import { OpenAiProvider } from './openai';
 import type { AiReport } from '../../ai/reports';
 import { chargeFor, priceFor, withReportMarkup, type ModelPrice } from './pricing';
@@ -51,8 +51,8 @@ const MAX_CONVERSATION_MESSAGES = 200;
 const QUESTIONS_PER_MINUTE = 10;
 const IN_FLIGHT_PER_USER = 2;
 
-export function createProvider(): AiProvider | null {
-  switch (aiMode()) {
+export function createProvider(isDemo = false): AiProvider | null {
+  switch (aiModeFor(isDemo)) {
     case 'openai':
       return new OpenAiProvider(openAiSettings()!);
     case 'standin':
@@ -135,7 +135,8 @@ export async function beginQuestion(input: QuestionInput): Promise<BegunQuestion
     );
   }
 
-  const provider = createProvider();
+  // A demo book with no provider is answered by the stand-in (config.ts aiModeFor).
+  const provider = createProvider(settings.isDemo);
   if (!provider) throw new ApiError(503, 'The AI assistant is not set up on this server yet.', 'ai_unconfigured');
 
   // Asking faster than anyone reads is a script, or a stuck key.

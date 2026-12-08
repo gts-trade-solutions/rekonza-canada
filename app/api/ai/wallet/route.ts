@@ -3,7 +3,7 @@ import { route } from '@/lib/server/http';
 import { hasPermission } from '@/lib/rbac';
 import { planByCode } from '@/lib/billing/catalog';
 import { prepareWallet, walletView } from '@/lib/server/billing/wallet';
-import { aiMode } from '@/lib/server/ai/config';
+import { aiModeFor } from '@/lib/server/ai/config';
 import { aiSettingsFor } from '@/lib/server/ai/settings';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -42,7 +42,8 @@ export const GET = route(
 
     return {
       enabled: settings.enabled,
-      mode: aiMode(),
+      // The stand-in answers on a demo book with no provider (lib/server/ai/config.ts aiModeFor).
+      mode: aiModeFor(settings.isDemo),
       isDemo: settings.isDemo,
       canManage: hasPermission(role, 'billing', 'edit') && !settings.isDemo,
       availableMc: wallet.availableMc,

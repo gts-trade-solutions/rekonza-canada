@@ -492,3 +492,27 @@ test('the OpenAPI document describes the routes, with the invoice body rendered 
   assert.ok(inv.required?.includes('customerId'));
   for (const p of ['/api/contacts', '/api/bills', '/api/payments', '/api/reports', '/api/purchase-requisitions', '/api/npo', '/api/fintrac', '/api/marketplace-settlements', '/api/openapi']) assert.ok(doc.paths[p], p);
 });
+
+// ── The AI assistant on a demo book (lib/server/ai/config.ts) ────────────────
+
+test('with no AI provider in production, the stand-in answers on a demo book and a real company is told it is not set up', async () => {
+  const { aiMode, aiModeFor, activeModel } = await import('../../lib/server/ai/config');
+  const saved = { env: process.env.APP_ENV, key: process.env.OPENAI_API_KEY, standin: process.env.AI_STANDIN };
+  try {
+    process.env.APP_ENV = 'production';
+    delete process.env.OPENAI_API_KEY;
+    delete process.env.AI_STANDIN;
+    assert.equal(aiMode(), 'unconfigured');
+    assert.equal(aiModeFor(true), 'standin', 'a demo book');
+    assert.equal(aiModeFor(false), 'unconfigured', 'a real company');
+    assert.equal(activeModel(true), 'stand-in');
+    assert.equal(activeModel(false), 'none');
+    process.env.OPENAI_API_KEY = 'sk-test';
+    assert.equal(aiModeFor(true), 'openai', 'with a provider, everyone gets it');
+    assert.equal(aiModeFor(false), 'openai');
+  } finally {
+    for (const [k, v] of [['APP_ENV', saved.env], ['OPENAI_API_KEY', saved.key], ['AI_STANDIN', saved.standin]] as const) {
+      if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    }
+  }
+});

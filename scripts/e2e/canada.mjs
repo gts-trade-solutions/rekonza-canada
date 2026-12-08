@@ -129,8 +129,9 @@ try {
   await shot('ca-05-gst-hst-return-q3');
   await pick('2026-10-01', '2026-12-31');
   // Q4 by hand: GST 62.25 (QC) + HST 344.40 (NS) + 209.30 (ON) + GST 90.00 (BC) − GST 8.00 on the credit note = 697.95,
-  // and HST 780.00 on the $6,000 service plan (seed-canada-leases.ts) = 1,477.95.
-  check('Q4 line 103, with the credit note taken back: $1,477.95', /\$1,477\.95/.test(await line('line103')), await line('line103'));
+  // HST 780.00 on the $6,000 service plan (seed-canada-leases.ts) = 1,477.95, and GST 32.25 on the three PartsHub
+  // marketplace orders of 1–4 December (12.00 + 4.25 + 16.00; the marketplace collects BC's PST, seed-canada-showcase.ts) = 1,510.20.
+  check('Q4 line 103, with the credit note taken back: $1,510.20', /\$1,510\.20/.test(await line('line103')), await line('line103'));
   await page.getByRole('tab', { name: /QST return/ }).click();
   await idle(600);
   // QST: 124.19 on the October Laval invoice less 15.96 on the returned caliper = 108.23.

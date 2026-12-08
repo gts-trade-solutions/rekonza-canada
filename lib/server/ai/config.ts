@@ -15,6 +15,11 @@ import 'server-only';
 //                 be developed and tested without spending anything.
 //   unconfigured  No key in production. The assistant says it is not set up,
 //                 rather than letting a stand-in answer a real customer.
+//
+// A demo book is nobody's real books (organizations.is_demo, set only by the
+// seed scripts): there, with no key, the stand-in answers even in production,
+// so a visitor sees the assistant at work (aiModeFor). A real company still
+// gets "not set up".
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { TRIAL_CREDITS } from '../../billing/catalog';
@@ -30,6 +35,12 @@ export function aiMode(): AiMode {
   if (process.env.OPENAI_API_KEY?.trim()) return 'openai';
   if (!isProduction() || process.env.AI_STANDIN === '1') return 'standin';
   return 'unconfigured';
+}
+
+/** The mode for one company: the stand-in answers on a demo book that has no provider. */
+export function aiModeFor(isDemo: boolean): AiMode {
+  const mode = aiMode();
+  return mode === 'unconfigured' && isDemo ? 'standin' : mode;
 }
 
 export interface OpenAiSettings {
@@ -56,8 +67,8 @@ export function openAiSettings(): OpenAiSettings | null {
 }
 
 /** The model a question will be answered by, as shown to people. */
-export function activeModel(): string {
-  const mode = aiMode();
+export function activeModel(isDemo = false): string {
+  const mode = aiModeFor(isDemo);
   if (mode === 'openai') return openAiSettings()!.model;
   return mode === 'standin' ? 'stand-in' : 'none';
 }
