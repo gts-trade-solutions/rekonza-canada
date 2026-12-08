@@ -47,8 +47,12 @@ const totals = (rows: BranchColumnRow[], ids: string[]): Record<string, Paise> =
 export async function statementsByBranch(ex: Executor, orgId: number, from: string, to: string, basis: ReportBasis = 'accrual'): Promise<BranchColumns> {
   const branches = await ex.selectFrom('branches').select(['id', 'name']).where('org_id', '=', orgId).where('is_active', '=', 1).orderBy('is_primary', 'desc').orderBy('name').execute();
   const ids = branches.map((b) => String(b.id));
-  const pls = await Promise.all(branches.map(async (b) => ({ id: String(b.id), pl: await profitAndLoss(ex, orgId, from, to, b.id, basis) })));
-  const bss = await Promise.all(branches.map(async (b) => ({ id: String(b.id), bs: await balanceSheet(ex, orgId, to, b.id, basis) })));
+  // Every branch's profit and loss and balance sheet at once, not the one round after the other:
+  // on a busy year each statement takes a second or two (docs/performance.md).
+  const [pls, bss] = await Promise.all([
+    Promise.all(branches.map(async (b) => ({ id: String(b.id), pl: await profitAndLoss(ex, orgId, from, to, b.id, basis) }))),
+    Promise.all(branches.map(async (b) => ({ id: String(b.id), bs: await balanceSheet(ex, orgId, to, b.id, basis) }))),
+  ]);
   const income = merge(pls.map((x) => ({ id: x.id, rows: x.pl.incomeRows })));
   const expense = merge(pls.map((x) => ({ id: x.id, rows: x.pl.expenseRows })));
   const totalIncome = totals(income, ids);

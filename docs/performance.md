@@ -43,7 +43,26 @@ The full run of 3 December would have found the first problem; it had been stopp
 
 ### Every report on a 20,000-transaction book (2026-12-08)
 
-All 51 reports of `/api/reports` and the busy endpoints (dashboard, invoice, bill, payment and contact lists, search, sales tax, journal, cash book and forecast, audit trail, checks, period close, year-end, collections) were timed through the API against a 20,000-transaction company built by `perf-transactions.ts`. **None took a second; no server errors.** The slowest: statements by branch 0.72 s, the receivables ledger for the whole year 0.59 s, the dashboard 0.52 s, then the statements at 0.25–0.46 s. They grow with the book: the trial balance took 0.25 s here and 2.07 s at 100,000 transactions. Statements by branch and the dashboard work out several statements at once, so on a 100,000-transaction year they will be near or over 3 s. Time them on the production-sized server before go-live.
+All 51 reports of `/api/reports` and the busy endpoints (dashboard, invoice, bill, payment and contact lists, search, sales tax, journal, cash book and forecast, audit trail, checks, period close, year-end, collections) were timed through the API against a 20,000-transaction company built by `perf-transactions.ts`. **None took a second; no server errors.** The slowest: statements by branch 0.72 s, the receivables ledger for the whole year 0.59 s, the dashboard 0.52 s, then the statements at 0.25–0.46 s. They grow with the book: the trial balance took 0.25 s here and 2.07 s at 100,000 transactions. Statements by branch and the dashboard work out several statements at once, so on a 100,000-transaction year they will be near or over 3 s.
+
+### Every report on a 100,000-transaction book, and faster statements (2026-12-08)
+
+The same sweep on a 100,000-transaction company (270,000 ledger lines) found **statements by branch at 4.86 s and the dashboard at 4.35 s**, over the target, and 18 more calls between 1 and 3 s, nearly all built on the statements. No server errors.
+
+The statements share one query: every account's debits and credits to a date. It summed the lines inside the join to the accounts, grouped by all five account columns, so MySQL kept a temporary table keyed by each account's name and updated it once for every line; and for each line it read the row itself for the amounts, since the (org_id, account_id, entry_date) index did not carry them. Now the lines are summed by account first (narrow, and in index order), then the accounts are joined to the sums; and migration 173 replaces that index with one that also carries debit and credit, so the sums come from the index alone. On the trial balance query: 1.72 s as it was, 0.74 s with the new shape, 0.36 s with the index too. Statements by branch also runs each branch's profit and loss and balance sheet together rather than one round after the other.
+
+The new query was checked against the old: **268 trial balances**, every company in the development database (the 100,000 book among them) as a whole and branch by branch, at four dates, **identical**.
+
+| Through the API, 100,000 transactions | Before | After |
+|---|---|---|
+| Trial balance | 1.67 s | **0.28 s** |
+| Profit and loss | 1.65 s | **0.28 s** |
+| Balance sheet | 1.76 s | **0.27 s** |
+| Statements by branch | 4.86 s | **1.41 s** |
+| Dashboard (first open after a change; kept until the books change) | 4.35 s | **2.17 s** |
+| Calls over 1 s / over 3 s, of 82 | 20 / 2 | **7 / 0** |
+
+The slowest now: the receivables ledger for a whole year (60,000 lines) 2.42 s, the dashboard 2.17 s, statements by branch 1.41 s (each line's branch is on its entry), the cash flow statement 1.39 s, the customer list with balances 1.35 s. Time them again on the production-sized server before go-live.
 
 ### A lesson from the first attempt
 

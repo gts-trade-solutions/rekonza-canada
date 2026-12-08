@@ -97,23 +97,25 @@ async function balances(
       };
     });
   }
-  const branchFilter = opts.branchId
-    ? sql`AND e.branch_id = ${opts.branchId}`
-    : sql``;
-
+  // The lines are summed by account first, then the accounts joined to the sums. Summing in the
+  // join, grouped by every account column, kept a temporary table keyed by the account's name
+  // and updated it once per line: 1.72 s for a 100,000-transaction year's trial balance, against
+  // 0.74 s this way, and 0.36 s with the (org_id, account_id, entry_date, debit, credit) index
+  // of migration 173, which answers it from the index alone (docs/performance.md).
+  // With a branch, only accounts with lines in it come back, as before; without, every account.
   const { rows } = await sql<RawBalance>`
     SELECT a.id, a.code, a.name, a.type, a.subtype,
-           COALESCE(SUM(jl.debit), 0)  AS dr,
-           COALESCE(SUM(jl.credit), 0) AS cr
+           COALESCE(x.dr, 0) AS dr,
+           COALESCE(x.cr, 0) AS cr
       FROM accounts a
-      LEFT JOIN journal_lines jl
-        -- The book first, so the (org_id, account_id, entry_date) index serves it.
-        ON jl.org_id = a.org_id
-       AND jl.account_id = a.id
-       AND jl.entry_date BETWEEN ${from} AND ${opts.to}
-      ${opts.branchId ? sql`LEFT JOIN journal_entries e ON e.id = jl.entry_id` : sql``}
-     WHERE a.org_id = ${orgId} ${branchFilter}
-     GROUP BY a.id, a.code, a.name, a.type, a.subtype
+      ${opts.branchId ? sql`JOIN` : sql`LEFT JOIN`} (
+        SELECT jl.account_id, SUM(jl.debit) AS dr, SUM(jl.credit) AS cr
+          FROM journal_lines jl
+          ${opts.branchId ? sql`JOIN journal_entries e ON e.id = jl.entry_id AND e.branch_id = ${opts.branchId}` : sql``}
+         WHERE jl.org_id = ${orgId} AND jl.entry_date BETWEEN ${from} AND ${opts.to}
+         GROUP BY jl.account_id
+      ) x ON x.account_id = a.id
+     WHERE a.org_id = ${orgId}
      ORDER BY a.code
   `.execute(ex);
 
