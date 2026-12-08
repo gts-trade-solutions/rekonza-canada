@@ -642,8 +642,13 @@ export async function generalLedger(
         WHERE l2.entry_id = journal_lines.entry_id AND l2.contact_id IS NOT NULL ORDER BY l2.line_no LIMIT 1))`.as('contact_name'),
       'journal_entries.reversal_of_entry_id',
       sql<number | null>`(SELECT o.entry_no FROM journal_entries o WHERE o.id = journal_entries.reversal_of_entry_id)`.as('reversal_of_no'),
-      sql<number | null>`(SELECT r.id FROM journal_entries r WHERE r.org_id = journal_entries.org_id AND r.reversal_of_entry_id = journal_entries.id ORDER BY r.id LIMIT 1)`.as('reversed_by_id'),
-      sql<number | null>`(SELECT r.entry_no FROM journal_entries r WHERE r.org_id = journal_entries.org_id AND r.reversal_of_entry_id = journal_entries.id ORDER BY r.id LIMIT 1)`.as('reversed_by_no'),
+      // The first entry that reverses this one. MIN, not ORDER BY id LIMIT 1: with the LIMIT, MySQL
+      // walks the primary key in order to skip a sort, through every entry when there is no reversal
+      // (nearly always), once per line: 378 s for a month's receivables in a 100,000-transaction year.
+      // MIN uses the reversal_of_entry_id index (perf-transactions.ts, 2026-12-08).
+      sql<number | null>`(SELECT MIN(r.id) FROM journal_entries r WHERE r.org_id = journal_entries.org_id AND r.reversal_of_entry_id = journal_entries.id)`.as('reversed_by_id'),
+      sql<number | null>`(SELECT r.entry_no FROM journal_entries r WHERE r.id = (SELECT MIN(r2.id) FROM journal_entries r2
+        WHERE r2.org_id = journal_entries.org_id AND r2.reversal_of_entry_id = journal_entries.id))`.as('reversed_by_no'),
     ])
     .where('journal_lines.org_id', '=', orgId)
     .where('journal_lines.account_id', '=', accountId)
