@@ -29,6 +29,7 @@ import { Money } from '@/components/shared/money';
 import { EmptyState } from '@/components/shared/empty-state';
 import { AsyncPage, LoadingRows, Refreshing } from '@/components/shared/async-state';
 import { usePermission } from '@/lib/store/hooks';
+import { useAppStore } from '@/lib/store';
 import { ALL_TIME, type RangeValue } from '@/lib/date-range';
 import { formatINRCompact } from '@/lib/money';
 import { payments as paymentApi, type PaymentListItem, type PaymentListResponse } from '@/lib/api/client';
@@ -298,6 +299,8 @@ function ReceivedMenu({ sort, onSort, onRefresh, onExportView }: {
   const router = useRouter();
   const canImport = usePermission('sales', 'create');
   const canExport = usePermission('sales', 'export');
+  // Online payments are Razorpay links, in rupees: none for a Canadian company.
+  const canadian = useAppStore((st) => st.org?.country) === 'CA';
   const imports = useMemo(() => [
     { slug: 'payments-received', label: 'Import Payments' },
     { slug: 'retainer-payments', label: 'Import Retainer Payments' },
@@ -343,7 +346,7 @@ function ReceivedMenu({ sort, onSort, onRefresh, onExportView }: {
         )}
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={() => router.push('/settings?tab=custom-fields')}>Manage Custom Fields</DropdownMenuItem>
-        <DropdownMenuItem onClick={() => router.push('/sales/payments/online')} data-slot="online-payments">Online Payments</DropdownMenuItem>
+        {!canadian && <DropdownMenuItem onClick={() => router.push('/sales/payments/online')} data-slot="online-payments">Online Payments</DropdownMenuItem>}
         <DropdownMenuItem onClick={() => resetColumnWidths()}>Reset Column Width</DropdownMenuItem>
         <DropdownMenuItem onClick={onRefresh}><RefreshCw className="mr-2 size-4 text-primary" /> Refresh List</DropdownMenuItem>
       </DropdownMenuContent>

@@ -57,4 +57,28 @@ test('payment link: asks for what is owed; a signed webhook records the receipt 
   }
 });
 
+test('payment link: a company keeping its books in dollars cannot connect Razorpay, which asks for rupees', async () => {
+  const rollback = Symbol('rollback');
+  const savedKey = process.env.INTEGRATION_KEY;
+  process.env.INTEGRATION_KEY = randomBytes(32).toString('hex');
+  try {
+    await db.transaction().execute(async (trx) => {
+      const orgId = Number((await trx.insertInto('organizations').values({ name: 'Maple Co', country: 'CA', base_currency: 'CAD' } as never).executeTakeFirstOrThrow()).insertId);
+      await installChartOfAccounts(trx, orgId);
+      const acc = await accountIds(trx, orgId);
+      const bank = Number((await trx.insertInto('bank_accounts').values({ org_id: orgId, kind: 'bank', name: 'Chequing', ledger_account_id: acc[CODE.BANK_DEFAULT], opening_balance: '0.0000' }).executeTakeFirstOrThrow()).insertId);
+      await assert.rejects(
+        saveGateway(trx, orgId, { keyId: 'rzp_test_abc123', keySecret: 'secret_0123456789', webhookSecret: 'whsec_123', depositBankAccountId: bank }),
+        /in rupees, and this company keeps its books in CAD/,
+      );
+      assert.equal((await trx.selectFrom('payment_gateways').select('org_id').where('org_id', '=', orgId).execute()).length, 0, 'nothing is stored');
+      throw rollback;
+    });
+  } catch (err) {
+    if (err !== rollback) throw err;
+  } finally {
+    if (savedKey === undefined) delete process.env.INTEGRATION_KEY; else process.env.INTEGRATION_KEY = savedKey;
+  }
+});
+
 test.after(() => db.destroy());

@@ -145,6 +145,26 @@ try {
   await go('/settings/import');
   check('the import screen says what its columns take in Canada', await page.locator('[data-slot=import-ca-note]').count() > 0);
 
+  // ── Settings → Integrations ───────────────────────────────────────────────
+  await go('/settings?tab=integrations');
+  const integ = await bodyText();
+  check('Integrations lists what a Canadian company exchanges by file', await page.locator('[data-slot=ca-connection]').count() === 5
+    && /Bank statements/.test(integ) && /Pre-authorized debits/.test(integ) && /T5018 and NR4/.test(integ));
+  check('and what is not connected for Canada: bank feeds, online payments, filing from the app, RL-1 XML',
+    /Daily transaction sync straight from your Canadian banks/.test(integ) && /No Canadian payment gateway/.test(integ) && /Filing returns from the app/.test(integ) && /RL-1 XML for Revenu Québec/.test(integ));
+  check('not India\'s GST portals, GSTIN checks, Razorpay or Account Aggregator',
+    !/e-invoice portal|E-way bills|GST returns \(GSTN\)|fails its checksum|Online payments \(Razorpay\)|Account Aggregator|RBI/.test(integ),
+    (integ.match(/e-invoice portal|E-way bills|GSTN|checksum|Razorpay|Account Aggregator|RBI/g) ?? []).slice(0, 5).join(' | '));
+  await shot('cae-07-integrations');
+  // A bank account that does not exist, so nothing could be stored even if the refusal were missing.
+  const seen = errors.length;
+  const rzp = await api('POST', '/api/payment-links', { action: 'connect', keyId: 'rzp_test_e2echeck', keySecret: 'secret_0123456789', webhookSecret: 'whsec_123', depositBankAccountId: '0' });
+  // The browser logs the refusal's 400 as a console error: it is the one this check asks for.
+  for (let i = errors.length - 1; i >= seen; i--) if (/status of 400/.test(errors[i])) errors.splice(i, 1);
+  check('Razorpay, in rupees, refuses a company keeping its books in CAD', rzp.status === 400 && /in rupees/.test(rzp.json?.error ?? ''), `${rzp.status} ${rzp.json?.error ?? ''}`);
+  await go('/sales/payments/online');
+  check('Online Payments tells a Canadian company there is no gateway for dollars, and points to PAD', await page.locator('[data-slot=online-pad]').count() > 0);
+
   // ── A quote from a shared link, opened by someone not signed in ──────────
   const qc = (masters?.contacts ?? []).find((c) => c.stateCode === 'QC' && (c.kind === 'customer' || c.kind === 'both'));
   const item = (masters?.items ?? []).find((i) => i.kind === 'goods' && (i.taxPref ?? 'taxable') === 'taxable');

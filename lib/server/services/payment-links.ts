@@ -23,6 +23,11 @@ interface Secrets { keySecret: string; webhookSecret: string }
 const aad = (orgId: number) => `payment_gateways:${orgId}`;
 
 export async function saveGateway(trx: Trx, orgId: number, input: { keyId: string; keySecret: string; webhookSecret: string; depositBankAccountId: number }) {
+  // Links ask for rupees (createPaymentLink refuses any other currency), so a
+  // company keeping its books in dollars, as a Canadian one does, could store
+  // the keys and never make a link. Say so now instead.
+  const org = await trx.selectFrom('organizations').select('base_currency').where('id', '=', orgId).executeTakeFirst();
+  if ((org?.base_currency ?? 'INR') !== 'INR') throw badRequest(`Razorpay payment links are in rupees, and this company keeps its books in ${org?.base_currency}. No gateway for other currencies is wired up yet.`);
   if (!encryptionAvailable()) throw conflict('INTEGRATION_KEY is not set on the server, so the Razorpay secret cannot be stored safely. Set it first.');
   if (!/^rzp_(test|live)_[A-Za-z0-9]+$/.test(input.keyId.trim())) throw badRequest('A Razorpay key id starts rzp_live_ or rzp_test_.');
   if (input.keySecret.trim().length < 10 || input.webhookSecret.trim().length < 6) throw badRequest('Give the key secret and the webhook secret from the Razorpay dashboard.');

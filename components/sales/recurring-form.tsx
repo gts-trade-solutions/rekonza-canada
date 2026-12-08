@@ -389,11 +389,12 @@ export function RecurringForm({ editing }: { editing?: RecurringProfileDetail })
           Send each invoice to the customer when it is created</label>
         <label className="flex items-center gap-2"><Checkbox checked={autoRun} onCheckedChange={(v) => setAutoRun(v === true)} />
           Create each invoice on its date by itself (otherwise press Create Invoice)</label>
-        <label className="flex items-center gap-2" data-slot="recurring-payment-options">
+        {/* Razorpay links ask for rupees, so a Canadian company is not offered them. */}
+        {!canadian && <label className="flex items-center gap-2" data-slot="recurring-payment-options">
           <Checkbox checked={paymentLink} disabled={!gateway.data?.connected} onCheckedChange={(v) => setPaymentLink(v === true)} data-slot="recurring-payment-link" />
           <span><span className="text-muted-foreground">Associate Payment Options : </span>add an online payment link (Razorpay) to each invoice
             {!gateway.data?.connected && <span className="text-muted-foreground"> — connect online payments in <a href="/settings?tab=integrations" className="text-link hover:underline">Settings → Integrations</a> first</span>}</span>
-        </label>
+        </label>}
       </div>
     </DocumentForm>
   );

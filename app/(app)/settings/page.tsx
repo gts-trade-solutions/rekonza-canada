@@ -47,6 +47,7 @@ import { CompanyRegistration, DivisionsCard } from '@/components/settings/compan
 import { DeveloperPanel } from '@/components/settings/developer-panel';
 import { StatutoryPanel } from '@/components/settings/statutory-panel';
 import { CanadaTaxPanel } from '@/components/settings/canada-tax-panel';
+import { CanadaConnections } from '@/components/settings/canada-connections';
 import { VoucherTypesPanel } from '@/components/settings/voucher-types-panel';
 import { api } from '@/lib/api/client';
 import { useApi, useApiAction } from '@/lib/api/use-api';
@@ -89,6 +90,12 @@ const ROLE_MATRIX = [
   { role: 'Viewer', scope: 'Read-only across the app. For auditors and stakeholders.' },
 ];
 
+const EMAIL_DELIVERY = {
+  name: 'Email delivery',
+  desc: 'Sending invoices and payment reminders.',
+  why: 'Built, and switched on by the server: add SMTP_HOST, SMTP_USER, SMTP_PASSWORD and MAIL_FROM to its environment. Invoices and statements then have Email now, and email reminders go out on their own.',
+};
+
 /**
  * Things the screens exist for but the backend does not do yet. Listed plainly
  * rather than shown as switches that quietly save nothing — a settings page
@@ -100,15 +107,36 @@ const NOT_BUILT = [
     desc: 'Daily transaction sync straight from your banks.',
     why: 'Pulling from the AA framework needs a Financial Information User licence, which means being regulated by the RBI, SEBI, IRDAI or PFRDA. Statement upload is the honest route until a licensed partner is in place.',
   },
-  {
-    name: 'Email delivery',
-    desc: 'Sending invoices and payment reminders.',
-    why: 'Built, and switched on by the server: add SMTP_HOST, SMTP_USER, SMTP_PASSWORD and MAIL_FROM to its environment. Invoices and statements then have Email now, and email reminders go out on their own.',
-  },
+  EMAIL_DELIVERY,
   {
     name: 'Payment links',
     desc: 'A pay-now button on the invoice, with the receipt recorded when it is paid.',
     why: 'Built: connect your own Razorpay account above (Online payments). Other gateways are not wired up yet.',
+  },
+];
+
+/** The same list for a Canadian company: its banks, its gateways, its tax authorities. */
+const NOT_BUILT_CA = [
+  {
+    name: 'Bank feeds',
+    desc: 'Daily transaction sync straight from your Canadian banks.',
+    why: 'Software gets a bank’s transactions through an agreement with the bank or with a data aggregator, and there is none yet. Import the statement file your bank gives you, or forward it by email to the account’s statement address (Banking → Import statements).',
+  },
+  EMAIL_DELIVERY,
+  {
+    name: 'Online payments on invoices',
+    desc: 'A pay-now button on the invoice, with the receipt recorded when it is paid.',
+    why: 'No Canadian payment gateway is wired up yet. The Razorpay connection asks for rupees, so it is not offered here. Record the payment when it arrives, or collect it by pre-authorized debit (Sales → Pre-authorized debits).',
+  },
+  {
+    name: 'Filing returns from the app',
+    desc: 'Sending the GST/HST return, the T2 or the QST return straight to the CRA or Revenu Québec.',
+    why: 'Sending a return from software needs that software certified by the CRA or Revenu Québec, and this app is not. The figures are worked out under Tax Returns and the GST/HST Return; key them into the CRA’s My Business Account, Revenu Québec’s My Account, or certified software. The T4, T5018, NR4 and ROE files above are different: they are uploaded as they are.',
+  },
+  {
+    name: 'RL-1 XML for Revenu Québec',
+    desc: 'The RL-1 slips and RLZ-1.S summary as one file for Revenu Québec.',
+    why: 'Revenu Québec accepts the file only from software it has certified and given an authorization number. The slips and summary are worked out on Payroll → RL-1 slips, to be keyed into its online service.',
   },
 ];
 
@@ -622,9 +650,15 @@ function SettingsPage() {
               {/* The GST portals now have a real connection flow, so they are
                   no longer in the "not built" list below — the credentials a
                   customer creates on the portal are stored here. */}
-              <IntegrationsPanel canEdit={canEdit} />
-              <GstnConnections canEdit={canEdit} />
-              <PaymentsPanel canEdit={canEdit} />
+              {/* India's portals and Razorpay (rupees) mean nothing to a
+                  company with a business number and dollar books. */}
+              {canadian ? <CanadaConnections /> : (
+                <>
+                  <IntegrationsPanel canEdit={canEdit} />
+                  <GstnConnections canEdit={canEdit} />
+                  <PaymentsPanel canEdit={canEdit} />
+                </>
+              )}
 
               <div className="pt-4">
                 <h3 className="text-sm font-semibold">Still not connected</h3>
@@ -635,7 +669,7 @@ function SettingsPage() {
                 </p>
               </div>
 
-              {NOT_BUILT.map((i) => (
+              {(canadian ? NOT_BUILT_CA : NOT_BUILT).map((i) => (
                 <Card key={i.name} className="flex flex-wrap items-start gap-3 p-4">
                   <div className="rounded-lg bg-muted p-2">
                     <Plug className="size-4 text-muted-foreground" />

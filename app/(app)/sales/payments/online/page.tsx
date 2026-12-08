@@ -18,6 +18,7 @@ import { AsyncPage, LoadingRows } from '@/components/shared/async-state';
 import { api } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
 import { usePermission } from '@/lib/store/hooks';
+import { useAppStore } from '@/lib/store';
 import { DeleteDocumentDialog } from '@/components/shared/document-menu';
 import { DeleteConfirmDialog, RowActions } from '@/components/shared/row-actions';
 
@@ -35,6 +36,8 @@ export default function OnlinePaymentsPage() {
   const router = useRouter();
   const canEdit = usePermission('sales', 'edit');
   const canDelete = usePermission('sales', 'void');
+  // Payment links are Razorpay's, in rupees: a Canadian company has no gateway to set up here.
+  const canadian = useAppStore((st) => st.org?.country) === 'CA';
   // A paid link's money is a payment received: Edit and Delete change that payment. A link
   // still waiting is cancelled at Razorpay by Delete; a cancelled or expired one is removed.
   const [deletingLink, setDeletingLink] = useState<OnlineLink | null>(null);
@@ -75,7 +78,11 @@ export default function OnlinePaymentsPage() {
       <DeleteDocumentDialog kind="payment-received" id={deletingPayment?.paymentId ?? ''} number={deletingPayment?.paymentNumber ?? ''}
         open={!!deletingPayment} onOpenChange={(v) => { if (!v) setDeletingPayment(null); }} onDeleted={() => void state.refetch()} />
       <AsyncPage state={state} loading={<LoadingRows rows={6} />}>
-        {(d) => !d.connected && d.links.length === 0 ? (
+        {(d) => canadian && d.links.length === 0 ? (
+          <EmptyState icon={CreditCard} title="No online payments for a Canadian company yet"
+            description="The payment links here are Razorpay's, which asks for rupees, and no gateway for Canadian dollars is wired up yet. Record a payment when it arrives, or collect it by pre-authorized debit."
+            action={<Button asChild variant="outline"><Link href="/sales/pad" data-slot="online-pad">Pre-authorized debits</Link></Button>} />
+        ) : !d.connected && d.links.length === 0 ? (
           <EmptyState icon={CreditCard} title="Collect payments online"
             description="Connect a payment gateway and every invoice you send can carry a link your customer pays from; the payment records itself here."
             action={<Button asChild><Link href="/settings?tab=integrations" data-slot="online-connect">Set up Payment Gateway</Link></Button>} />
