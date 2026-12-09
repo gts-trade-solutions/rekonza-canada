@@ -21,8 +21,9 @@ import { DataTable, type Column } from '@/components/shared/data-table';
 import { Money } from '@/components/shared/money';
 import { api, ApiError } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
-import { EXCEPTION_KINDS, type ExceptionKind, type ExceptionSeverity, type ExceptionStatus } from '@/lib/exceptions';
+import { EXCEPTION_KINDS, exceptionKindsFor, type ExceptionKind, type ExceptionSeverity, type ExceptionStatus } from '@/lib/exceptions';
 import { cn } from '@/lib/utils';
+import { useAppStore } from '@/lib/store';
 
 interface Row {
   id: string; kind: ExceptionKind; area: string; label: string; title: string; detail: string | null;
@@ -49,6 +50,7 @@ const day = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('en-
 const at = (iso: string) => new Date(iso).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
 
 export default function ExceptionsPage() {
+  const country = useAppStore((s) => s.org?.country);
   const [view, setView] = useState<'active' | 'mine' | 'closed'>('active');
   const [kind, setKind] = useState('');
   const [openId, setOpenId] = useState<string | null>(null);
@@ -131,7 +133,7 @@ export default function ExceptionsPage() {
             <div className="flex flex-wrap items-center gap-2">
               <select className="h-8 rounded-md border bg-background px-2 text-sm" value={kind} onChange={(e) => setKind(e.target.value)} aria-label="Kind">
                 <option value="">Every kind</option>
-                {Object.entries(EXCEPTION_KINDS).map(([k, v]) => <option key={k} value={k}>{v.area}: {v.label}</option>)}
+                {exceptionKindsFor(country).map(([k, v]) => <option key={k} value={k}>{v.area}: {v.label}</option>)}
               </select>
             </div>
             <DataTable

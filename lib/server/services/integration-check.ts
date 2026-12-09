@@ -39,6 +39,7 @@ import { CODE, accountIds } from '../ledger/chart-of-accounts';
 import { stockPosition } from '../reports/stock';
 import { inventoryInLedger } from '../reports/statements';
 import { getPolicies } from './org-settings';
+import { taxProfile } from './tax-profile';
 
 const p = toPaiseFromSql;
 const ymd = (v: unknown) => (v ? String(v instanceof Date ? v.toISOString() : v).slice(0, 10) : null);
@@ -54,6 +55,8 @@ export interface RunCheck {
   kind: 'run' | 'import'; id: string; month: string; status: string; label: string; employees: number;
   components: { label: string; amountPaise: Paise }[];
   lines: CheckLine[]; entryIds: string[]; ok: boolean;
+  /** Where the run itself opens, when not India's /payroll/runs/:id. */
+  href?: string;
 }
 /**
  * A document dated after the check's To date: on neither side of the
@@ -231,7 +234,126 @@ export async function payrollVsLedger(ex: Executor, orgId: number, from: string,
   for (const x of laterSal) timing.push({ kind: 'salary_payment', label: `Salaries for ${x.month} paid`, date: ymd(x.paid_on)!, amountPaise: p(x.v), href: '/payroll/runs' });
   timing.sort((a, b) => a.date.localeCompare(b.date));
   const ok = runChecks.every((r) => r.ok) && liabilities.every((l) => l.ok);
-  return { runs: runChecks, liabilities, ok, postedThrough: lastDay(postedThrough), timing };
+  return { runs: runChecks, liabilities, ok, postedThrough: lastDay(postedThrough), timing, canadian: false as boolean };
+}
+
+/**
+ * A Canadian company's payroll against the ledger (migration 141). Its pay
+ * runs post on their pay date to the same liability accounts India's use,
+ * each holding Canada's own deduction: 2320 CPP/QPP, 2330 EI, 2340 QPIP and
+ * 2300 the income tax held back. Remittances to the CRA and Revenu Québec
+ * settle them, and the run's payment settles net pay. A run is dated by its
+ * pay day on both sides, so nothing is left to timing but what is paid after
+ * the To date.
+ */
+async function caPayrollVsLedger(ex: Executor, orgId: number, from: string, to: string) {
+  const acc = await accountIds(ex, orgId);
+  const id = (code: string) => (acc[code] ? String(acc[code]) : null);
+  const totals = (k: string) => sql<string>`COALESCE(SUM(${sql.ref(k)}), 0)`;
+  const runs = await ex.selectFrom('ca_pay_runs').select(['id', 'pay_date', 'period_start', 'period_end', 'status'])
+    .where('org_id', '=', orgId).where('status', 'in', ['posted', 'paid']).where('pay_date', '>=', from).where('pay_date', '<=', to)
+    .orderBy('pay_date').orderBy('id').execute();
+  const runLines = runs.length
+    ? await ex.selectFrom('ca_pay_lines').select(['run_id', sql<string>`COUNT(*)`.as('n'),
+      ...(['gross', 'cpp', 'cpp2', 'employer_cpp', 'employer_cpp2', 'ei', 'employer_ei', 'qpip', 'employer_qpip', 'federal_tax', 'provincial_tax', 'net_pay'] as const)
+        .map((k) => totals(k).as(k))])
+      .where('run_id', 'in', runs.map((r) => r.id)).groupBy('run_id').execute()
+    : [];
+  const runGl = await movementBySource(ex, orgId, 'payroll', runs.map((r) => r.id));
+  const gl = (sourceId: number, code: string, credit = false) => {
+    const v = runGl.filter((r) => Number(r.source_id) === sourceId && r.code === code).reduce((t, r) => t + p(r.net), 0);
+    return credit ? -v : v;
+  };
+  const line = (label: string, code: string, register: Paise, ledger: Paise): CheckLine => ({ label, code, accountId: id(code), registerPaise: register, ledgerPaise: ledger, differencePaise: ledger - register });
+  const runChecks: RunCheck[] = [];
+  for (const r of runs) {
+    const t = runLines.find((x) => x.run_id === r.id) as Record<string, string> | undefined;
+    const v = (k: string) => p(t?.[k] ?? '0');
+    const lines = [
+      line('Salaries & Wages (gross pay)', CODE.SALARIES, v('gross'), gl(r.id, CODE.SALARIES)),
+      line('Employer CPP/QPP, EI and QPIP', CODE.EMPLOYER_CONTRIBUTIONS, v('employer_cpp') + v('employer_cpp2') + v('employer_ei') + v('employer_qpip'), gl(r.id, CODE.EMPLOYER_CONTRIBUTIONS)),
+      line('CPP/QPP Payable', CODE.PF_PAYABLE, v('cpp') + v('cpp2') + v('employer_cpp') + v('employer_cpp2'), gl(r.id, CODE.PF_PAYABLE, true)),
+      line('EI Payable', CODE.ESI_PAYABLE, v('ei') + v('employer_ei'), gl(r.id, CODE.ESI_PAYABLE, true)),
+      line('QPIP Payable', CODE.PT_PAYABLE, v('qpip') + v('employer_qpip'), gl(r.id, CODE.PT_PAYABLE, true)),
+      line('Income Tax Deducted', CODE.TDS_PAYABLE, v('federal_tax') + v('provincial_tax'), gl(r.id, CODE.TDS_PAYABLE, true)),
+      line('Salaries Payable (net pay)', CODE.SALARIES_PAYABLE, v('net_pay'), gl(r.id, CODE.SALARIES_PAYABLE, true)),
+    ].filter((l, i) => i < 2 || l.registerPaise || l.ledgerPaise || l.label.startsWith('Salaries Payable'));
+    const entryIds = (await ex.selectFrom('journal_entries').select('id')
+      .where('org_id', '=', orgId).where('source_type', '=', 'payroll').where('source_id', '=', r.id).execute()).map((e) => String(e.id));
+    runChecks.push({
+      kind: 'run', id: String(r.id), month: ymd(r.pay_date)!.slice(0, 7), status: r.status,
+      label: `Pay run ${ymd(r.period_start)} to ${ymd(r.period_end)}, paid ${ymd(r.pay_date)}`, employees: Number(t?.n ?? 0),
+      components: [], lines, entryIds, ok: lines.every((l) => l.differencePaise === 0), href: '/payroll/canada',
+    });
+  }
+
+  // The liabilities at To: posted by runs paid on or before it, less remittances and net pay paid by then.
+  const all = await ex.selectFrom('ca_pay_lines as l').innerJoin('ca_pay_runs as r', 'r.id', 'l.run_id')
+    .select([
+      sql<string>`COALESCE(SUM(l.cpp + l.cpp2 + l.employer_cpp + l.employer_cpp2), 0)`.as('pension'),
+      sql<string>`COALESCE(SUM(l.ei + l.employer_ei), 0)`.as('ei'),
+      sql<string>`COALESCE(SUM(l.qpip + l.employer_qpip), 0)`.as('qpip'),
+      sql<string>`COALESCE(SUM(l.federal_tax + l.provincial_tax), 0)`.as('tax'),
+      sql<string>`COALESCE(SUM(l.net_pay), 0)`.as('net'),
+    ])
+    .where('r.org_id', '=', orgId).where('r.status', 'in', ['posted', 'paid']).where('r.pay_date', '<=', to).executeTakeFirst();
+  const remitted = await ex.selectFrom('ca_remittances').select([
+    sql<string>`COALESCE(SUM(pension), 0)`.as('pension'),
+    sql<string>`COALESCE(SUM(CASE WHEN authority = 'CRA' THEN insurance ELSE 0 END), 0)`.as('ei'),
+    sql<string>`COALESCE(SUM(CASE WHEN authority = 'RQ' THEN insurance ELSE 0 END), 0)`.as('qpip'),
+    sql<string>`COALESCE(SUM(income_tax), 0)`.as('tax'),
+  ]).where('org_id', '=', orgId).where('authority', 'in', ['CRA', 'RQ']).where('paid_on', '<=', to).executeTakeFirst();
+  const netPaid = await ex.selectFrom('ca_pay_lines as l').innerJoin('ca_pay_runs as r', 'r.id', 'l.run_id')
+    .select(sql<string>`COALESCE(SUM(l.net_pay), 0)`.as('v'))
+    .where('r.org_id', '=', orgId).where('r.status', '=', 'paid').where('r.paid_on', '<=', to).executeTakeFirst();
+  const r0 = (v: unknown) => p((v as string) ?? '0');
+  const subledger: Record<string, { label: string; posted: Paise; settled: Paise }> = {
+    [CODE.PF_PAYABLE]: { label: 'CPP/QPP Payable', posted: r0(all?.pension), settled: r0(remitted?.pension) },
+    [CODE.ESI_PAYABLE]: { label: 'EI Payable', posted: r0(all?.ei), settled: r0(remitted?.ei) },
+    [CODE.PT_PAYABLE]: { label: 'QPIP Payable', posted: r0(all?.qpip), settled: r0(remitted?.qpip) },
+    [CODE.TDS_PAYABLE]: { label: 'Income Tax Deducted (payroll)', posted: r0(all?.tax), settled: r0(remitted?.tax) },
+    [CODE.SALARIES_PAYABLE]: { label: 'Salaries Payable', posted: r0(all?.net), settled: r0(netPaid?.v) },
+  };
+  const liabilities: LiabilityCheck[] = [];
+  for (const [code, s] of Object.entries(subledger)) {
+    const accountId = acc[code];
+    const lines = accountId
+      ? await ex.selectFrom('journal_lines as l').innerJoin('journal_entries as e', 'e.id', 'l.entry_id')
+        .select(['e.id', 'e.entry_no', 'e.entry_date', 'e.source_type', 'e.memo', sql<string>`SUM(l.credit - l.debit)`.as('v')])
+        .where('l.org_id', '=', orgId).where('l.account_id', '=', accountId).where('l.entry_date', '<=', to)
+        .groupBy(['e.id', 'e.entry_no', 'e.entry_date', 'e.source_type', 'e.memo']).execute()
+      : [];
+    // QPIP lives only in a Quebec payroll: an empty 2340 is not worth a row.
+    if (code === CODE.PT_PAYABLE && !s.posted && !s.settled && !lines.length) continue;
+    const ledger = lines.reduce((t, l) => t + p(l.v), 0);
+    const others = lines.filter((l) => !PAYROLL_SOURCES.includes(l.source_type));
+    const other = others.reduce((t, l) => t + p(l.v), 0);
+    const sub = s.posted - s.settled;
+    const diff = ledger - other - sub;
+    liabilities.push({
+      code, label: s.label, accountId: accountId ? String(accountId) : null, postedPaise: s.posted, settledPaise: s.settled, subledgerPaise: sub,
+      ledgerPaise: ledger, settlementsPaise: 0, otherPaise: other, differencePaise: diff, ok: diff === 0,
+      other: others.filter((l) => p(l.v) !== 0).slice(0, 50).map((l) => ({
+        entryId: String(l.id), entryNo: l.entry_no, date: ymd(l.entry_date)!, source: l.source_type, memo: l.memo, amountPaise: p(l.v),
+      })),
+    });
+  }
+
+  // Paid after To, for pay days on or before it: on neither side, listed with the date.
+  const timing: TimingItem[] = [];
+  const [laterRemit, laterPay] = await Promise.all([
+    ex.selectFrom('ca_remittances').select(['authority', 'period', 'paid_on', 'amount']).where('org_id', '=', orgId)
+      .where('authority', 'in', ['CRA', 'RQ']).where('paid_on', '>', to).where('period', '<=', to.slice(0, 7)).execute(),
+    ex.selectFrom('ca_pay_runs as r').innerJoin('ca_pay_lines as l', 'l.run_id', 'r.id')
+      .select(['r.period_start', 'r.period_end', 'r.paid_on', sql<string>`SUM(l.net_pay)`.as('v')])
+      .where('r.org_id', '=', orgId).where('r.status', '=', 'paid').where('r.paid_on', '>', to).where('r.pay_date', '<=', to)
+      .groupBy(['r.id', 'r.period_start', 'r.period_end', 'r.paid_on']).execute(),
+  ]);
+  for (const x of laterRemit) timing.push({ kind: 'statutory_payment', label: `Remittance to ${x.authority === 'CRA' ? 'the CRA' : 'Revenu Québec'} for ${x.period}`, date: ymd(x.paid_on)!, amountPaise: p(x.amount), href: '/payroll/canada?tab=remittances' });
+  for (const x of laterPay) timing.push({ kind: 'salary_payment', label: `Net pay for ${ymd(x.period_start)} to ${ymd(x.period_end)} paid`, date: ymd(x.paid_on)!, amountPaise: p(x.v), href: '/payroll/canada' });
+  timing.sort((a, b) => a.date.localeCompare(b.date));
+  const ok = runChecks.every((r) => r.ok) && liabilities.every((l) => l.ok);
+  return { runs: runChecks, liabilities, ok, postedThrough: to, timing, canadian: true as boolean };
 }
 
 export async function inventoryVsLedger(ex: Executor, orgId: number, asOf: string) {
@@ -297,7 +419,8 @@ export async function externalIntegrations(ex: Executor, orgId: number) {
 /** The whole check for a period. */
 export async function integrationCheck(ex: Executor, orgId: number, from: string, to: string) {
   const [payroll, inventory, external] = await Promise.all([
-    payrollVsLedger(ex, orgId, from, to), inventoryVsLedger(ex, orgId, to), externalIntegrations(ex, orgId),
+    (await taxProfile(ex, orgId)).country === 'CA' ? caPayrollVsLedger(ex, orgId, from, to) : payrollVsLedger(ex, orgId, from, to),
+    inventoryVsLedger(ex, orgId, to), externalIntegrations(ex, orgId),
   ]);
   return { from, to, monthEnd: lastDay(to.slice(0, 7)), payroll, inventory, external };
 }

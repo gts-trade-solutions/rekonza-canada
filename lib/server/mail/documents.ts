@@ -18,7 +18,7 @@ import { toPaiseFromSql } from '../money-sql';
 import { workbook } from '../../xlsx';
 import { createDocumentLink, createShareLink } from '../services/sharing';
 import { printableDocument } from '../services/document-print';
-import { EMAILABLE, PRINT_NOUN, type PrintDoc, type PrintKind } from '../../print-doc';
+import { EMAILABLE, printNoun, type PrintDoc, type PrintKind } from '../../print-doc';
 import { markInvoiceSent } from '../services/sales';
 import { partyStatement, type StatementSide } from '../reports/party-statement';
 import { documentRecipients, mailStatus, sendMail, siteUrl } from './mailer';
@@ -81,7 +81,7 @@ function detailLine(d: PrintDoc): string {
   switch (d.kind) {
     case 'estimate': return fact('Valid until') ? `It is valid until ${fact('Valid until')}.` : '';
     case 'sales-order': return fact('Expected shipment') ? `We expect to ship it by ${fact('Expected shipment')}.` : '';
-    case 'challan': return d.endorsement ? `${d.endorsement}.` : 'The goods travel with this challan.';
+    case 'challan': return d.endorsement ? `${d.endorsement}.` : `The goods travel with this ${d.country === 'CA' ? 'packing slip' : 'challan'}.`;
     case 'credit-note': return d.endorsement ? `${d.endorsement}.` : '';
     case 'retainer': return after('Balance due') > 0 ? `${inr(after('Balance due'))} is due.` : 'It has been paid. Thank you.';
     case 'payment-received': return paidFor ? `It has been applied to ${paidFor}.` : 'It is held as an advance against your next invoice.';
@@ -102,8 +102,8 @@ export async function emailDocument(orgId: number, userId: number | null, kind: 
   if (kind === 'bill' || !EMAILABLE[kind]) throw badRequest('A bill is the vendor’s own document; there is nothing to send them.');
   // A sales order's proforma invoice goes as itself, in its own words.
   const proforma = kind === 'sales-order' && !!opts.proforma;
-  const noun = proforma ? 'proforma invoice' : PRINT_NOUN[kind];
   const d = await printableDocument(db, orgId, kind, id, { proforma });
+  const noun = proforma ? 'proforma invoice' : printNoun(kind, d.country);
   if (d.tag === 'Cancelled') throw badRequest(`That ${noun} was cancelled.`);
   const to = opts.to?.length ? opts.to : await documentRecipients(db, orgId, Number(d.partyId));
   if (!to.length) throw badRequest(`${d.party.name} has no email address. Add one to the contact, or to a contact person.`);

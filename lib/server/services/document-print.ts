@@ -22,6 +22,7 @@ import { registrationOn } from './statutory';
 import type { PrintDoc, PrintKind, PrintLine, PrintParty } from '../../print-doc';
 import { assertOwnedDocument } from '../own-rows';
 import { taxProfile } from './tax-profile';
+import { modeLabel } from '../../payment-modes';
 import { caTaxLabels } from '../../tax/canada';
 
 
@@ -34,11 +35,13 @@ const day = (d: unknown) => {
   const [y, m, dd] = s.split('-').map(Number);
   return `${String(dd).padStart(2, '0')} ${MONTHS[m - 1]} ${y}`;
 };
-const MODE: Record<string, string> = {
-  cash: 'Cash', cheque: 'Cheque', neft: 'NEFT', rtgs: 'RTGS', imps: 'IMPS', upi: 'UPI', card: 'Card', netbanking: 'Net banking', other: 'Other',
-};
 const CHALLAN_PURPOSE: Record<string, string> = {
   job_work: 'Sent for job work', supply_on_approval: 'Supply on approval', liquid_gas: 'Supply of liquid gas, quantity not known at removal', other: 'Other than by way of supply',
+};
+/** The same purposes on a Canadian company's packing slip. */
+const CA_SLIP_PURPOSE: Record<string, string> = {
+  [CHALLAN_PURPOSE.job_work]: 'Sent to a contractor', [CHALLAN_PURPOSE.supply_on_approval]: 'Goods on approval',
+  [CHALLAN_PURPOSE.liquid_gas]: 'Quantity not known at removal', [CHALLAN_PURPOSE.other]: 'Not a sale',
 };
 
 async function sellerOf(ex: Executor, orgId: number, branchId: number, date: string) {
@@ -168,7 +171,13 @@ export async function printableDocument(
   const doc = await documentOf(ex, orgId, kind, id, opts);
   // Which country's taxes it carries (migration 140): the customer portal and a
   // shared link have no session to tell the page, so the document says.
-  return { ...doc, country: (await taxProfile(ex, orgId)).country };
+  const country = (await taxProfile(ex, orgId)).country;
+  // India's delivery challan is a Canadian company's packing slip.
+  if (country === 'CA' && kind === 'challan') {
+    const purpose = doc.endorsement?.replace(/^Purpose: /, '');
+    return { ...doc, country, title: 'Packing Slip', endorsement: purpose ? `Purpose: ${CA_SLIP_PURPOSE[purpose] ?? purpose}` : doc.endorsement };
+  }
+  return { ...doc, country };
 }
 
 async function documentOf(
@@ -391,7 +400,7 @@ async function documentOf(
         facts: [
           { label: side === 'received' ? 'Receipt no.' : 'Payment no.', value: d.number },
           { label: 'Payment date', value: day(date) },
-          { label: 'Mode', value: MODE[d.mode] ?? d.mode },
+          { label: 'Mode', value: modeLabel(d.mode, (await taxProfile(ex, orgId)).country) },
           ...(d.reference ? [{ label: 'Reference', value: d.reference }] : []),
           ...(bank ? [{ label: side === 'received' ? 'Deposited to' : 'Paid from', value: `${bank.bank_name ?? 'Bank'}${bank.account_number ? ` ····${bank.account_number.slice(-4)}` : ''}` }] : []),
         ],

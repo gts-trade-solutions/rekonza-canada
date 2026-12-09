@@ -166,7 +166,7 @@ export async function stockReconciliation(ex: Executor, orgId: number, asOf: str
   if (!perpetual) {
     notes.push(s.method === 'perpetual' && s.from
       ? `This book keeps stock perpetually from ${dmy(s.from)}; before that date stock is carried from the valuation, so there is nothing to reconcile.`
-      : 'This book keeps stock periodically (Settings → Controls): the Inventory account is not posted as goods move, and the balance sheet and the P&L take closing stock from this valuation. There is nothing to differ: the variance is ₹0.00 by construction.');
+      : 'This book keeps stock periodically (Settings → Controls): the Inventory account is not posted as goods move, and the balance sheet and the P&L take closing stock from this valuation. There is nothing to differ: the variance is nil by construction.');
   } else {
     notes.push(`Perpetual inventory from ${dmy(s.from!)}: every bill, sale, return, adjustment and production posts to the Inventory account on its own date, item by item, at FIFO or average cost.`);
     notes.push('A back-dated document is handled by one rule: what was posted for later documents stands, and the difference it makes is posted as a "Stock cost variance" entry on each later day it changes, naming the document.');

@@ -24,6 +24,7 @@ import { api } from '@/lib/api/client';
 import { useApi, useApiAction } from '@/lib/api/use-api';
 import { usePermission } from '@/lib/store/hooks';
 import { today } from '@/lib/selectors';
+import { fyOf, fyRange } from '@/lib/date-range';
 
 interface Row {
   id: string; contactId: string; party: string; side: 'customer' | 'vendor'; asOf: string;
@@ -47,7 +48,8 @@ export default function BalanceConfirmationsPage() {
     const done = await post.run({ action: 'request', contactId: ask.contactId, side: ask.side, asOf: ask.asOf });
     if (!done) { toast.error(post.error ?? 'Not recorded'); return; }
     if (ask.email && mail.data?.configured) {
-      const fy = `${Number(ask.asOf.slice(0, 4)) - (Number(ask.asOf.slice(5, 7)) < 4 ? 1 : 0)}-04-01`;
+      // From the start of the company's fiscal year (lib/date-range.ts).
+      const fy = fyRange(fyOf(ask.asOf)).from;
       await api.post('/api/email', { kind: 'statement', contactId: ask.contactId, side: ask.side, from: fy, to: ask.asOf, message: `Please confirm your balance with us as on ${ask.asOf}. Our books show the balance in the attached statement.` })
         .then(() => toast.success('Confirmation requested and the statement emailed'))
         .catch((e: Error) => toast.warning('Recorded, but the statement was not emailed', { description: e.message }));

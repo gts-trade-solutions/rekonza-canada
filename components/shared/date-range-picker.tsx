@@ -21,7 +21,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { useAppStore } from '@/lib/store';
 import { today as demoToday } from '@/lib/selectors';
 import {
-  ALL_TIME, FY_QUARTERS, PRESETS, availableFys, describeRange, fyLabel, fyMonths,
+  ALL_TIME, fyQuarters, PRESETS, availableFys, describeRange, fyLabel, fyMonths,
   fyOf, fyRange, monthRange, quarterRange, type RangeValue,
 } from '@/lib/date-range';
 import { cn } from '@/lib/utils';
@@ -262,7 +262,7 @@ export function DateRangePicker({
                     max={currentFy}
                   />
                   <div className="mt-3 grid gap-1.5 sm:grid-cols-2">
-                    {FY_QUARTERS.map((q) => {
+                    {fyQuarters().map((q) => {
                       const r = quarterRange(browseFy, q.key);
                       const key = `${browseFy}:${q.key}`;
                       const future = isFuture(r.from);

@@ -356,8 +356,13 @@ export function caPeriods(year: number, frequency: 'monthly' | 'quarterly' | 'an
     const start = new Date(Date.UTC(year, fyStartMonth - 1 + m, 1));
     const end = new Date(Date.UTC(year, fyStartMonth - 1 + m + step, 0));
     const from = start.toISOString().slice(0, 10), to = end.toISOString().slice(0, 10);
-    const label = frequency === 'annual' ? `${from} to ${to}`
-      : frequency === 'quarterly' ? `Q${m / 3 + 1} ${from.slice(0, 7)} to ${to.slice(0, 7)}`
+    // "Oct–Dec 2026", "Apr 2026–Mar 2027": months a person reads, not dates.
+    const mon = (d: Date) => d.toLocaleString('en-CA', { month: 'short', timeZone: 'UTC' }).replace('.', '');
+    const span = start.getUTCFullYear() === end.getUTCFullYear()
+      ? `${mon(start)}–${mon(end)} ${end.getUTCFullYear()}`
+      : `${mon(start)} ${start.getUTCFullYear()}–${mon(end)} ${end.getUTCFullYear()}`;
+    const label = frequency === 'annual' ? (fyStartMonth === 1 ? `Year ${year}` : span)
+      : frequency === 'quarterly' ? `Q${m / 3 + 1} · ${span}`
       : start.toLocaleString('en-CA', { month: 'long', year: 'numeric', timeZone: 'UTC' });
     out.push({ from, to, label });
   }

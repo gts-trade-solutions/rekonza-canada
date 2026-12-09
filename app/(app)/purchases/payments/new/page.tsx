@@ -23,9 +23,10 @@ import { api, ApiError, bills as billApi, type BillListResponse, openingBalances
 import { useApi } from '@/lib/api/use-api';
 import { useSession } from '@/components/layout/session-provider';
 import type { PaymentMode } from '@/lib/types';
+import { defaultMode } from '@/lib/payment-modes';
+import { useModeCountry, usePaymentModes } from '@/lib/use-payment-modes';
 import { baseCurrency, currencySymbol } from '@/lib/money';
 
-const MODES: PaymentMode[] = ['neft', 'imps', 'upi', 'cheque', 'cash', 'card'];
 
 function PayInner() {
   const router = useRouter();
@@ -40,7 +41,11 @@ function PayInner() {
   const bankLineId = params.get('bank_line');
   const lineAmountPaise = bankLineId ? Math.max(0, Number(params.get('amount') ?? 0) || 0) : 0;
   const [date, setDate] = useState(params.get('date') ?? today());
-  const [mode, setMode] = useState<PaymentMode>('neft');
+  const country = useModeCountry();
+  const [mode, setMode] = useState<PaymentMode>(defaultMode(country));
+  // India's ways to pay, or Canada's (lib/payment-modes.ts); a saved payment keeps its own.
+  const payModes = usePaymentModes(mode);
+  useEffect(() => { if (!payModes.options.some((o) => o.value === mode)) setMode(payModes.defaultMode); }, [payModes.country]); // eslint-disable-line react-hooks/exhaustive-deps
   // Opened from a bank account's Add Transaction (?bank=), the money goes through that account.
   const [bankAccountId, setBankAccountId] = useState(params.get('bank') ?? '');
   const [reference, setReference] = useState(params.get('ref') ?? '');
@@ -269,7 +274,7 @@ function PayInner() {
                 </Field>
                 <Field label="Mode">
                   <Combobox
-                    options={MODES.map((m) => ({ value: m, label: m.toUpperCase() }))}
+                    options={payModes.options}
                     value={mode}
                     onChange={(v) => setMode(v as PaymentMode)}
                     showAvatar={false}

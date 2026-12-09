@@ -3,6 +3,7 @@ import { db } from '@/lib/server/db';
 import { route, query, badRequest } from '@/lib/server/http';
 import { caPeriods, gstHstReturn, pstReturns, qstReturn } from '@/lib/server/reports/canada-sales-tax';
 import { taxProfile } from '@/lib/server/services/tax-profile';
+import { localParts, orgTimezone } from '@/lib/server/services/company-time';
 
 // A Canadian company's sales tax returns (lib/server/reports/canada-sales-tax.ts):
 // the GST/HST return, Quebec's QST return and the provinces' PST returns for a
@@ -23,9 +24,11 @@ export const GET = route(async ({ orgId, req }) => {
   const q = query(req, Q);
   const profile = await taxProfile(db, orgId);
   if (profile.country !== 'CA') throw badRequest('Canadian sales tax returns are for a company in Canada. An Indian company files its GST returns under GST & Taxes.');
-  const year = q.year ?? Number((q.to ?? new Date().toISOString()).slice(0, 4));
+  // Today by the company's own clock: a period ends at midnight in Toronto or Vancouver, not in UTC.
+  const today = localParts(new Date(), await orgTimezone(db, orgId)).date;
+  const year = q.year ?? Number((q.to ?? today).slice(0, 4));
   const periods = [...caPeriods(year, profile.filingFrequency), ...caPeriods(year - 1, profile.filingFrequency)];
-  const period = q.from && q.to ? { from: q.from, to: q.to } : periods.find((p) => p.to < new Date().toISOString().slice(0, 10)) ?? periods[0];
+  const period = q.from && q.to ? { from: q.from, to: q.to } : periods.find((p) => p.to < today) ?? periods[0];
   if (period.from > period.to) throw badRequest('The period ends before it starts.');
   const entered = {
     line104: q.line104, line107: q.line107, line110: q.line110, line111: q.line111, line205: q.line205, line405: q.line405,

@@ -8,9 +8,11 @@
 // and start returning empty results.
 //
 // India runs an April–March financial year, so "this year" is almost never the
-// calendar year and quarters are Apr–Jun, Jul–Sep, Oct–Dec, Jan–Mar. Getting
+// calendar year and quarters are Apr–Jun, Jul–Sep, Oct–Dec, Jan–Mar. A Canadian
+// company keeps its own fiscal year, most often the calendar year. Getting
 // that wrong is not a cosmetic bug: it puts transactions in the wrong return
-// period.
+// period. So the month the year starts is the company's (fyStartMonth below):
+// set in the browser from its settings, read on the server from the request.
 // ─────────────────────────────────────────────────────────────────────────────
 
 export interface DateRange {
@@ -27,8 +29,26 @@ export interface RangeValue extends DateRange {
   key?: string;
 }
 
-/** The month a financial year opens in. April in India; 0-indexed for Date. */
-export const FY_START_MONTH = 3;
+let browserStartMonth = 4;
+let startSource: (() => number | undefined) | null = null;
+
+/** In the browser: the company's month, from its settings when they load (use-masters.ts). */
+export function setFyStartMonth(month: number | null | undefined): void {
+  browserStartMonth = month && month >= 1 && month <= 12 ? Math.trunc(month) : 4;
+}
+
+/** On the server: where the current request's company's month comes from (money-context.ts). */
+export function setFyStartSource(fn: () => number | undefined): void {
+  startSource = fn;
+}
+
+/** The month a financial year opens in, 1–12: April for an Indian company, the company's own (usually January) for a Canadian one. */
+export function fyStartMonth(): number {
+  return startSource?.() ?? browserStartMonth;
+}
+
+/** The same, 0-indexed for Date. */
+const startIdx = (): number => fyStartMonth() - 1;
 
 const iso = (d: Date): string => {
   // Build from local parts, not toISOString — that shifts to UTC and can move
@@ -75,33 +95,49 @@ export const startOfWeek = (s: string): string => {
 /** The FY a date falls in, identified by its opening calendar year. */
 export function fyOf(dateStr: string): number {
   const d = parse(dateStr);
-  return d.getMonth() < FY_START_MONTH ? d.getFullYear() - 1 : d.getFullYear();
+  return d.getMonth() < startIdx() ? d.getFullYear() - 1 : d.getFullYear();
 }
 
 export function fyRange(startYear: number): DateRange {
+  const m = startIdx();
   return {
-    from: `${startYear}-04-01`,
-    to: `${startYear + 1}-03-31`,
+    from: iso(new Date(startYear, m, 1)),
+    // The day before the next year starts: 31 March in India, 31 December for a calendar year.
+    to: iso(new Date(startYear + 1, m, 0)),
   };
 }
 
-/** '2026-27' — the form every Indian invoice series and return uses. */
+/** '2026-27', the form every Indian invoice series and return uses; '2026' for a year that is the calendar year. */
 export function fyLabel(startYear: number): string {
+  if (fyStartMonth() === 1) return String(startYear);
   return `${startYear}-${String((startYear + 1) % 100).padStart(2, '0')}`;
 }
 
-/** FY quarters, in FY order rather than calendar order. */
-export const FY_QUARTERS = [
-  { key: 'Q1', label: 'Q1 · Apr – Jun', startMonth: 3 },
-  { key: 'Q2', label: 'Q2 · Jul – Sep', startMonth: 6 },
-  { key: 'Q3', label: 'Q3 · Oct – Dec', startMonth: 9 },
-  { key: 'Q4', label: 'Q4 · Jan – Mar', startMonth: 0 },
-] as const;
+/**
+ * A budget year's stored label ('2026-27': the year it starts in and the
+ * next) as the company says it: '2026-27', or '2026' for a calendar year.
+ */
+export const fyLabelText = (label: string): string => (fyStartMonth() === 1 ? label.slice(0, 4) : label);
+
+/** The stored label ('2026-27') of the year a date falls in. */
+export function fyStoredLabel(date: string): string {
+  const y = fyOf(date);
+  return `${y}-${String((y + 1) % 100).padStart(2, '0')}`;
+}
+
+/** FY quarters, in FY order rather than calendar order: Apr–Jun first in India, Jan–Mar for a calendar year. */
+export function fyQuarters(): { key: string; label: string; startMonth: number }[] {
+  return [0, 1, 2, 3].map((k) => {
+    const start = (startIdx() + k * 3) % 12;
+    return { key: `Q${k + 1}`, label: `Q${k + 1} · ${MONTH_NAMES[start]} – ${MONTH_NAMES[(start + 2) % 12]}`, startMonth: start };
+  });
+}
 
 export function quarterRange(fyStartYear: number, quarter: string): DateRange {
-  const q = FY_QUARTERS.find((x) => x.key === quarter) ?? FY_QUARTERS[0];
-  // Q4 is Jan–Mar, which lands in the *following* calendar year.
-  const year = q.startMonth < FY_START_MONTH ? fyStartYear + 1 : fyStartYear;
+  const quarters = fyQuarters();
+  const q = quarters.find((x) => x.key === quarter) ?? quarters[0];
+  // A quarter that starts in an earlier month than the year (India's Q4, Jan–Mar) lands in the *following* calendar year.
+  const year = q.startMonth < startIdx() ? fyStartYear + 1 : fyStartYear;
   const from = new Date(year, q.startMonth, 1);
   const to = new Date(year, q.startMonth + 3, 0);
   return { from: iso(from), to: iso(to) };
@@ -110,10 +146,7 @@ export function quarterRange(fyStartYear: number, quarter: string): DateRange {
 /** Which FY quarter a date sits in. */
 export function quarterOf(dateStr: string): string {
   const m = parse(dateStr).getMonth();
-  if (m >= 3 && m <= 5) return 'Q1';
-  if (m >= 6 && m <= 8) return 'Q2';
-  if (m >= 9 && m <= 11) return 'Q3';
-  return 'Q4';
+  return `Q${Math.floor(((m - startIdx() + 12) % 12) / 3) + 1}`;
 }
 
 // ── Months ───────────────────────────────────────────────────────────────────
@@ -133,11 +166,12 @@ export function monthLabel(monthKey: string): string {
   return `${MONTH_NAMES[m - 1]} ${y}`;
 }
 
-/** The twelve months of a financial year, in FY order (April first). */
+/** The twelve months of a financial year, in FY order (April first in India). */
 export function fyMonths(fyStartYear: number): { key: string; label: string }[] {
+  const start = startIdx();
   return Array.from({ length: 12 }, (_, i) => {
-    const monthIdx = (FY_START_MONTH + i) % 12;
-    const year = FY_START_MONTH + i > 11 ? fyStartYear + 1 : fyStartYear;
+    const monthIdx = (start + i) % 12;
+    const year = start + i > 11 ? fyStartYear + 1 : fyStartYear;
     const key = `${year}-${String(monthIdx + 1).padStart(2, '0')}`;
     return { key, label: `${MONTH_NAMES[monthIdx]} ${String(year).slice(2)}` };
   });
@@ -243,7 +277,7 @@ export function describeRange(v: RangeValue): string {
     case 'month':
       return v.key ? monthLabel(v.key) : fmt(v.from);
     case 'quarter': {
-      const q = FY_QUARTERS.find((x) => v.key?.endsWith(x.key));
+      const q = fyQuarters().find((x) => v.key?.endsWith(x.key));
       const year = v.key?.split(':')[0];
       return q && year ? `${q.key} FY ${fyLabel(Number(year))}` : 'Quarter';
     }

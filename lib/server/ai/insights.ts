@@ -23,6 +23,7 @@ import type { RoleName } from '../../types';
 import { toPaiseFromSql } from '../money-sql';
 import { istDate } from './time';
 import { currencySymbol, moneyLocale } from '../../money';
+import { taxProfile } from '../services/tax-profile';
 
 export interface Flag {
   id: string;
@@ -42,6 +43,8 @@ const rupees = (paise: number) => `${currencySymbol()}${(paise / 100).toLocaleSt
 export async function detectFlags(ex: Executor, orgId: number, role: RoleName): Promise<Flag[]> {
   const today = istDate();
   const flags: Flag[] = [];
+  // HSN/SAC codes, IRNs and the MSME rule are India's; a Canadian company has none of them.
+  const india = (await taxProfile(ex, orgId)).country !== 'CA';
 
   const [duplicates, staleIrn, msme, missingHsn, unapplied, negativeStock, unmatched, drafts] =
     await Promise.all([
@@ -150,7 +153,7 @@ export async function detectFlags(ex: Executor, orgId: number, role: RoleName): 
     });
   }
 
-  if (n(missingHsn)) {
+  if (india && n(missingHsn)) {
     flags.push({
       id: 'missing-hsn',
       severity: 'high',
@@ -240,7 +243,8 @@ export interface SuggestedPrompt {
 const seesCosts = (role: RoleName) => role === 'admin' || role === 'accountant' || role === 'viewer';
 
 /** Questions worth asking first, chosen by what the role can see. */
-export function suggestedPrompts(role: RoleName): SuggestedPrompt[] {
+export function suggestedPrompts(role: RoleName, country: string = 'IN'): SuggestedPrompt[] {
+  const canadian = country === 'CA';
   const out: SuggestedPrompt[] = [];
   // The question asked most: what is still to come in and to go out.
   if (hasPermission(role, 'sales', 'view') || hasPermission(role, 'purchases', 'view')) {
@@ -260,10 +264,12 @@ export function suggestedPrompts(role: RoleName): SuggestedPrompt[] {
     );
   }
   if (hasPermission(role, 'purchases', 'view')) {
-    out.push({ kind: 'payable', title: 'What we owe', prompt: 'How much do we owe suppliers, and which MSME bills are close to 45 days?' });
+    out.push({ kind: 'payable', title: 'What we owe', prompt: canadian ? 'How much do we owe suppliers, and which bills fall due in the next two weeks?' : 'How much do we owe suppliers, and which MSME bills are close to 45 days?' });
   }
   if (hasPermission(role, 'gst', 'view')) {
-    out.push({ kind: 'gst', title: 'GST due', prompt: 'How much GST do we have to pay in cash for last month after input tax credit?' });
+    out.push(canadian
+      ? { kind: 'gst', title: 'GST/HST due', prompt: 'How much GST/HST do we owe for the last reporting period after input tax credits?' }
+      : { kind: 'gst', title: 'GST due', prompt: 'How much GST do we have to pay in cash for last month after input tax credit?' });
   }
   if (seesCosts(role) || hasPermission(role, 'banking', 'view')) {
     out.push({ kind: 'cash', title: 'Cash position', prompt: 'What is our total cash position right now, and can it cover what we owe suppliers?' });

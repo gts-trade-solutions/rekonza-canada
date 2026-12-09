@@ -3866,11 +3866,13 @@ export interface IntegrationCheckData {
   from: string; to: string; monthEnd: string;
   payroll: {
     ok: boolean;
-    runs: { kind: 'run' | 'import'; id: string; month: string; status: string; label: string; employees: number; components: { label: string; amountPaise: number }[]; lines: IntegrationCheckLine[]; entryIds: string[]; ok: boolean }[];
+    runs: { kind: 'run' | 'import'; id: string; month: string; status: string; label: string; employees: number; components: { label: string; amountPaise: number }[]; lines: IntegrationCheckLine[]; entryIds: string[]; ok: boolean; href?: string }[];
     liabilities: { code: string; label: string; accountId: string | null; postedPaise: number; settledPaise: number; subledgerPaise: number; ledgerPaise: number; settlementsPaise: number;
       otherPaise: number; differencePaise: number; ok: boolean; other: { entryId: string; entryNo: number; date: string; source: string; memo: string | null; amountPaise: number }[] }[];
     /** Runs counted on the payroll side post on or before this day: the same basis as the ledger. */
     postedThrough: string;
+    /** A Canadian company's pay runs (CPP/QPP, EI, QPIP, income tax), dated by their pay day. */
+    canadian?: boolean;
     /** Documents dated after To, on neither side: timing, not a difference. */
     timing: { kind: 'run' | 'import' | 'statutory_payment' | 'tds_challan' | 'salary_payment'; label: string; date: string; amountPaise: number; href: string | null }[];
   };

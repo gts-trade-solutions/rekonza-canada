@@ -155,6 +155,8 @@ try {
     const orgGstin = gstinFor('33');
     await open('/register', '#businessName');
     await page.fill('#businessName', `Annual Return Test ${stamp} Pvt Ltd`);
+    // Sign-up starts as a Canadian company in this edition: these tests are India's.
+    await page.locator('[data-slot="register-country-IN"]').check();
     await page.locator('[data-slot="combobox-trigger"]').first().click();
     await page.waitForTimeout(300);
     await page.getByRole('option', { name: /Tamil Nadu/ }).click();

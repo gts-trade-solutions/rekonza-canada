@@ -49,8 +49,9 @@ function passwordChecks(v: string) {
 
 export default function RegisterPage() {
   const [businessName, setBusinessName] = useState('');
-  // India, or Canada: the country decides the taxes, the currency and the screens.
-  const [country, setCountry] = useState<'IN' | 'CA'>('IN');
+  // Canada, or India: the country decides the taxes, the currency and the screens.
+  // This is the Canada edition, so a new company starts as Canadian.
+  const [country, setCountry] = useState<'IN' | 'CA'>('CA');
   const canadian = country === 'CA';
   const [businessNumber, setBusinessNumber] = useState('');
   const bnProblem = canadian ? businessNumberProblem(businessNumber) : null;
@@ -128,7 +129,7 @@ export default function RegisterPage() {
             <Logo width={200} priority />
           </Link>
           <p className="max-w-lg text-sm text-muted-foreground">
-            {BRAND.tagline} Double-entry accounting, GST compliance and banking for Indian
+            {BRAND.tagline} Double-entry accounting, GST/HST, payroll and banking for Canadian
             business.
           </p>
         </div>
@@ -161,7 +162,7 @@ export default function RegisterPage() {
                 <div className="space-y-1.5" data-slot="register-country">
                   <Label>Country</Label>
                   <div className="flex gap-4 text-sm">
-                    {([['IN', 'India — GST, rupees'], ['CA', 'Canada — GST/HST, PST, QST, Canadian dollars']] as const).map(([c, label]) => (
+                    {([['CA', 'Canada — GST/HST, PST, QST, Canadian dollars'], ['IN', 'India — GST, rupees']] as const).map(([c, label]) => (
                       <label key={c} className="flex cursor-pointer items-center gap-2">
                         <input type="radio" name="country" checked={country === c} disabled={busy} data-slot={`register-country-${c}`}
                           onChange={() => { setCountry(c); setStateCode(''); }} />
@@ -359,11 +360,13 @@ export default function RegisterPage() {
               {[
                 {
                   t: 'A standard chart of accounts',
-                  d: 'Assets, liabilities, equity, income and expenses, with the GST control accounts already in place.',
+                  d: canadian
+                    ? 'Assets, liabilities, equity, income and expenses, with the GST/HST, QST, PST and payroll accounts already in place.'
+                    : 'Assets, liabilities, equity, income and expenses, with the GST control accounts already in place.',
                 },
                 {
                   t: 'Numbering that starts at one',
-                  d: 'Per registration and per financial year, in the format the GST rules expect.',
+                  d: canadian ? 'Per series and per year, one number after another with no gaps.' : 'Per registration and per financial year, in the format the GST rules expect.',
                 },
                 {
                   t: 'A cash account',

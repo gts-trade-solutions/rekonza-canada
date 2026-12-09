@@ -21,6 +21,7 @@ import { ApiError, duplicateReviews, type DuplicateDocView, type DuplicateReview
 import { useApi } from '@/lib/api/use-api';
 import { usePermission } from '@/lib/store/hooks';
 import { cn } from '@/lib/utils';
+import { useCanadian } from '@/lib/tax/use-ca-rates';
 
 const dmy = (d: string) => (d ? `${d.slice(8, 10)}-${d.slice(5, 7)}-${d.slice(0, 4)}` : '');
 const KIND: Record<DuplicateDocView['type'], string> = { bill: 'Bill', expense: 'Expense', goods_receipt: 'Goods receipt', invoice: 'Invoice' };
@@ -36,6 +37,7 @@ function Doc({ d }: { d: DuplicateDocView }) {
 }
 
 export default function DuplicateBillsPage() {
+  const canadian = useCanadian();
   const [filter, setFilter] = useState<'open' | 'cleared' | 'confirmed' | 'all'>('open');
   const state = useApi(() => duplicateReviews.list(filter), [filter]);
   const canReview = usePermission('purchases', 'edit');
@@ -78,7 +80,7 @@ export default function DuplicateBillsPage() {
       <p className="mb-3 text-[12.5px] text-muted-foreground">
         The same bill number from the same vendor is refused outright, however it is written (INV-001, inv001, INV/001). What lands here is the
         near miss: the same amount from the same vendor within a week under another number, a number differing only by leading zeros, or the same
-        number from another contact with the same GSTIN.
+        number from another contact with the same {canadian ? 'GST/HST number' : 'GSTIN'}.
       </p>
       <AsyncPage state={state}>
         {(d) => d.rows.length === 0 ? (

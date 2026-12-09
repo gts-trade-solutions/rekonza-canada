@@ -136,7 +136,8 @@ export const GET = route(
         pan: org.pan,
         gstRegistrationType: org.gst_registration_type,
         aatoAbove5Cr: !!org.aato_above_5cr,
-        fiscalYearLabel: `FY ${fyStartYear}-${String((fyStartYear + 1) % 100).padStart(2, '0')}`,
+        // 'FY 2026-27' across two calendar years; 'FY 2026' for a year that is the calendar year.
+        fiscalYearLabel: fyStartMonth === 1 ? `FY ${fyStartYear}` : `FY ${fyStartYear}-${String((fyStartYear + 1) % 100).padStart(2, '0')}`,
         fiscalYearStart: `${fyStartYear}-${String(fyStartMonth).padStart(2, '0')}-01`,
         fiscalYearEnd: fyEnd.toISOString().slice(0, 10),
         baseCurrency: org.base_currency,

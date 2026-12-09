@@ -2,8 +2,8 @@ import type { Metadata } from 'next';
 import Image from 'next/image';
 import Link from 'next/link';
 import {
-  ArrowRight, BadgeIndianRupee, BookOpenCheck, FileCheck2, Landmark,
-  Layers, LineChart, Lock, ScrollText, ShieldCheck, Truck,
+  ArrowRight, BadgeDollarSign, BookOpenCheck, FileCheck2, Landmark,
+  Layers, LineChart, Lock, ShieldCheck, Truck, Users,
 } from 'lucide-react';
 import { buttonVariants } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -18,8 +18,8 @@ import { SITE_URL } from '@/lib/seo';
 // marketing page that renders late, and a crawler will not wait.
 //
 // The claims here are the ones the code can actually stand behind. Where a
-// capability depends on a contract we do not yet hold — a GSP for live IRNs,
-// an aggregator licence for bank feeds — the page says so rather than implying
+// capability depends on an agreement we do not yet hold — a bank's API for
+// live feeds, certification to file from the app — the page says so rather than implying
 // otherwise. An accounting product that oversells on the landing page has
 // already told its first lie.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -29,7 +29,7 @@ export const metadata: Metadata = {
   // the home page is the one result where the brand has to lead, and a title
   // that depends on a template is a title that can silently lose the name.
   title: {
-    absolute: `${BRAND.display} — Accounting & GST Software for Indian Business`,
+    absolute: `${BRAND.display} — Accounting, GST/HST & Payroll Software for Canadian Business`,
   },
   description: BRAND.description,
   alternates: { canonical: '/' },
@@ -43,30 +43,30 @@ const PILLARS = [
       'Every document posts a balanced double-entry journal or it does not post at all. Nothing is edited after the fact — a correction is a reversal, and both stay on the record.',
   },
   {
-    icon: BadgeIndianRupee,
-    title: 'GST built in, not bolted on',
+    icon: BadgeDollarSign,
+    title: 'Sales tax by province, built in',
     body:
-      'Place of supply decides CGST+SGST or IGST on every line. GSTR-1 comes out section by section with the portal JSON, and GSTR-3B applies the set-off order the law actually prescribes.',
+      'The place of supply decides GST, HST, QST or PST on every line. The GST/HST return comes out line by line with the input tax credits from your bills, beside the QST return and each province’s PST return.',
   },
   {
     icon: ShieldCheck,
     title: 'The rules other software skips',
     body:
-      'Section 43B(h) counts the 45 days on every MSME bill. Section 17(5) blocks the credit you cannot claim. The 30-day IRN window is a countdown, not a footnote.',
+      'An input tax credit from $100 up needs the supplier’s GST/HST number, so the close checks for it. Part XIII tax comes off payments to non-residents. Cash of $10,000 or more is flagged for a FINTRAC report.',
   },
 ];
 
 const FEATURES = [
-  { icon: FileCheck2, title: 'Sales', body: 'Quotes, orders, challans, invoices, credit notes and retainers — with the conversion chain between them.' },
-  { icon: Layers, title: 'Purchases', body: 'Purchase orders, bills, expenses and vendor credits, with input credit, reverse charge and TDS worked out for you.' },
-  { icon: Landmark, title: 'Banking', body: 'Statement import with duplicate detection, rules that categorise the repeats, and a reconciliation workspace.' },
-  { icon: ScrollText, title: 'Accountant', body: 'Manual journals, chart of accounts, opening balances, budgets, recurring entries and per-module period locks.' },
-  { icon: Truck, title: 'Compliance', body: 'E-invoice queue, e-way bills, GSTR-2B reconciliation and a TDS register that respects annual thresholds.' },
-  { icon: LineChart, title: 'Reports', body: 'Thirty-two of them, every figure computed from the journal on request — so no two can disagree.' },
+  { icon: FileCheck2, title: 'Sales', body: 'Quotes, orders, deliveries, invoices, credit notes and retainers — with the conversion chain between them, and pre-authorized debits for customers who signed a PAD agreement.' },
+  { icon: Layers, title: 'Purchases', body: 'Purchase orders, bills, expenses and vendor credits, with input tax credits worked out for you and Part XIII held back from non-residents, and vendors paid by EFT in a CPA-005 file.' },
+  { icon: Landmark, title: 'Banking', body: 'Statement import (CSV, Excel, OFX, CAMT.053, MT940) with duplicate detection, rules that categorise the repeats, and a reconciliation workspace.' },
+  { icon: Users, title: 'Payroll', body: 'CPP, EI, QPIP and income tax by the CRA’s formulas, remittances to the CRA and Revenu Québec, T4 and RL-1 slips and Records of Employment.' },
+  { icon: Truck, title: 'Year end', body: 'T5018 and NR4 slips, capital cost allowance (Schedule 8), GIFI and Schedule 1 for the T2, and FINTRAC cash reports — figures prepared for the forms you file.' },
+  { icon: LineChart, title: 'Accountant & reports', body: 'Journals, budgets, leases (ASPE, IFRS 16, ASC 842) and period locks; statements and analyses computed from the journal on request, so no two can disagree.' },
 ];
 
 const PROOFS = [
-  { claim: 'Trial balance ties', detail: 'debits equal credits to the paisa' },
+  { claim: 'Trial balance ties', detail: 'debits equal credits to the cent' },
   { claim: 'Balance sheet balances', detail: 'assets equal liabilities plus equity' },
   { claim: 'Profit reconciles', detail: 'P&L net profit equals balance-sheet earnings' },
   { claim: 'Ageing ties to its control account', detail: 'at every date, not just today' },
@@ -86,7 +86,7 @@ const JSON_LD = {
       url: SITE_URL,
       logo: `${SITE_URL}/logo.png`,
       slogan: BRAND.tagline,
-      areaServed: 'IN',
+      areaServed: 'CA',
     },
     {
       '@type': 'WebSite',
@@ -94,7 +94,7 @@ const JSON_LD = {
       url: SITE_URL,
       name: BRAND.name,
       publisher: { '@id': `${SITE_URL}/#organization` },
-      inLanguage: 'en-IN',
+      inLanguage: 'en-CA',
     },
     {
       '@type': 'SoftwareApplication',
@@ -107,10 +107,10 @@ const JSON_LD = {
       publisher: { '@id': `${SITE_URL}/#organization` },
       featureList: [
         'Double-entry accounting',
-        'GST invoicing and returns (GSTR-1, GSTR-3B)',
-        'E-invoicing and e-way bills',
-        'Bank reconciliation',
-        'TDS and MSME compliance',
+        'GST/HST, QST and PST invoicing and returns',
+        'Canadian payroll: CPP, EI, QPIP, T4, RL-1 and ROE',
+        'T5018, NR4, CCA and GIFI for the T2',
+        'Bank reconciliation, EFT (CPA-005) and pre-authorized debits',
         'Financial statements and reports',
       ],
     },
@@ -174,14 +174,14 @@ export default function HomePage() {
             />
             <div className="relative mx-auto max-w-6xl px-5 py-20 text-center sm:py-28">
               <p className="micro-label mx-auto mb-5 w-fit rounded-full border bg-background px-3 py-1">
-                Built for Indian business
+                Built for Canadian business
               </p>
               <h1 className="mx-auto max-w-3xl text-balance text-4xl font-semibold tracking-[-0.03em] sm:text-6xl">
                 {BRAND.tagline}
               </h1>
               <p className="mx-auto mt-6 max-w-2xl text-balance text-base leading-relaxed text-muted-foreground sm:text-lg">
-                Double-entry accounting, GST and banking in one ledger — where every figure on
-                every report traces back to the document that created it.
+                Double-entry accounting, GST/HST, payroll and banking in one ledger — where every
+                figure on every report traces back to the document that created it.
               </p>
 
               <div className="mt-9 flex flex-wrap items-center justify-center gap-3">
@@ -214,7 +214,7 @@ export default function HomePage() {
                 <div className="overflow-hidden rounded-xl border bg-[var(--surface)] shadow-[0_20px_60px_-30px_rgb(0_32_96/0.45)]">
                   <Image
                     src="/product-dashboard.png"
-                    alt="The Rekonza dashboard: receivables, payables, cash and profit for the financial year, with alerts for invoices awaiting an IRN and MSME bills nearing the 45-day limit."
+                    alt="The Rekonza dashboard for a Canadian company: receivables, payables, cash and profit for the year, in Canadian dollars."
                     width={2400}
                     height={1500}
                     priority
@@ -284,8 +284,8 @@ export default function HomePage() {
                 Everything a set of books needs
               </h2>
               <p className="mt-4 max-w-2xl text-sm leading-relaxed text-muted-foreground">
-                One ledger underneath all of it. Raise an invoice and the journal entry, the GST
-                liability, the receivable and every report that reads them move together.
+                One ledger underneath all of it. Raise an invoice and the journal entry, the GST/HST
+                owed, the receivable and every report that reads them move together.
               </p>
 
               <div className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -335,10 +335,10 @@ export default function HomePage() {
                   </div>
                   <div>
                     <h3 className="flex items-center gap-2 font-medium">
-                      <BadgeIndianRupee className="size-4 text-primary" /> Money that cannot drift
+                      <BadgeDollarSign className="size-4 text-primary" /> Money that cannot drift
                     </h3>
                     <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-                      Every amount is held in whole paise, start to finish. No floating point
+                      Every amount is held in whole cents, start to finish. No floating point
                       anywhere, so ten thousand additions land on exactly the figure they should.
                     </p>
                   </div>
@@ -348,20 +348,21 @@ export default function HomePage() {
               <div className="rounded-xl border bg-background p-7">
                 <p className="micro-label">Straight about what is not connected</p>
                 <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
-                  Live IRN registration needs a GST Suvidha Provider contract. Automatic bank
-                  feeds need an Account Aggregator licence that accounting software does not
-                  hold. Neither is wired up yet, and the app says so where you would look for
-                  them rather than pretending otherwise.
+                  Automatic bank feeds need each bank&apos;s own API agreement. Filing straight from
+                  the app needs certification by the CRA and Revenu Québec, and card payments in
+                  Canadian dollars need a payment provider. None of these is wired up yet, and the
+                  app says so where you would look for them rather than pretending otherwise.
                 </p>
                 <p className="mt-4 text-sm leading-relaxed text-muted-foreground">
-                  What is real today: the ledger, the GST computation, the returns and their
-                  portal JSON, statement import and reconciliation, and every report.
+                  What is real today: the ledger, the sales tax computation and returns, payroll
+                  and its slips, the T5018 and NR4 XML, bank files for EFT and pre-authorized
+                  debits, statement import and reconciliation, and every report.
                 </p>
                 <div className="mt-6 border-t pt-5">
                   <p className="text-sm font-medium">See for yourself</p>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    The demo book has five months of trading in it — invoices, bills, payments,
-                    bank lines and a trial balance that ties.
+                    The demo book is a Toronto auto parts company with a year of trading in it,
+                    from invoices, bills and pay runs to bank lines and a trial balance that ties.
                   </p>
                   <Link
                     href="/login?demo=1"
@@ -408,7 +409,7 @@ export default function HomePage() {
                   <span className="font-semibold tracking-[-0.02em]">{BRAND.display}</span>
                 </div>
                 <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
-                  {BRAND.tagline} Accounting, GST and banking for Indian business.
+                  {BRAND.tagline} Accounting, GST/HST, payroll and banking for Canadian business.
                 </p>
               </div>
 
@@ -421,9 +422,9 @@ export default function HomePage() {
                 </div>
                 <div className="space-y-2">
                   <p className="micro-label">Compliance</p>
-                  <span className="block text-muted-foreground">GST &amp; GSTR filing</span>
-                  <span className="block text-muted-foreground">E-invoicing &amp; e-way bills</span>
-                  <span className="block text-muted-foreground">TDS &amp; MSME 43B(h)</span>
+                  <span className="block text-muted-foreground">GST/HST, QST &amp; PST returns</span>
+                  <span className="block text-muted-foreground">Payroll, T4 &amp; RL-1</span>
+                  <span className="block text-muted-foreground">T5018, NR4 &amp; FINTRAC</span>
                 </div>
                 <div className="space-y-2">
                   <p className="micro-label">Account</p>

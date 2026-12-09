@@ -61,6 +61,8 @@ const email = `owner${stamp}@example.in`;
 
   await page.goto(`${BASE}/register`, { waitUntil: 'networkidle' });
   await page.fill('#businessName', `Test Trading Co ${stamp}`);
+  // Sign-up starts as a Canadian company in this edition: these tests are India's.
+  await page.locator('[data-slot="register-country-IN"]').check();
   await page.locator('[data-slot="combobox-trigger"]').first().click();
   await page.waitForTimeout(300);
   await page.getByRole('option', { name: /Karnataka/ }).click();

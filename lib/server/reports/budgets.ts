@@ -14,17 +14,26 @@ import { sql } from 'kysely';
 import type { Executor } from '../db';
 import type { Paise } from '../../types';
 import { toPaiseFromSql } from '../money-sql';
+import { currentFyStartMonth } from '../money-context';
 
 /** '2026-27' for any date in the 2026-27 financial year. India runs Apr–Mar. */
-export function fyLabelFor(date: string): string {
+/**
+ * A budget year's label: '2026-27', the year it starts in and the next. The
+ * year starts in the company's month (April in India, usually January in
+ * Canada: money-context.ts), so for a calendar-year company '2026-27' is 2026.
+ */
+export function fyLabelFor(date: string, startMonth: number = currentFyStartMonth()): string {
   const [y, m] = date.split('-').map(Number);
-  const start = m < 4 ? y - 1 : y;
+  const start = m < startMonth ? y - 1 : y;
   return `${start}-${String((start + 1) % 100).padStart(2, '0')}`;
 }
 
-export function fyRange(label: string): { from: string; to: string } {
+export function fyRange(label: string, startMonth: number = currentFyStartMonth()): { from: string; to: string } {
   const start = Number(label.slice(0, 4));
-  return { from: `${start}-04-01`, to: `${start + 1}-03-31` };
+  const from = `${start}-${String(startMonth).padStart(2, '0')}-01`;
+  // The day before the next year starts.
+  const to = new Date(Date.UTC(start + 1, startMonth - 1, 0)).toISOString().slice(0, 10);
+  return { from, to };
 }
 
 export interface BudgetRow {

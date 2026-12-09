@@ -105,6 +105,8 @@ export async function signIn(t, { business = 'Audit Test', state = '33', stateNa
   const email = `auditor+${stamp}@example.in`;
   await page.goto(`${BASE}/register`, { waitUntil: 'load' });
   await page.locator('#businessName').fill(`${business} ${stamp}`);
+  // Sign-up starts as a Canadian company in this edition: these tests are India's.
+  await page.locator('[data-slot="register-country-IN"]').check();
   // The picker answers once the page has hydrated; open it until its search box shows.
   for (let i = 0; i < 20; i++) {
     await page.locator('[data-slot="combobox-trigger"]').first().click();

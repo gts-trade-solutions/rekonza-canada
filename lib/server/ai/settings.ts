@@ -21,6 +21,10 @@ import { trialCredits } from './config';
 export interface AiOrgSettings {
   orgName: string;
   isDemo: boolean;
+  /** Where the company is: what the assistant calls its money, its taxes and its year. */
+  country: 'IN' | 'CA';
+  /** The month its fiscal year starts: April for an Indian company, usually January for a Canadian one. */
+  fyStartMonth: number;
   enabled: boolean;
   consentAt: Date | null;
   consentByUserId: number | null;
@@ -33,7 +37,7 @@ export async function aiSettingsFor(ex: Executor, orgId: number): Promise<AiOrgS
     .selectFrom('organizations as o')
     .leftJoin('ai_settings as s', 's.org_id', 'o.id')
     .select([
-      'o.name', 'o.is_demo', 's.enabled', 's.consent_at', 's.consent_by_user_id',
+      'o.name', 'o.is_demo', 'o.country', 'o.fiscal_year_start_month', 's.enabled', 's.consent_at', 's.consent_by_user_id',
       's.user_monthly_cap_mc', 's.trial_granted_at',
     ])
     .where('o.id', '=', orgId)
@@ -43,6 +47,8 @@ export async function aiSettingsFor(ex: Executor, orgId: number): Promise<AiOrgS
   return {
     orgName: row.name,
     isDemo,
+    country: row.country === 'CA' ? 'CA' : 'IN',
+    fyStartMonth: Number(row.fiscal_year_start_month) || 4,
     enabled: isDemo || !!row.enabled,
     consentAt: row.consent_at ? new Date(row.consent_at) : null,
     consentByUserId: row.consent_by_user_id ?? null,

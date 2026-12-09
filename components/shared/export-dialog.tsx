@@ -21,6 +21,7 @@ import {
 } from '@/components/ui/dialog';
 import { downloadExport, type ExportFormat, type Sheet } from '@/lib/xlsx';
 import { today } from '@/lib/selectors';
+import { fyOf, fyRange } from '@/lib/date-range';
 
 const FORMATS: [ExportFormat, string][] = [
   ['csv', 'CSV (Comma Separated Value)'],
@@ -87,7 +88,7 @@ export function ExportDialog({ open, onOpenChange, title, noun, modules, filenam
 }) {
   const [module, setModule] = useState(modules[0]?.value ?? '');
   const [period, setPeriod] = useState<'all' | 'period'>('all');
-  const [from, setFrom] = useState(`${today().slice(0, 4)}-04-01`);
+  const [from, setFrom] = useState(() => fyRange(fyOf(today())).from);
   const [to, setTo] = useState(today());
   const [format, setFormat] = useState<ExportFormat>('csv');
   const [withPii, setWithPii] = useState(false);

@@ -15,6 +15,7 @@ import 'server-only';
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { z } from 'zod';
+import { PAYMENT_MODES } from '../payment-modes';
 import { CreateInput as InvoiceInput } from './invoice-input';
 import { BillInput } from './bill-input';
 
@@ -50,7 +51,7 @@ const PaymentBody: Schema = {
   type: 'object', required: ['kind', 'contactId', 'date', 'mode', 'amountPaise', 'bankAccountId'],
   properties: {
     kind: { type: 'string', enum: ['received', 'made'] }, contactId: id, date: ymd,
-    mode: { type: 'string', enum: ['cash', 'cheque', 'neft', 'rtgs', 'imps', 'upi', 'card', 'netbanking', 'other'] },
+    mode: { type: 'string', enum: [...PAYMENT_MODES] },
     amountPaise: money('Gross amount'), bankAccountId: id, reference: { type: 'string' }, tdsPaise: money('TDS withheld'), bankChargesPaise: money('Bank charges deducted'),
     allocations: { type: 'array', items: { type: 'object', required: ['targetType', 'targetId', 'amountPaise'], properties: { targetType: { type: 'string', enum: ['invoice', 'bill', 'credit_note', 'vendor_credit', 'retainer', 'opening'] }, targetId: id, amountPaise: money('Applied') } } },
     notes: { type: 'string' },

@@ -8,6 +8,7 @@
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
+import { usePaymentModes } from '@/lib/use-payment-modes';
 import {
   ChevronDown, FileText, Info, Loader2, Save, Send, Settings2,
 } from 'lucide-react';
@@ -64,12 +65,6 @@ const VARIANT = {
   // Zoho's New Bill Of Supply: exempt, nil-rated or non-GST goods, no tax at all (Rule 49).
   bill_of_supply: { title: 'New Bill Of Supply', noun: 'Bill of supply', back: '/sales/invoices' },
 } as const;
-
-const MODES = [
-  { value: 'cash', label: 'Cash' }, { value: 'upi', label: 'UPI' }, { value: 'card', label: 'Card' },
-  { value: 'neft', label: 'NEFT' }, { value: 'imps', label: 'IMPS' }, { value: 'rtgs', label: 'RTGS' },
-  { value: 'cheque', label: 'Cheque' }, { value: 'netbanking', label: 'Net banking' }, { value: 'other', label: 'Other' },
-];
 
 export function InvoiceForm({ variant = 'invoice', editing }: {
   variant?: InvoiceVariant;
@@ -168,6 +163,8 @@ export function InvoiceForm({ variant = 'invoice', editing }: {
   const eco95 = viaEco && ecoSection === '9_5';
   const billOfSupply = variant === 'bill_of_supply' || !!ed?.billOfSupply;
   const [paidMode, setPaidMode] = useState('cash');
+  // India's ways to pay, or Canada's (lib/payment-modes.ts).
+  const payModes = usePaymentModes(paidMode);
   const [paidBankId, setPaidBankId] = useState('');
   const [paidRef, setPaidRef] = useState('');
   // Editing a sales receipt: its counter payment is edited with it, starting as it was taken.
@@ -1194,7 +1191,7 @@ export function InvoiceForm({ variant = 'invoice', editing }: {
               <p className="font-medium">Payment received{variant === 'receipt' ? ' at the counter' : ''}</p>
               <select value={paidMode} onChange={(e) => { setPaidMode(e.target.value); setPaidBankId(''); }} aria-label="Payment mode"
                 className="h-8 rounded-md border bg-background px-2 text-xs">
-                {MODES.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+                {payModes.options.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
               </select>
               <Combobox options={bankOptions} value={paidBankId} onChange={setPaidBankId} placeholder="Deposit to" showAvatar={false} className="h-8 text-xs" />
               <Input value={paidRef} onChange={(e) => setPaidRef(e.target.value)} placeholder="Reference (UPI ref, cheque no.)" className="h-8 text-xs" />

@@ -20,10 +20,10 @@ import { Button } from '@/components/ui/button';
 import type { InvoiceDetail } from '@/lib/api/client';
 import { upiPayUri } from '@/lib/billing/upi';
 import { foreignWords, hsnHeading } from '@/lib/invoice-format';
-import { formatINR, currencySymbol } from '@/lib/money';
+import { formatINR, currencySymbol, currencyName } from '@/lib/money';
 import { stateName, stateTaxLabel } from '@/lib/tax/gst';
 import { cn } from '@/lib/utils';
-import { isPrintLanguage, PRINT_LANGUAGES, type PrintLanguage } from '@/lib/print-languages';
+import { isPrintLanguage, printLanguagesFor, type PrintLanguage } from '@/lib/print-languages';
 import { printPage } from '@/lib/output-guard';
 import { useDocumentTitle } from '@/lib/use-document-title';
 import { DEFAULT_TEMPLATE, formatTitle, invoiceFormatOf, layoutForInvoice, type InvoiceFormat } from '@/lib/print-template';
@@ -63,6 +63,8 @@ interface Copy {
   key: string;
   label: string;
 }
+
+const isCanadianInvoice = (inv: Pick<InvoiceDetail, 'supplyType'>) => inv.supplyType === 'ca_domestic' || inv.supplyType === 'ca_export';
 
 function copiesFor(kind: string): Copy[] {
   // A document with any goods on it travels, so it gets the transporter's copy.
@@ -188,7 +190,8 @@ function screenWarnings(inv: InvoiceDetail): { id: string; node: ReactNode }[] {
  * way back into the app or the notes meant for the people who raised it.
  */
 export function PrintView({ inv, shared = false }: { inv: InvoiceDetail; shared?: boolean }) {
-  const copies = copiesFor(inv.supplyKind);
+  // Rule 48's copies (recipient, transporter, supplier) are India's; a Canadian invoice is one document.
+  const copies = isCanadianInvoice(inv) ? [{ key: 'original', label: '' }] : copiesFor(inv.supplyKind);
   const [copy, setCopy] = useState('original');
   const [lang, setLang] = useState<PrintLanguage | ''>(isPrintLanguage(inv.seller.printLanguage) ? inv.seller.printLanguage : '');
   const shown = copy === 'all' ? copies : copies.filter((c) => c.key === copy);
@@ -212,7 +215,7 @@ export function PrintView({ inv, shared = false }: { inv: InvoiceDetail; shared?
           </Button>
         )}
         <div className="flex flex-wrap items-center gap-2">
-          {!shared && <div className="flex flex-wrap rounded-[3px] border p-0.5 text-xs" role="group" aria-label="Which copy to print" data-slot="copy-picker">
+          {!shared && copies.length > 1 && <div className="flex flex-wrap rounded-[3px] border p-0.5 text-xs" role="group" aria-label="Which copy to print" data-slot="copy-picker">
             {[...copies, { key: 'all', label: 'All copies' }].map((c) => (
               <button
                 key={c.key}
@@ -231,7 +234,7 @@ export function PrintView({ inv, shared = false }: { inv: InvoiceDetail; shared?
           <select value={lang} onChange={(e) => setLang(e.target.value as PrintLanguage | '')} aria-label="Second language"
             className="h-8 rounded-[3px] border bg-background px-2 text-xs">
             <option value="">English only</option>
-            {Object.entries(PRINT_LANGUAGES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            {printLanguagesFor(inv.supplyType === 'ca_domestic' || inv.supplyType === 'ca_export' ? 'CA' : 'IN').map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
           {shared && inv.payLink && (
             <Button size="sm" asChild data-slot="pay-online">
@@ -259,7 +262,7 @@ export function PrintView({ inv, shared = false }: { inv: InvoiceDetail; shared?
 
       <SheetLang.Provider value={lang || null}>
         {shown.map((c, i) => (
-          <InvoiceSheet key={c.key} inv={inv} copyLabel={c.label} last={i === shown.length - 1} />
+          <InvoiceSheet key={c.key} inv={inv} copyLabel={c.label || null} last={i === shown.length - 1} />
         ))}
       </SheetLang.Provider>
     </div>
@@ -268,7 +271,7 @@ export function PrintView({ inv, shared = false }: { inv: InvoiceDetail; shared?
 
 /** One invoice's recipient copy, for printing several at once (/print/bulk). */
 export function InvoiceSheetPrint({ inv, last }: { inv: InvoiceDetail; last: boolean }) {
-  return <InvoiceSheet inv={inv} copyLabel="Original for recipient" last={last} />;
+  return <InvoiceSheet inv={inv} copyLabel={isCanadianInvoice(inv) ? null : 'Original for recipient'} last={last} />;
 }
 
 /** Which of the three invoice formats this one prints in: goods, services or export. */
@@ -396,7 +399,7 @@ export function invoiceModel(inv: InvoiceDetail, copyLabel: string | null): Shee
     payment: <PaymentDetails inv={inv} />,
     extra: fx ? (
       <div data-slot="invoice-inr-total">
-        <p className="text-[#6c6c6c]">Total in Indian Rupees</p>
+        <p className="text-[#6c6c6c]">Total in {currencyName()}s</p>
         <p className="font-medium">{formatINR(inv.totalPaise)} at {currencySymbol()}{fx.rate} per {fx.currency}</p>
       </div>
     ) : null,
@@ -432,7 +435,7 @@ export function InvoiceDocument({ inv, ribbon, copyLabel = null, last = true }: 
   return <ZohoSheet model={invoiceModel(inv, copyLabel)} template={t} layout={layoutForInvoice(t, invoiceFormat(inv), inv.printTemplate)} ribbon={ribbon} last={last} />;
 }
 
-function InvoiceSheet({ inv, copyLabel, last }: { inv: InvoiceDetail; copyLabel: string; last: boolean }) {
+function InvoiceSheet({ inv, copyLabel, last }: { inv: InvoiceDetail; copyLabel: string | null; last: boolean }) {
   return <InvoiceDocument inv={inv} copyLabel={copyLabel} last={last} />;
 }
 

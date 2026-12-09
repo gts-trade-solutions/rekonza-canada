@@ -46,7 +46,7 @@ function CashFlow() {
   return (
     <ReportShell
       title="Cash Flow"
-      description="Profit is an opinion; cash is a fact. This traces every rupee that actually entered or left your bank and cash accounts, grouped by what caused it."
+      description="Profit is an opinion; cash is a fact. This traces all the money that actually entered or left your bank and cash accounts, grouped by what caused it."
       range={range}
       onRangeChange={setRange}
       extraActions={<CustomizeButton onClick={() => custom.setOpen(true)} active={!!custom.spec} />}

@@ -23,12 +23,13 @@ import { Field } from '@/components/shared/form-bits';
 import { accounts as accountsApi, api, type AccountRow } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
 import { usePermission } from '@/lib/store/hooks';
+import { fyOf, fyRange } from '@/lib/date-range';
+import { today } from '@/lib/selectors';
 
 interface Line { id: string; entryId: string; entryNo: number; date: string; sourceType: string; memo: string | null; description: string | null; party: string | null; debitPaise: number; creditPaise: number }
 interface Recent { id: string; entryNo: number; date: string; memo: string | null; amountPaise: number; reversed: boolean }
 
-const today = () => new Date(Date.now() + 5.5 * 3_600_000).toISOString().slice(0, 10);
-const fyStart = () => { const t = today(); return `${Number(t.slice(0, 4)) - (Number(t.slice(5, 7)) < 4 ? 1 : 0)}-04-01`; };
+const fyStart = () => fyRange(fyOf(today())).from;
 // Accounts other ledgers hang off: not offered (the server refuses them too).
 const FIXED = new Set(['receivable', 'payable', 'bank', 'cash', 'bank_od', 'credit_card', 'tax', 'stock', 'branch', 'advance']);
 

@@ -7,6 +7,8 @@ import { toPaiseFromSql } from '@/lib/server/money-sql';
 import { assertFresh } from '@/lib/server/concurrency';
 import { logAudit, auditMeta, snapshot, changesBetween, describeChanges } from '@/lib/server/audit';
 import { deleteAccount } from '@/lib/server/services/accountant-changes';
+import { taxProfile } from '@/lib/server/services/tax-profile';
+import { INDIA_ONLY } from '@/lib/server/ledger/chart-canada';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // The chart of accounts.
@@ -60,10 +62,12 @@ export const GET = route(
        GROUP BY account_id
     `.execute(db);
     const moveBy = new Map(movement.map((m) => [m.id, m]));
+    // A Canadian company's chart keeps India's heads switched off (chart-canada.ts); one never posted to is not shown at all.
+    const indiaOnly = (await taxProfile(db, orgId)).country === 'CA' ? new Set<string>(INDIA_ONLY.filter(Boolean)) : null;
 
     return {
       ...(hideFigures ? { figuresHidden: true } : {}),
-      accounts: rows.map((a) => {
+      accounts: rows.filter((a) => !indiaOnly || a.is_active || !indiaOnly.has(a.code) || moveBy.has(a.id)).map((a) => {
         const m = moveBy.get(a.id);
         const dr = toPaiseFromSql(m?.dr ?? '0');
         const cr = toPaiseFromSql(m?.cr ?? '0');

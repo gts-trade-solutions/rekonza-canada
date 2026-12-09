@@ -31,13 +31,12 @@ import { budgetPlans, type BudgetPlanSummary, type BudgetVarianceCell } from '@/
 import { useApi } from '@/lib/api/use-api';
 import { usePermission } from '@/lib/store/hooks';
 import { cn } from '@/lib/utils';
+import { fyLabelText, fyStoredLabel } from '@/lib/date-range';
+import { today } from '@/lib/selectors';
 
 const PERIOD_LABEL: Record<BudgetPlanSummary['period'], string> = { monthly: 'Monthly', quarterly: 'Quarterly', half_yearly: 'Half-yearly', yearly: 'Yearly' };
-const currentFy = () => {
-  const d = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
-  const y = Number(d.slice(0, 4)) - (Number(d.slice(5, 7)) < 4 ? 1 : 0);
-  return `${y}-${String((y + 1) % 100).padStart(2, '0')}`;
-};
+// The year today falls in, by the company's own fiscal year (lib/date-range.ts).
+const currentFy = () => fyStoredLabel(today());
 const scopeOf = (p: Pick<BudgetPlanSummary, 'branchName' | 'costCentreName' | 'projectName'>) =>
   p.costCentreName ? `Cost centre: ${p.costCentreName}` : p.projectName ? `Project: ${p.projectName}` : p.branchName ? `Branch: ${p.branchName}` : 'Whole business';
 
@@ -88,7 +87,7 @@ function Budgets() {
             <label className="space-y-1 text-[11px] font-medium text-muted-foreground">
               <span className="block">Financial year</span>
               <select value={fy} onChange={(e) => setFy(e.target.value)} className="h-9 rounded-md border bg-background px-2 text-sm" data-slot="budget-fy">
-                {[...new Set([fy, ...(state.data?.years ?? [])])].sort().reverse().map((y) => <option key={y} value={y}>FY {y}</option>)}
+                {[...new Set([fy, ...(state.data?.years ?? [])])].sort().reverse().map((y) => <option key={y} value={y}>FY {fyLabelText(y)}</option>)}
               </select>
             </label>
             <Button size="sm" variant="outline" asChild className="gap-1.5"><Link href="/reports/budget-vs-actuals"><BarChart3 className="size-4" /> Budget vs Actuals</Link></Button>
@@ -108,7 +107,7 @@ function Budgets() {
       {tab === 'budgets' ? (
         <AsyncPage state={state} loading={<LoadingRows rows={6} />}>
           {(d) => d.plans.length === 0 ? (
-            <EmptyState icon={BarChart3} title={`No budgets for FY ${fy} yet`}
+            <EmptyState icon={BarChart3} title={`No budgets for FY ${fyLabelText(fy)} yet`}
               description="New Budget → name it, choose monthly, quarterly, half-yearly or yearly, add the income and expense accounts, and enter the amounts (or fill them from last year's actuals). Then open Budget vs Actuals to see the variance."
               action={canCreate ? <Button size="sm" asChild><Link href={`/accountant/budgets/edit?fy=${fy}`}><Plus className="size-4" /> New Budget</Link></Button> : undefined} />
           ) : (
@@ -210,7 +209,7 @@ function Budgets() {
             <Field label="New name" required><Input value={cloneName} onChange={(e) => setCloneName(e.target.value)} data-slot="clone-name" /></Field>
             <Field label="Financial year">
               <select value={cloneFy} onChange={(e) => setCloneFy(e.target.value)} className="h-9 w-full rounded-md border bg-background px-2 text-sm">
-                {[...new Set([cloneFy, ...(state.data?.years ?? [])])].sort().reverse().map((y) => <option key={y} value={y}>FY {y}</option>)}
+                {[...new Set([cloneFy, ...(state.data?.years ?? [])])].sort().reverse().map((y) => <option key={y} value={y}>FY {fyLabelText(y)}</option>)}
               </select>
             </Field>
             <Field label="Change every amount by %"><Input type="number" value={clonePct} onChange={(e) => setClonePct(e.target.value)} data-slot="clone-pct" /></Field>

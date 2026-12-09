@@ -647,7 +647,7 @@ export function QuickItemDialog({
               label="Barcode"
               hint={
                 barcodeField
-                  ? `Saved as the item's ${CODE_LABEL[barcodeField]}; scanning it adds this item with its HSN.`
+                  ? `Saved as the item's ${CODE_LABEL[barcodeField]}; scanning it adds this item${canadian ? '' : ' with its HSN'}.`
                   : codeField === 'sku'
                     ? 'This looks like a stock code: it is saved as the SKU.'
                     : 'The number under the barcode on the pack (UPC, EAN or ISBN). Scan it or type it.'

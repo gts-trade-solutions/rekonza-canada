@@ -11,6 +11,7 @@ import { StatusBadge } from '@/components/shared/status-badge';
 import { bills, type BillListItem, type BillListResponse } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
 import { toRupees } from '@/lib/money';
+import { useCanadian } from '@/lib/tax/use-ca-rates';
 
 const short = (d: string) => new Date(d).toLocaleDateString('en-IN');
 
@@ -46,6 +47,9 @@ const columns: GridColumn<BillListItem>[] = [
 ];
 
 export default function BillDetailsPage() {
+  // A Canadian bill holds back Part XIII tax from a non-resident where an Indian one holds TDS.
+  const canadian = useCanadian();
+  const shown = canadian ? columns.map((c) => (c.key === 'tds' ? { ...c, header: 'Part XIII' } : c)) : columns;
   const [range, setRange] = useReportRange();
   const state = useApi<BillListResponse>(
     () => bills.list({ from: range.from, to: range.to, limit: 500 }),
@@ -55,15 +59,15 @@ export default function BillDetailsPage() {
   return (
     <ReportShell
       title="Bill Details"
-      description="Every supplier bill in the period, with TDS withheld and what is still owed."
+      description={canadian ? 'Every supplier bill in the period, with Part XIII tax held back from non-residents and what is still owed.' : 'Every supplier bill in the period, with TDS withheld and what is still owed.'}
       range={range}
       onRangeChange={setRange}
       onExport={() => {
-        if (state.data) downloadCsv('bill-details.csv', gridCsv(state.data.bills, columns));
+        if (state.data) downloadCsv('bill-details.csv', gridCsv(state.data.bills, shown));
       }}
     >
       <AsyncPage state={state}>
-        {(d) => <ReportGrid rows={d.bills} columns={columns} emptyMessage="No bills in this period." />}
+        {(d) => <ReportGrid rows={d.bills} columns={shown} emptyMessage="No bills in this period." />}
       </AsyncPage>
     </ReportShell>
   );

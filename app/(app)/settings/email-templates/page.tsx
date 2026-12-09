@@ -52,7 +52,8 @@ const BY_KIND: Record<string, Record<string, string>> = {
 const canadianSample = (v: string) => v
   .replace(/₹/g, '$').replace('1,18,000.00', '118,000.00').replace('1,06,200.00', '106,200.00')
   .replace(/\/26-27\//g, '/2026/').replace('Kumar Stores', 'Toronto Garage').replace('01 Apr 2026', '01 Jan 2026')
-  .replace('Paid by NEFT, reference UTR123', 'Paid by EFT, reference 0042');
+  .replace('Paid by NEFT, reference UTR123', 'Paid by EFT, reference 0042')
+  .replace('delivery challan', 'packing slip').replace('DC/2026/', 'PS/2026/').replace('this challan', 'this packing slip');
 const fill = (t: string, kind: string, ca = false) => t.replace(/\{([A-Za-z_]+)\}/g, (w, k: string) => {
   const raw = BY_KIND[kind]?.[k.toLowerCase()] ?? SAMPLE[k.toLowerCase()];
   const v = raw !== undefined && ca ? canadianSample(raw) : raw;

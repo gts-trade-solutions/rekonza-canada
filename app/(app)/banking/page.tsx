@@ -36,11 +36,12 @@ import { PageHeader } from '@/components/shared/page-header';
 import { EmptyState } from '@/components/shared/empty-state';
 import { AsyncPage, LoadingRows, Refreshing } from '@/components/shared/async-state';
 import { usePermission } from '@/lib/store/hooks';
-import { formatINR } from '@/lib/money';
+import { formatINR, moneyLocale } from '@/lib/money';
 import { api, ApiError } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
 import { cn } from '@/lib/utils';
 import { RowActions } from '@/components/shared/row-actions';
+import { useCanadian } from '@/lib/tax/use-ca-rates';
 
 type TileKey = 'bank' | 'card' | 'cash' | 'clearing';
 interface AccountRow {
@@ -77,19 +78,22 @@ const EXTRAS = [
 const short = (iso: string, period: '30d' | '12m') => {
   const d = new Date(`${iso}T00:00:00`);
   return period === '30d'
-    ? d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })
-    : d.toLocaleDateString('en-IN', { month: 'short', year: '2-digit' });
+    ? d.toLocaleDateString(moneyLocale().locale, { day: '2-digit', month: 'short' })
+    : d.toLocaleDateString(moneyLocale().locale, { month: 'short', year: '2-digit' });
 };
-/** The chart's axis in Zoho's short form: 1.2 K, 3.4 L, 1.1 Cr. */
+/** The chart's axis in Zoho's short form: 1.2 K, 3.4 L, 1.1 Cr in India; 1.2 K, 3.4 M elsewhere. */
 const compact = (rupees: number) => {
   const a = Math.abs(rupees);
-  const s = a >= 1e7 ? `${+(a / 1e7).toFixed(2)} Cr` : a >= 1e5 ? `${+(a / 1e5).toFixed(2)} L` : a >= 1e3 ? `${+(a / 1e3).toFixed(2)} K` : `${Math.round(a)}`;
+  const s = moneyLocale().currency !== 'INR'
+    ? (a >= 1e9 ? `${+(a / 1e9).toFixed(2)} B` : a >= 1e6 ? `${+(a / 1e6).toFixed(2)} M` : a >= 1e3 ? `${+(a / 1e3).toFixed(2)} K` : `${Math.round(a)}`)
+    : a >= 1e7 ? `${+(a / 1e7).toFixed(2)} Cr` : a >= 1e5 ? `${+(a / 1e5).toFixed(2)} L` : a >= 1e3 ? `${+(a / 1e3).toFixed(2)} K` : `${Math.round(a)}`;
   return rupees < 0 ? `-${s}` : s;
 };
 const accountNo = (a: Pick<AccountRow, 'accountNumber' | 'accountLast4' | 'code'>) =>
   a.accountNumber ? a.accountNumber.slice(-5) : a.accountLast4 ?? a.code ?? '';
 
 export default function BankingPage() {
+  const canadian = useCanadian();
   const router = useRouter();
   const canCreate = usePermission('banking', 'create');
   const canEdit = usePermission('banking', 'edit');
@@ -364,7 +368,7 @@ export default function BankingPage() {
 
             <p className="flex items-start gap-2 px-1 text-[12px] leading-relaxed text-muted-foreground">
               <Landmark className="mt-0.5 size-3.5 shrink-0" />
-              Automatic bank feeds need a licensed Account Aggregator, which accounting software cannot be. Import a statement instead:
+              {canadian ? 'Automatic bank feeds need the bank’s own API agreement or an aggregator under contract.' : 'Automatic bank feeds need a licensed Account Aggregator, which accounting software cannot be.'} Import a statement instead:
               re-importing an overlapping one is safe, as lines already present are skipped rather than doubled.
             </p>
           </>

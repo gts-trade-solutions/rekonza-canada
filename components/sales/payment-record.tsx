@@ -35,6 +35,7 @@ import { localDay } from '@/lib/selectors';
 import { useApi } from '@/lib/api/use-api';
 import { api, payments as paymentsApi, type PaymentDetail } from '@/lib/api/client';
 import type { PrintDoc } from '@/lib/print-doc';
+import { usePaymentModes } from '@/lib/use-payment-modes';
 
 const barButton = 'inline-flex h-8 items-center gap-1.5 rounded-[3px] border px-3 text-[13px] transition-colors hover:bg-accent disabled:opacity-50';
 const day = (s: string) => new Date(`${s.slice(0, 10)}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
@@ -183,7 +184,8 @@ function RefundDialog({ p, onClose, onDone }: { p: PaymentDetail; onClose: () =>
   const masters = useApi<{ bankAccounts: { id: string; name: string; kind: string }[] }>(() => api.get('/api/masters'), []);
   const [amount, setAmount] = useState(p.unappliedPaise);
   const [date, setDate] = useState(localDay(new Date()));
-  const [mode, setMode] = useState(p.mode ?? 'neft');
+  const payModes = usePaymentModes(p.mode);
+  const [mode, setMode] = useState<string>(p.mode ?? payModes.defaultMode);
   const [bankId, setBankId] = useState(p.bankAccountId ?? '');
   const [reference, setReference] = useState('');
   const [busy, setBusy] = useState(false);
@@ -210,7 +212,7 @@ function RefundDialog({ p, onClose, onDone }: { p: PaymentDetail; onClose: () =>
           <label className="block space-y-1"><span className="text-muted-foreground">Amount*</span><MoneyInput valuePaise={amount} onChangePaise={setAmount} /></label>
           <label className="block space-y-1"><span className="text-muted-foreground">Refunded On*</span><Input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></label>
           <label className="block space-y-1"><span className="text-muted-foreground">Payment Mode</span>
-            <Combobox options={['cash', 'neft', 'upi', 'imps', 'cheque', 'card'].map((m) => ({ value: m, label: m.toUpperCase() }))} value={mode} onChange={setMode} showAvatar={false} /></label>
+            <Combobox options={payModes.options} value={mode} onChange={setMode} showAvatar={false} /></label>
           <label className="block space-y-1"><span className="text-muted-foreground">From Account*</span>
             <Combobox options={(masters.data?.bankAccounts ?? []).filter((b) => b.kind !== 'card').map((b) => ({ value: b.id, label: b.name, sublabel: b.kind }))} value={bankId} onChange={setBankId} placeholder="Select an account" /></label>
           <label className="block space-y-1"><span className="text-muted-foreground">Reference#</span><Input value={reference} onChange={(e) => setReference(e.target.value)} /></label>

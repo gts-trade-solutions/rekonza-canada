@@ -27,15 +27,20 @@ import { accounts as accountsApi, budgetPlans, projects as projectsApi, type Acc
 import { useApi } from '@/lib/api/use-api';
 import { useAppStore } from '@/lib/store';
 import { currencySymbol } from '@/lib/money';
+import { fyLabelText, fyStartMonth, fyStoredLabel } from '@/lib/date-range';
+import { today } from '@/lib/selectors';
 
 const COUNT: Record<BudgetPeriodKind, number> = { monthly: 12, quarterly: 4, half_yearly: 2, yearly: 1 };
-const MON = ['Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec', 'Jan', 'Feb', 'Mar'];
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** Each period's heading, from the month the company's year starts (April in India, usually January in Canada). */
 const labels = (fy: string, period: BudgetPeriodKind) => {
   const y = Number(fy.slice(0, 4));
-  if (period === 'monthly') return MON.map((m, i) => `${m} ${i < 9 ? y : y + 1}`.slice(0, 8));
-  if (period === 'quarterly') return ['Q1 Apr–Jun', 'Q2 Jul–Sep', 'Q3 Oct–Dec', 'Q4 Jan–Mar'];
-  if (period === 'half_yearly') return ['H1 Apr–Sep', 'H2 Oct–Mar'];
-  return [`FY ${fy}`];
+  const s = fyStartMonth() - 1;
+  const mon = (i: number) => MON[(s + i) % 12];
+  if (period === 'monthly') return Array.from({ length: 12 }, (_, i) => `${mon(i)} ${s + i > 11 ? y + 1 : y}`);
+  if (period === 'quarterly') return [0, 1, 2, 3].map((k) => `Q${k + 1} ${mon(k * 3)}–${mon(k * 3 + 2)}`);
+  if (period === 'half_yearly') return [0, 1].map((k) => `H${k + 1} ${mon(k * 6)}–${mon(k * 6 + 5)}`);
+  return [`FY ${fyLabelText(fy)}`];
 };
 const toPaise = (s: string) => Math.max(0, Math.round((Number(String(s).replace(/,/g, '')) || 0) * 100));
 const toText = (p: number) => (p ? String(p / 100) : '');
@@ -71,9 +76,7 @@ function Editor() {
 
   useEffect(() => {
     if (!fy && years.data?.years.length) {
-      const d = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
-      const y = Number(d.slice(0, 4)) - (Number(d.slice(5, 7)) < 4 ? 1 : 0);
-      setFy(`${y}-${String((y + 1) % 100).padStart(2, '0')}`);
+      setFy(fyStoredLabel(today()));
     }
   }, [years.data, fy]);
 
@@ -128,8 +131,8 @@ function Editor() {
       if (ids.length) setRows((rs) => rs.map((x) => ({ ...x, amounts: (got.get(x.accountId) ?? Array(n).fill(0)).map(toText) })));
       else setRows(r.lines.filter((l) => l.amountsPaise.some((a) => a > 0)).map((l) => ({ accountId: l.accountId, amounts: l.amountsPaise.map(toText) })));
       const anything = r.lines.some((l) => l.amountsPaise.some((a) => a > 0));
-      if (anything) toast.success(`Filled from FY ${r.sourceFy} actuals${Number(pct) ? `, ${Number(pct) > 0 ? '+' : ''}${pct}%` : ''}`);
-      else toast.info(`FY ${r.sourceFy} has no actuals for these accounts`, { description: 'Enter the amounts yourself, or use "Same amount every period" on each line.' });
+      if (anything) toast.success(`Filled from FY ${fyLabelText(r.sourceFy)} actuals${Number(pct) ? `, ${Number(pct) > 0 ? '+' : ''}${pct}%` : ''}`);
+      else toast.info(`FY ${fyLabelText(r.sourceFy)} has no actuals for these accounts`, { description: 'Enter the amounts yourself, or use "Same amount every period" on each line.' });
     } catch (e) {
       toast.error('Not filled', { description: e instanceof Error ? e.message : String(e) });
     } finally {
@@ -169,7 +172,7 @@ function Editor() {
         <Field label="Name" required><Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Original" data-slot="budget-name" /></Field>
         <Field label="Financial year" required>
           <select value={fy} onChange={(e) => setFy(e.target.value)} className="h-9 w-full rounded-md border bg-background px-2 text-sm" data-slot="budget-form-fy">
-            {[...new Set([fy, ...(years.data?.years ?? [])].filter(Boolean))].sort().reverse().map((y) => <option key={y} value={y}>FY {y}</option>)}
+            {[...new Set([fy, ...(years.data?.years ?? [])].filter(Boolean))].sort().reverse().map((y) => <option key={y} value={y}>FY {fyLabelText(y)}</option>)}
           </select>
         </Field>
         <Field label="Budget period" required>

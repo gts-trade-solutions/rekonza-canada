@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PAYMENT_MODES } from '@/lib/payment-modes';
 import { transaction } from '@/lib/server/db';
 import { route, body, forbidden } from '@/lib/server/http';
 import { hasPermission } from '@/lib/rbac';
@@ -13,7 +14,7 @@ const Input = z.object({
   side: z.enum(['received', 'made']),
   branchId: z.union([z.string(), z.number()]).optional(),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Give the payment date.'),
-  mode: z.enum(['cash', 'cheque', 'neft', 'rtgs', 'imps', 'upi', 'card', 'netbanking', 'other']),
+  mode: z.enum(PAYMENT_MODES),
   bankAccountId: z.union([z.string(), z.number()]).transform(Number),
   reference: z.string().trim().max(100).nullish(),
   rows: z.array(z.object({

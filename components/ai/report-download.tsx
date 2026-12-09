@@ -70,6 +70,7 @@ function DownloadDialog({
   const credits = useCredits();
   const session = useSession();
   const orgName = session.org?.name ?? 'Your organisation';
+  const orgTz = session.org?.timezone ?? undefined;
   const [quote, setQuote] = useState<DownloadQuote | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [outOfCredits, setOutOfCredits] = useState(false);
@@ -142,12 +143,12 @@ function DownloadDialog({
 
     try {
       if (format === 'csv') {
-        const csv = reportToCsv(res.report, { orgName, generatedAt: new Date(), origin: window.location.origin });
+        const csv = reportToCsv(res.report, { orgName, generatedAt: new Date(), origin: window.location.origin, timeZone: orgTz });
         const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-        save(url, reportFileName(res.report, 'csv'));
+        save(url, reportFileName(res.report, 'csv', new Date(), orgTz));
         setTimeout(() => URL.revokeObjectURL(url), 10_000);
       } else {
-        save(await makeImage(res.report), reportFileName(res.report, 'png'));
+        save(await makeImage(res.report), reportFileName(res.report, 'png', new Date(), orgTz));
       }
       told(res);
       onOpenChange(false);

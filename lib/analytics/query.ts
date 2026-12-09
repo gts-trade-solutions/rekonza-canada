@@ -20,6 +20,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { bucketOf, periodSequence } from './dates';
+import { fyStartMonth as companyFyStartMonth } from '../date-range';
 import { AGG_LABELS, formatForColumn } from './format';
 import { MAX_SERIES } from './palette';
 import {
@@ -251,7 +252,7 @@ export function runQuery(
   reportFilters: Filter[] = [],
   opts: QueryOptions = {},
 ): QueryResult {
-  const fy = opts.fyStartMonth ?? 4;
+  const fy = opts.fyStartMonth ?? companyFyStartMonth();
   const maxSeries = opts.maxSeries ?? MAX_SERIES;
   const measures: MeasureRef[] = spec.measures.length ? spec.measures : [{ column: null, agg: 'count' }];
   const metas = measures.map((m) => measureMeta(m, spec, data.columns));
@@ -368,7 +369,7 @@ export function runQuery(
  * the order colours are handed out in, and it is taken from the unfiltered
  * data on purpose — see `colorsFor`.
  */
-export function stableOrder(data: DatasetData, dim: DimensionRef | null | undefined, fyStartMonth = 4): string[] {
+export function stableOrder(data: DatasetData, dim: DimensionRef | null | undefined, fyStartMonth = companyFyStartMonth()): string[] {
   const k = keyer(data, dim, fyStartMonth);
   if (!k) return [];
   const counts = new Map<string, { label: string; n: number }>();

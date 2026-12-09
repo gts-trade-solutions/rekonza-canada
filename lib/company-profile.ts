@@ -13,6 +13,18 @@ export const COMPANY_TYPES = [
   'Trust, society or AOP',
 ] as const;
 
+/** The kinds of business a Canadian company may be. */
+export const CA_COMPANY_TYPES = [
+  'Sole proprietorship',
+  'Partnership',
+  'Corporation (federal)',
+  'Corporation (provincial)',
+  'Co-operative',
+  'Not-for-profit corporation',
+  'Registered charity',
+  'Trust',
+] as const;
+
 export const BUSINESS_NATURES = [
   'Manufacturer',
   'Trader (wholesale)',

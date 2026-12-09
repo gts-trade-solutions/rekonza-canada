@@ -3,6 +3,7 @@ import type { Executor } from '@/lib/server/db';
 import { asId } from '@/lib/server/http';
 import { toPaiseFromSql } from '@/lib/server/money-sql';
 import { ownedBy, ownerScope } from '../own-records';
+import { currentFyStartMonth } from '../money-context';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // A customer's or vendor's record, as Zoho shows it beyond the master: the
@@ -203,8 +204,8 @@ export interface IncomeMonth { month: string; amountPaise: number }
 /** Zoho's periods for the chart: This Fiscal Year, Previous Fiscal Year, Last 12 Months, Last 6 Months. */
 export type IncomePeriod = 'this_fy' | 'prev_fy' | 'last_12' | 'last_6';
 
-/** The months a period covers: the last six or twelve to this one, or a financial year from April. */
-export function incomeMonths(period: IncomePeriod, today: string): string[] {
+/** The months a period covers: the last six or twelve to this one, or a financial year from its first month (April in India). */
+export function incomeMonths(period: IncomePeriod, today: string, fyStartMonth: number = currentFyStartMonth()): string[] {
   const [y, m] = today.slice(0, 7).split('-').map(Number);
   let startY: number, startM: number, count: number;
   if (period === 'last_6' || period === 'last_12') {
@@ -212,9 +213,9 @@ export function incomeMonths(period: IncomePeriod, today: string): string[] {
     const s = new Date(Date.UTC(y, m - 1 - (count - 1), 1));
     startY = s.getUTCFullYear(); startM = s.getUTCMonth() + 1;
   } else {
-    // The financial year runs April to March: the one today falls in, or the one before.
-    const fyStart = m >= 4 ? y : y - 1;
-    startY = period === 'this_fy' ? fyStart : fyStart - 1; startM = 4; count = 12;
+    // The company's financial year (April to March in India): the one today falls in, or the one before.
+    const fyStart = m >= fyStartMonth ? y : y - 1;
+    startY = period === 'this_fy' ? fyStart : fyStart - 1; startM = fyStartMonth; count = 12;
   }
   return Array.from({ length: count }, (_, i) => new Date(Date.UTC(startY, startM - 1 + i, 1)).toISOString().slice(0, 7));
 }

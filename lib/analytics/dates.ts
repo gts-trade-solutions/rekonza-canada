@@ -18,6 +18,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import type { DateGrain } from './types';
+import { fyStartMonth as companyFyStartMonth } from '../date-range';
 
 export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const MONTH_INDEX: Record<string, number> = Object.fromEntries(
@@ -127,15 +128,18 @@ const parts = (iso: string) => {
 };
 
 /** The financial year a date falls in, named by the year it starts. */
-export function fyStartYear(iso: string, fyStartMonth = 4): number {
+export function fyStartYear(iso: string, fyStartMonth = companyFyStartMonth()): number {
   const { y, m } = parts(iso);
   return m >= fyStartMonth ? y : y - 1;
 }
 
-export const fyLabel = (startYear: number, short = false) =>
-  short
-    ? `FY${String(startYear % 100).padStart(2, '0')}-${String((startYear + 1) % 100).padStart(2, '0')}`
-    : `FY ${startYear}-${String((startYear + 1) % 100).padStart(2, '0')}`;
+/** 'FY 2026-27' (short 'FY26-27'); 'FY 2026' ('FY26') for a year that is the calendar year. */
+export const fyLabel = (startYear: number, short = false, startMonth = companyFyStartMonth()) =>
+  startMonth === 1
+    ? (short ? `FY${String(startYear % 100).padStart(2, '0')}` : `FY ${startYear}`)
+    : short
+      ? `FY${String(startYear % 100).padStart(2, '0')}-${String((startYear + 1) % 100).padStart(2, '0')}`
+      : `FY ${startYear}-${String((startYear + 1) % 100).padStart(2, '0')}`;
 
 /** ISO-8601 week: weeks start on Monday, and week 1 holds the year's first Thursday. */
 function isoWeek(iso: string): { year: number; week: number } {
@@ -160,14 +164,14 @@ export interface Bucket {
  * The key sorts correctly as text for every grain, which is what lets the
  * query engine order periods without parsing its own labels back.
  */
-export function bucketOf(iso: string, grain: DateGrain, fyStartMonth = 4): Bucket {
+export function bucketOf(iso: string, grain: DateGrain, fyStartMonth = companyFyStartMonth()): Bucket {
   const { y, m, d } = parts(iso);
   switch (grain) {
     case 'year':
       return { key: `${y}`, label: `${y}` };
     case 'fy': {
       const fy = fyStartYear(iso, fyStartMonth);
-      return { key: `${fy}`, label: fyLabel(fy) };
+      return { key: `${fy}`, label: fyLabel(fy, false, fyStartMonth) };
     }
     case 'quarter': {
       const q = Math.floor((m - 1) / 3) + 1;
@@ -176,7 +180,7 @@ export function bucketOf(iso: string, grain: DateGrain, fyStartMonth = 4): Bucke
     case 'fq': {
       const fy = fyStartYear(iso, fyStartMonth);
       const q = Math.floor(((m - fyStartMonth + 12) % 12) / 3) + 1;
-      return { key: `${fy}-${q}`, label: `Q${q} ${fyLabel(fy, true)}` };
+      return { key: `${fy}-${q}`, label: `Q${q} ${fyLabel(fy, true, fyStartMonth)}` };
     }
     case 'month':
       return { key: `${y}-${pad(m)}`, label: `${MONTHS[m - 1]} ${y}` };
@@ -256,7 +260,7 @@ export function periodSequence(
   minIso: string,
   maxIso: string,
   grain: DateGrain,
-  fyStartMonth = 4,
+  fyStartMonth = companyFyStartMonth(),
 ): Bucket[] | null {
   const out: Bucket[] = [];
   const end = periodStart(maxIso, grain, fyStartMonth).getTime();

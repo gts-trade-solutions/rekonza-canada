@@ -18,6 +18,7 @@ import { openingSummary } from './opening-balances';
 import { CODE } from '../ledger/chart-of-accounts';
 import { rule37 } from '../gst/itc-reversals';
 import { currencySymbol, moneyLocale } from '../../money';
+import { taxProfile } from './tax-profile';
 
 export interface CloseCheck {
   id: string;
@@ -38,6 +39,7 @@ export async function closeChecks(
   ex: Executor, orgId: number, _from: string, to: string, opts: { yearEnd?: boolean } = {},
 ): Promise<{ checks: CloseCheck[]; passed: number; blockers: number }> {
   const count = async (fn: () => Promise<{ n: string } | undefined>) => Number((await fn())?.n ?? 0);
+  const canadian = (await taxProfile(ex, orgId)).country === 'CA';
 
   const [tb, unreconciled, drafts, noIrn, itcRisk, unapplied, openBills] = await Promise.all([
     trialBalance(ex, orgId, to),
@@ -61,7 +63,7 @@ export async function closeChecks(
   const checks: CloseCheck[] = [
     {
       id: 'balance', label: 'Trial balance agrees',
-      detail: tb.balanced ? 'Debits and credits match to the paisa.' : 'The books do not balance — this must be fixed before closing.',
+      detail: tb.balanced ? `Debits and credits match to the ${canadian ? 'cent' : 'paisa'}.` : 'The books do not balance — this must be fixed before closing.',
       count: tb.balanced ? 0 : 1, href: '/reports/trial-balance', blocking: true,
     },
     {
@@ -96,9 +98,31 @@ export async function closeChecks(
     },
   ];
 
+  if (canadian) {
+    // India's e-invoices, GSTR-2B and Rule 37 have no Canadian counterpart.
+    // What the CRA asks instead: an input tax credit on a purchase of $100 or
+    // more needs the supplier's GST/HST registration number on file (Input Tax
+    // Credit Information Regulations).
+    const noBn = await count(() => ex.selectFrom('bills').innerJoin('contacts', 'contacts.id', 'bills.vendor_id')
+      .select(sql<string>`COUNT(*)`.as('n'))
+      .where('bills.org_id', '=', orgId).where('bills.status', 'not in', ['draft', 'void']).where('bills.bill_date', '<=', to)
+      .where(sql<boolean>`bills.cgst + bills.igst > 0`).where('bills.total', '>=', '100')
+      .where((eb) => eb.or([eb('contacts.gstin', 'is', null), eb('contacts.gstin', '=', '')]))
+      .executeTakeFirst());
+    const keep = checks.filter((c) => c.id !== 'irn' && c.id !== 'itc');
+    checks.length = 0;
+    checks.push(...keep, {
+      id: 'itc-bn', label: 'Input tax credits backed by a GST/HST number',
+      detail: noBn
+        ? `${noBn} bill(s) of $100 or more claim GST/HST from a supplier with no GST/HST number on file. Add it to the vendor before the credit is claimed.`
+        : 'Every bill claiming GST/HST from $100 up has the supplier’s GST/HST number.',
+      count: noBn, href: '/purchases/vendors', blocking: false,
+    });
+  }
+
   // Credit on suppliers unpaid for 180 days has to come out of the return (Rule 37).
-  const rule37Due = (await rule37(ex, orgId, to)).filter((r) => r.status === 'due').length;
-  checks.push({
+  const rule37Due = canadian ? 0 : (await rule37(ex, orgId, to)).filter((r) => r.status === 'due').length;
+  if (!canadian) checks.push({
     id: 'rule37', label: 'Credit reversed on suppliers unpaid after 180 days',
     detail: rule37Due ? `${rule37Due} bill(s) are past 180 days unpaid; reverse their credit in this month's return.` : 'No credit is owed back under Rule 37.',
     count: rule37Due, href: '/gst/itc-reversals', blocking: false,

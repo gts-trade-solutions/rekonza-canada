@@ -31,6 +31,7 @@ import {
   type InvoiceFormat, type PrintTemplate, type TemplateDoc, type TemplateKey,
 } from '@/lib/print-template';
 import { RowActions, useConfirmDelete } from '@/components/shared/row-actions';
+import { useCanadian } from '@/lib/tax/use-ca-rates';
 
 export default function PdfTemplatesPage() {
   return <Suspense fallback={null}><Templates /></Suspense>;
@@ -63,7 +64,9 @@ function Body({ data, doc, format, onSaved }: { data: PdfTemplateSettings; doc: 
   // Invoices come in three formats (goods, services, export), each with its own default template and title.
   const invoice = doc === 'invoice';
   const title = invoice ? formatTitle(t, format) : null;
-  const model = useMemo(() => sampleModel(data.business, doc, invoice ? format : undefined, title ?? undefined), [data.business, doc, invoice, format, title]);
+  // A Canadian company previews its own documents: dollars, GST/HST, no HSN column (template-gallery.tsx).
+  const canadian = useCanadian();
+  const model = useMemo(() => sampleModel(data.business, doc, invoice ? format : undefined, title ?? undefined, canadian), [data.business, doc, invoice, format, title, canadian]);
   const def = invoice ? layoutForInvoice(t, format) : layoutFor(t, doc);
   const all = invoice ? [...new Set([def, ...templatesOf(t, doc)])] : templatesOf(t, doc);
   const list = all.filter((k) => templateInfo(k).name.toLowerCase().includes(query.trim().toLowerCase()));
@@ -150,7 +153,7 @@ function Body({ data, doc, format, onSaved }: { data: PdfTemplateSettings; doc: 
           </div>
         )}
         {invoice && (
-          <FormatTitle key={format} format={format} title={title ?? ''} canEdit={canEdit} onSave={saveTitle} />
+          <FormatTitle key={format} format={format} title={title ?? ''} canEdit={canEdit} onSave={saveTitle} canadian={canadian} />
         )}
         <div className="flex flex-wrap items-center gap-3 border-b px-6 py-3">
           <div className="relative w-64">
@@ -222,7 +225,7 @@ function Body({ data, doc, format, onSaved }: { data: PdfTemplateSettings; doc: 
 }
 
 /** Which invoices print in a format, and the title they carry (Zoho's "Document Title"). */
-function FormatTitle({ format, title, canEdit, onSave }: { format: InvoiceFormat; title: string; canEdit: boolean; onSave: (t: string) => Promise<void> }) {
+function FormatTitle({ format, title, canEdit, onSave, canadian = false }: { format: InvoiceFormat; title: string; canEdit: boolean; onSave: (t: string) => Promise<void>; canadian?: boolean }) {
   const [text, setText] = useState(title);
   const [busy, setBusy] = useState(false);
   const WHO: Record<InvoiceFormat, string> = {
@@ -230,9 +233,15 @@ function FormatTitle({ format, title, canEdit, onSave }: { format: InvoiceFormat
     services: 'Invoices for services print in this format: the SAC column, quantities without a unit, and two copies (recipient, supplier).',
     export: 'Exports print in this format: the LUT or IGST endorsement, the invoice currency, the country, port code and shipping bill.',
   };
+  // India's HSN and SAC columns, copies and LUT are not on a Canadian invoice.
+  const WHO_CA: Record<InvoiceFormat, string> = {
+    goods: 'Invoices for goods print in this format: quantities with their unit.',
+    services: 'Invoices for services print in this format: quantities without a unit.',
+    export: 'Invoices to customers outside Canada print in this format: zero-rated, in the invoice currency, with the country.',
+  };
   return (
     <div className="flex flex-wrap items-end gap-4 border-b bg-surface px-6 py-3" data-slot="invoice-format-title">
-      <p className="min-w-[260px] flex-1 text-[12.5px] text-muted-foreground">{WHO[format]}</p>
+      <p className="min-w-[260px] flex-1 text-[12.5px] text-muted-foreground">{(canadian ? WHO_CA : WHO)[format]}</p>
       <label className="space-y-1">
         <span className="block text-[12px] font-medium">Document Title</span>
         <Input value={text} maxLength={60} disabled={!canEdit} onChange={(e) => setText(e.target.value)} className="h-8 w-56 text-[13px]" data-slot="format-title-input" />

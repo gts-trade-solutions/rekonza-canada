@@ -40,13 +40,11 @@ import { useSession } from '@/components/layout/session-provider';
 import { cn } from '@/lib/utils';
 import { NextNumberField } from '@/components/forms/next-number-field';
 import type { PaymentMode } from '@/lib/types';
+import { defaultMode } from '@/lib/payment-modes';
+import { useModeCountry, usePaymentModes } from '@/lib/use-payment-modes';
 import { advanceGstField, advanceProblem, advanceQuestionApplies, advanceTaxPaise, defaultAdvanceFor, type AdvanceFor } from '@/lib/gst/advance-for';
 import { baseCurrency, currencySymbol } from '@/lib/money';
 
-const MODES: { value: PaymentMode; label: string }[] = [
-  { value: 'cash', label: 'Cash' }, { value: 'neft', label: 'Bank Transfer (NEFT)' }, { value: 'upi', label: 'UPI' },
-  { value: 'imps', label: 'IMPS' }, { value: 'cheque', label: 'Cheque' }, { value: 'card', label: 'Credit Card' }, { value: 'gateway', label: 'Online gateway' },
-];
 const day = (s: string) => new Date(`${s.slice(0, 10)}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
 
 function NewPaymentInner() {
@@ -63,7 +61,11 @@ function NewPaymentInner() {
   const bankLineId = params.get('bank_line');
   const lineAmountPaise = bankLineId ? Math.max(0, Number(params.get('amount') ?? 0) || 0) : 0;
   const [date, setDate] = useState(params.get('date') ?? today());
-  const [mode, setMode] = useState<PaymentMode>('neft');
+  const country = useModeCountry();
+  const [mode, setMode] = useState<PaymentMode>(defaultMode(country));
+  // India's ways to pay, or Canada's (lib/payment-modes.ts); a saved payment keeps its own.
+  const payModes = usePaymentModes(mode);
+  useEffect(() => { if (!payModes.options.some((o) => o.value === mode)) setMode(payModes.defaultMode); }, [payModes.country]); // eslint-disable-line react-hooks/exhaustive-deps
   const [bankAccountId, setBankAccountId] = useState(params.get('bank') ?? '');
   const [reference, setReference] = useState(params.get('ref') ?? '');
   const [notes, setNotes] = useState('');
@@ -321,7 +323,7 @@ function NewPaymentInner() {
           <NextNumberField kind="payment-received" date={date} existing={editId ? editing?.number ?? '' : null} />
         </FormRow>
         <FormRow label="Payment Mode" width="lg">
-          <Combobox options={MODES} value={mode} onChange={(v) => setMode(v as PaymentMode)} showAvatar={false} placeholder="Choose the payment mode" searchPlaceholder="Search modes" />
+          <Combobox options={payModes.options} value={mode} onChange={(v) => setMode(v as PaymentMode)} showAvatar={false} placeholder="Choose the payment mode" searchPlaceholder="Search modes" />
         </FormRow>
         <FormRow label="Deposit To" required width="lg">
           <Combobox options={bankOptions} value={bankAccountId} onChange={setBankAccountId} placeholder="Select an account" searchPlaceholder="Search accounts" />
@@ -329,7 +331,8 @@ function NewPaymentInner() {
         <FormRow label="Reference#" width="lg">
           <Input value={reference} onChange={(e) => setReference(e.target.value)} />
         </FormRow>
-        {!fxCurrency && (
+        {/* India's TDS: a Canadian customer withholds no tax from what it pays. */}
+        {!fxCurrency && country !== 'CA' && (
           <FormRow label="Tax deducted?" width="lg">
             <div className="flex flex-wrap items-center gap-5 pt-1.5 text-[13px]" role="radiogroup" data-slot="tax-deducted">
               <label className="flex items-center gap-1.5"><input type="radio" checked={!tdsOn} onChange={() => setTdsOn(false)} /> No Tax deducted</label>
@@ -337,7 +340,7 @@ function NewPaymentInner() {
             </div>
           </FormRow>
         )}
-        {tdsOn && !fxCurrency && (
+        {tdsOn && !fxCurrency && country !== 'CA' && (
           <FormRow label="TDS Amount" width="lg" hint="Kept by the customer and paid to the government for you: booked as TDS Receivable, and the invoice is still settled in full.">
             <MoneyInput valuePaise={tdsPaise} onChangePaise={setTdsPaise} />
           </FormRow>

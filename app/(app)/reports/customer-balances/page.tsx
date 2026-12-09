@@ -12,10 +12,11 @@ import { AsyncPage } from '@/components/shared/async-state';
 import { reports, type PartyBalanceRow, type PartyBalancesReport } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
 import { toRupees } from '@/lib/money';
+import { useCanadian } from '@/lib/tax/use-ca-rates';
 
-const columns: GridColumn<PartyBalanceRow>[] = [
+const columnsFor = (canadian: boolean): GridColumn<PartyBalanceRow>[] => [
   { key: 'name', header: 'Customer', cell: (r) => <span className="font-medium">{r.name}</span>, csv: (r) => r.name },
-  { key: 'gstin', header: 'GSTIN', cell: (r) => <span className="font-mono text-xs">{r.gstin ?? '—'}</span>, csv: (r) => r.gstin ?? '' },
+  { key: 'gstin', header: canadian ? 'GST/HST No.' : 'GSTIN', cell: (r) => <span className="font-mono text-xs">{r.gstin ?? '—'}</span>, csv: (r) => r.gstin ?? '' },
   { key: 'count', header: 'Invoices', align: 'right', cell: (r) => <span className="tabular">{r.documentCount}</span>, csv: (r) => r.documentCount, total: (rs) => <span className="tabular">{rs.reduce((t, r) => t + r.documentCount, 0)}</span> },
   { key: 'invoiced', header: 'Invoiced', align: 'right', cell: (r) => <Money value={r.invoicedPaise} />, csv: (r) => toRupees(r.invoicedPaise), total: (rs) => <Money value={rs.reduce((t, r) => t + r.invoicedPaise, 0)} /> },
   { key: 'received', header: 'Received', align: 'right', cell: (r) => <Money value={r.receivedPaise} />, csv: (r) => toRupees(r.receivedPaise), total: (rs) => <Money value={rs.reduce((t, r) => t + r.receivedPaise, 0)} /> },
@@ -28,6 +29,7 @@ const columns: GridColumn<PartyBalanceRow>[] = [
 ];
 
 export default function CustomerBalancesPage() {
+  const columns = columnsFor(useCanadian());
   const [range, setRange] = useReportRange();
   const state = useApi<PartyBalancesReport>(
     () => reports.partyBalances('customer', range.from, range.to),

@@ -89,7 +89,9 @@ export const NAV_GROUPS: NavGroup[] = [
       { label: 'Sales Orders', href: '/sales/sales-orders', icon: ClipboardList, module: 'sales' },
       { label: 'Invoices', href: '/sales/invoices', icon: Receipt, module: 'sales' },
       { label: 'Recurring Invoices', href: '/sales/recurring', icon: Repeat, module: 'sales' },
-      { label: 'Delivery Challans', href: '/sales/challans', icon: Truck, module: 'sales' },
+      // India's delivery challan is a Canadian company's packing slip: one screen, two names.
+      { label: 'Delivery Challans', href: '/sales/challans', icon: Truck, module: 'sales', country: 'IN' },
+      { label: 'Packing Slips', href: '/sales/challans', icon: Truck, module: 'sales', country: 'CA' },
       { label: 'Payments Received', href: '/sales/payments', icon: Wallet, module: 'sales' },
       { label: 'Credit Notes', href: '/sales/credit-notes', icon: FileMinus, module: 'sales' },
       // Zoho keeps e-way bills under Sales; the GST returns stay in GST & Taxes.
@@ -212,6 +214,8 @@ export const NAV_GROUPS: NavGroup[] = [
       { label: 'GST/HST Return', href: '/sales-tax', icon: FileSpreadsheet, module: 'gst', exact: true },
       { label: 'QST Return (Quebec)', href: '/sales-tax?tab=qst', icon: FileText, module: 'gst' },
       { label: 'PST Returns', href: '/sales-tax?tab=pst', icon: FileText, module: 'gst' },
+      // What is owed the CRA and Revenu Québec, and when: the Canadian compliance calendar.
+      { label: 'Tax Deadlines', href: '/sales-tax/deadlines', icon: CalendarDays, module: 'gst' },
     ],
   },
   {
@@ -363,10 +367,12 @@ export const BOTTOM_LEVEL: NavItem[] = [
  */
 export const ALL_NAV_ITEMS: (NavItem & { group?: string })[] = [
   ...TOP_LEVEL,
+  // A group's country is its items' too (India's GST & Taxes, Canada's Sales
+  // Tax), so quick find can offer a company only its own country's screens.
   ...NAV_GROUPS.flatMap((g) =>
     g.items.length
-      ? g.items.map((i) => ({ ...i, group: g.label }))
-      : g.href ? [{ label: g.label, href: g.href, icon: g.icon, module: g.module }] : [],
+      ? g.items.map((i) => ({ ...i, group: g.label, country: i.country ?? g.country }))
+      : g.href ? [{ label: g.label, href: g.href, icon: g.icon, module: g.module, country: g.country }] : [],
   ),
   ...BOTTOM_LEVEL,
 ];
@@ -380,4 +386,25 @@ export function menuModuleForPath(path: string): string | null {
     if ((path === i.href || path.startsWith(`${i.href}/`)) && (!best || i.href.length > best.len)) best = { len: i.href.length, module: i.module };
   }
   return best?.module ?? null;
+}
+
+const COUNTRY_ITEMS = ALL_NAV_ITEMS.map((i) => ({ href: i.href.split('?')[0], module: i.module, country: i.country, label: i.label, link: i.href }));
+
+/**
+ * Whether a page belongs to another country's books: every menu entry whose
+ * link is the longest start of its path is marked for a country, and none for
+ * this company's. India's GST returns, opened by URL in a Canadian company,
+ * are the case in point. Answers the screen to offer instead (the company's
+ * own first entry in the same module), or null when there is none.
+ */
+export function foreignScreen(path: string, country: 'IN' | 'CA'): { other: 'IN' | 'CA'; instead: { label: string; href: string } | null } | null {
+  let len = -1;
+  let hits: typeof COUNTRY_ITEMS = [];
+  for (const i of COUNTRY_ITEMS) {
+    if (!(path === i.href || path.startsWith(`${i.href}/`))) continue;
+    if (i.href.length > len) { len = i.href.length; hits = [i]; } else if (i.href.length === len) hits.push(i);
+  }
+  if (!hits.length || hits.some((i) => !i.country || i.country === country)) return null;
+  const own = COUNTRY_ITEMS.find((i) => i.country === country && i.module === hits[0].module);
+  return { other: hits[0].country as 'IN' | 'CA', instead: own ? { label: own.label, href: own.link } : null };
 }

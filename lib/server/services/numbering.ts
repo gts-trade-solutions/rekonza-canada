@@ -21,6 +21,7 @@ import type { Executor, Trx } from '../db';
 import { GST_SERIES, format, peekNumber, peekOrgNumber } from '../ledger/posting';
 import { badRequest, notFound } from '../http';
 import { fyLabelFor } from './sales';
+import { localParts, orgTimezone } from './company-time';
 import { seriesFor, type VoucherDocType } from './voucher-types';
 
 export const SERIES_LABEL: Record<string, string> = {
@@ -28,6 +29,9 @@ export const SERIES_LABEL: Record<string, string> = {
   PO: 'Purchase orders', GRN: 'Goods receipts', VC: 'Vendor credits',
   RCPT: 'Receipts', PAY: 'Payments made', BILL: 'Bills', EXP: 'Expenses', RET: 'Retainer invoices',
 };
+
+/** A Canadian company's names where India's differ: it issues invoices, not tax invoices, and packing slips. */
+const CA_SERIES_LABEL: Record<string, string> = { INV: 'Invoices', DC: 'Packing slips' };
 
 /** Numbered per branch, and so each with its own prefix. */
 export const BRANCH_SERIES = ['INV', 'CN', 'DC', 'EST', 'SO', 'PO', 'GRN', 'VC'] as const;
@@ -56,8 +60,13 @@ export interface SeriesRow {
 const digits = (n: number) => String(n).length;
 
 /** Every series for the current year, whether or not it has issued anything yet. */
-export async function listSeries(ex: Executor, orgId: number, today = new Date().toISOString().slice(0, 10)): Promise<SeriesRow[]> {
-  const fy = fyLabelFor(today);
+export async function listSeries(ex: Executor, orgId: number, day?: string): Promise<SeriesRow[]> {
+  const org = await ex.selectFrom('organizations').select(['country', 'fiscal_year_start_month']).where('id', '=', orgId).executeTakeFirst();
+  // The company's own day and year: Canada's calendar year, India's April one.
+  const today = day ?? localParts(new Date(), await orgTimezone(ex, orgId)).date;
+  const fy = fyLabelFor(today, org?.fiscal_year_start_month ?? undefined);
+  const canadian = org?.country === 'CA';
+  const labelOf = (t: string) => (canadian && CA_SERIES_LABEL[t]) || SERIES_LABEL[t] || t;
   const [branches, rows, seqs] = await Promise.all([
     ex.selectFrom('branches').select(['id', 'name']).where('org_id', '=', orgId).where('is_active', '=', 1)
       .orderBy('is_primary', 'desc').orderBy('name').execute(),
@@ -76,22 +85,23 @@ export async function listSeries(ex: Executor, orgId: number, today = new Date()
       const padding = style?.padding ?? 4;
       const next = current?.next_number ?? 1;
       out.push({
-        scope: 'branch', docType, label: SERIES_LABEL[docType], branchId: String(b.id), branchName: b.name,
+        scope: 'branch', docType, label: labelOf(docType), branchId: String(b.id), branchName: b.name,
         fyLabel: fy, prefix, padding, nextNumber: next, issued: next - 1,
-        sample: format(prefix, fy, next, padding), gst: GST_SERIES.has(docType),
+        sample: format(prefix, fy, next, padding), gst: !canadian && GST_SERIES.has(docType),
         maxLength: prefix.length + fy.length + 2 + Math.max(padding, digits(next)),
       });
     }
   }
 
-  // Org-wide counters are named 'RCPT:26-27'. Others in the table (the journal
-  // entry counter, for one) are not document series.
+  // Org-wide counters are named 'RCPT:26-27', or 'RCPT:2026' in a calendar
+  // year. Others in the table (the journal entry counter, for one) are not
+  // document series.
   for (const s of seqs) {
-    const m = /^([A-Z]+):(\d{2}-\d{2})$/.exec(s.name);
+    const m = /^([A-Z]+):(\d{2}-\d{2}|\d{4})$/.exec(s.name);
     if (!m || m[2] !== fy) continue;
     const next = Number(s.next_value);
     out.push({
-      scope: 'org', docType: m[1], label: SERIES_LABEL[m[1]] ?? m[1], branchId: null, branchName: null,
+      scope: 'org', docType: m[1], label: labelOf(m[1]), branchId: null, branchName: null,
       fyLabel: fy, prefix: m[1], padding: 4, nextNumber: next, issued: next - 1,
       sample: format(m[1], fy, next, 4), gst: false, maxLength: m[1].length + fy.length + 2 + Math.max(4, digits(next)),
     });
@@ -121,8 +131,9 @@ export async function setSeriesStyle(
     .where('id', '=', input.branchId).where('org_id', '=', orgId).executeTakeFirst();
   if (!branch) throw notFound('That branch is not in this organisation.');
 
-  const today = input.today ?? new Date().toISOString().slice(0, 10);
-  const fy = fyLabelFor(today);
+  const org = await trx.selectFrom('organizations').select(['country', 'fiscal_year_start_month']).where('id', '=', orgId).executeTakeFirst();
+  const today = input.today ?? localParts(new Date(), await orgTimezone(trx, orgId)).date;
+  const fy = fyLabelFor(today, org?.fiscal_year_start_month ?? undefined);
   const row = await trx.selectFrom('number_series').select(['id', 'next_number'])
     .where('org_id', '=', orgId).where('branch_id', '=', input.branchId)
     .where('doc_type', '=', input.docType).where('fy_label', '=', fy)
@@ -130,8 +141,9 @@ export async function setSeriesStyle(
   const next = row?.next_number ?? 1;
 
   // Long enough for every number the year could reasonably reach at this
-  // padding, and for the one about to be issued.
-  if (GST_SERIES.has(input.docType)) {
+  // padding, and for the one about to be issued. India's GST rule; Canada sets
+  // no length.
+  if (org?.country !== 'CA' && GST_SERIES.has(input.docType)) {
     const longest = prefix.length + fy.length + 2 + Math.max(input.padding, digits(next));
     if (longest > 16) {
       const room = 16 - (fy.length + 2 + Math.max(input.padding, digits(next)));

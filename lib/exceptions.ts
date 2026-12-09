@@ -27,4 +27,13 @@ export const EXCEPTION_KINDS: Record<ExceptionKind, { label: string; area: strin
   document_expiring: { label: 'Document expiring', area: 'Documents' },
 };
 
+/** India's alone: e-invoice registration and the MSME 45-day rule. */
+export const INDIA_ONLY_KINDS: ExceptionKind[] = ['irn_pending', 'irn_failed', 'msme_due'];
+
+/** The kinds a company in this country can be raised: Canada has no IRN and no MSME rule. */
+export function exceptionKindsFor(country: string | null | undefined): [ExceptionKind, { label: string; area: string }][] {
+  return (Object.entries(EXCEPTION_KINDS) as [ExceptionKind, { label: string; area: string }][])
+    .filter(([k]) => country !== 'CA' || !INDIA_ONLY_KINDS.includes(k));
+}
+
 export const SEVERITY_RANK: Record<ExceptionSeverity, number> = { low: 0, medium: 1, high: 2, critical: 3 };

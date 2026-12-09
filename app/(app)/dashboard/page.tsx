@@ -104,11 +104,14 @@ function CompanyHome() {
   const canSeeCosts = useCanSeeCosts();
   const [range, setRange] = useState<RangeValue>(() => fromPreset('last_90', today()));
 
+  // The company's own year: April for most Indian companies, often January in Canada.
+  const fyMonth = session.org?.fiscalYearStartMonth || 4;
+  const canadian = session.org?.country === 'CA';
   const fyStart = useMemo(() => {
     const t = today();
-    const y = Number(t.slice(0, 4)) - (Number(t.slice(5, 7)) < 4 ? 1 : 0);
-    return `${y}-04-01`;
-  }, []);
+    const y = Number(t.slice(0, 4)) - (Number(t.slice(5, 7)) < fyMonth ? 1 : 0);
+    return `${y}-${String(fyMonth).padStart(2, '0')}-01`;
+  }, [fyMonth]);
 
   const state = useApi<DashboardData>(
     () => api.get('/api/dashboard', { from: range.from, to: range.to, fyStart }),
@@ -156,7 +159,16 @@ function CompanyHome() {
           if (tab === 'getting-started') {
             return (
               <GettingStarted
-                steps={[
+                steps={canadian ? [
+                  { label: 'Set up your organisation', detail: 'Name, address, province, GST/HST number and fiscal year', href: '/settings', done: branches.some((b) => !!b.gstin) },
+                  { label: 'Add your customers', detail: 'Their province decides the GST, HST, QST or PST on each invoice', href: '/sales/customers/new', done: contacts.some((c) => c.kind !== 'vendor') },
+                  { label: 'Add your items', detail: 'Goods and services, each with its sales price and tax', href: '/sales/items', done: items.length > 0 },
+                  { label: 'Create your first invoice', detail: 'GST/HST is worked out from the place of supply', href: '/sales/invoices/new', done: d.recentInvoices.length > 0 },
+                  { label: 'Add your bank accounts', detail: 'Import statements and reconcile them', href: '/banking', done: d.cash.length > 0 },
+                  { label: 'Record a bill or an expense', detail: 'Input tax credits are worked out for you', href: '/purchases/bills/new', done: d.position.payablePaise !== 0 || d.topCreditors.length > 0 },
+                  { label: 'Invite your team', detail: 'Give each person a role: what they may see and do', href: '/settings?tab=users', done: users.length > 1 },
+                  { label: 'Set up GST/HST, QST and PST', detail: 'Registration numbers and how often you file', href: '/settings?tab=statutory', done: branches.length > 0 && branches.every((b) => !!b.gstin) },
+                ] : [
                   { label: 'Set up your organisation', detail: 'Name, address, GSTIN, PAN and financial year', href: '/settings', done: branches.some((b) => !!b.gstin) },
                   { label: 'Add your customers', detail: 'Type a GSTIN and the rest fills itself', href: '/sales/customers/new', done: contacts.some((c) => c.kind !== 'vendor') },
                   { label: 'Add your items', detail: 'Goods with HSN codes, services with SAC codes', href: '/sales/items', done: items.length > 0 },
@@ -278,11 +290,11 @@ function CompanyHome() {
                 <StatTile
                   label="Payable days"
                   value={daysText(d.workingCapital.payableDays)}
-                  sub={(d.workingCapital.payableDays ?? 0) > 45
+                  sub={!canadian && (d.workingCapital.payableDays ?? 0) > 45
                     ? 'Past 45: check what is owed to MSME suppliers'
                     : trend(d.workingCapital.payableDays, d.workingCapital.previous.payableDays, d.workingCapital.windowDays)}
                   icon={Banknote}
-                  tone={(d.workingCapital.payableDays ?? 0) > 45 ? 'warning' : 'default'}
+                  tone={(d.workingCapital.payableDays ?? 0) > (canadian ? 60 : 45) ? 'warning' : 'default'}
                   color="red"
                   href="/reports/ap-ageing"
                 />
@@ -416,7 +428,7 @@ function CompanyHome() {
                       </p>
                     </div>
                     <div>
-                      <p className="micro-label">Revenue (excl. GST)</p>
+                      <p className="micro-label">Revenue (excl. {canadian ? 'sales tax' : 'GST'})</p>
                       <p className="mt-1 tabular text-lg font-medium">{formatINR(d.margin.revenue)}</p>
                     </div>
                     <div>
@@ -465,7 +477,7 @@ function CompanyHome() {
                 <Card className="p-4">
                   <h2 className="mb-1 text-sm font-semibold">Goods vs services</h2>
                   <p className="mb-3 text-xs text-muted-foreground">
-                    Taxable value for the {periodLabel}. Services carry a SAC, goods an HSN.
+                    Taxable value for the {periodLabel}.{canadian ? '' : ' Services carry a SAC, goods an HSN.'}
                   </p>
                   <ShareDonut
                     data={d.goodsVsServices.map((m) => ({ name: m.label, value: m.value }))}
@@ -488,7 +500,7 @@ function CompanyHome() {
                 <Card className="p-4 lg:col-span-2">
                   <div className="mb-4">
                     <h2 className="text-sm font-semibold">Sales vs expenses</h2>
-                    <p className="text-xs text-muted-foreground">Last 6 months, excluding GST</p>
+                    <p className="text-xs text-muted-foreground">Last 6 months, excluding {canadian ? 'sales tax' : 'GST'}</p>
                   </div>
                   <ResponsiveContainer width="100%" height={260}>
                     <AreaChart data={d.monthlySeries} margin={{ left: -10, right: 8, top: 4 }}>

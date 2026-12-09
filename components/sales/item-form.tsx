@@ -45,11 +45,12 @@ import { useApi, useApiAction } from '@/lib/api/use-api';
 import { useCanSeeCosts, usePermission } from '@/lib/store/hooks';
 import { useAppStore } from '@/lib/store';
 import { GST_RATES, stateName } from '@/lib/tax/gst';
-import { toRupees } from '@/lib/money';
+import { baseCurrency, toRupees } from '@/lib/money';
 import { cn } from '@/lib/utils';
 import { caDefaultRate, caTaxSummary, PROVINCES } from '@/lib/tax/canada';
 import { gtinCheck } from '@/lib/barcode';
 import { CameraCodeButton } from '@/components/forms/barcode-scan';
+import { useCanadian } from '@/lib/tax/use-ca-rates';
 
 /** The chart's default heads, by code (lib/server/ledger/chart-of-accounts.ts). */
 const SALES = '4100';
@@ -139,7 +140,7 @@ function fromItem(r: ItemRow, clone: boolean): FormState {
 function PriceInput({ valuePaise, onChangePaise, label, disabled }: { valuePaise: number; onChangePaise: (p: number) => void; label: string; disabled?: boolean }) {
   return (
     <div className={cn('flex h-[34px] w-full overflow-hidden rounded-[var(--radius-button)] border border-input bg-background focus-within:border-primary', disabled && 'opacity-60')}>
-      <span className="grid shrink-0 place-items-center border-r border-input bg-[#f9f9fb] px-2.5 text-[13px] text-muted-foreground dark:bg-muted">INR</span>
+      <span className="grid shrink-0 place-items-center border-r border-input bg-[#f9f9fb] px-2.5 text-[13px] text-muted-foreground dark:bg-muted">{baseCurrency()}</span>
       <input
         type="number" step="0.01" min="0" aria-label={label} disabled={disabled}
         className="min-w-0 flex-1 bg-transparent px-2.5 text-[13px] tabular outline-none"
@@ -539,7 +540,7 @@ export function ItemForm({ editing, clone }: { editing?: ItemRow | null; clone?:
                 );
               })}
               <p className="col-span-2 text-[11px] text-muted-foreground" data-slot="item-codes-note">
-                Scanning any of these on an invoice or bill adds this item with its HSN, GST rate and price.
+                Scanning any of these on an invoice or bill adds this item with its {canadian ? 'tax setting' : 'HSN, GST rate'} and price.
               </p>
             </div>
           </div>

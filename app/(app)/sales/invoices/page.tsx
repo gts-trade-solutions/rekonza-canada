@@ -34,6 +34,7 @@ import { formatINRCompact, toRupees } from '@/lib/money';
 import { downloadCsv, downloadJson } from '@/components/shared/report-shell';
 import { api, gst, invoices as invoiceApi, type InvoiceListItem, type InvoiceListResponse } from '@/lib/api/client';
 import { useApi, useApiAction } from '@/lib/api/use-api';
+import { useCanadian } from '@/lib/tax/use-ca-rates';
 
 // Three statuses an issued invoice can have; drafts and cancelled ones apart.
 const FILTERS = ['all', 'unpaid', 'partially_paid', 'paid', 'draft', 'void'] as const;
@@ -60,6 +61,7 @@ const SUPPLY_SHORT: Record<string, string> = {
 };
 
 export default function InvoicesPage() {
+  const canadian = useCanadian();
   const router = useRouter();
   const canCreate = usePermission('sales', 'create');
   const canEdit = usePermission('sales', 'edit');
@@ -216,7 +218,7 @@ export default function InvoicesPage() {
                 docs={open.data?.invoices ?? null}
                 extra={[
                   { label: 'Invoices in view', value: `${data.summary.count} · ${formatINRCompact(data.summary.totalPaise)}` },
-                  { label: 'Awaiting IRN', value: String(awaitingIrn), tone: awaitingIrn > 0 ? 'warning' : undefined },
+                  ...(canadian ? [] : [{ label: 'Awaiting IRN', value: String(awaitingIrn), tone: awaitingIrn > 0 ? 'warning' as const : undefined }]),
                 ]}
               />
 

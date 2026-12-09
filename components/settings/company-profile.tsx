@@ -23,7 +23,7 @@ import { Input } from '@/components/ui/input';
 import { MultiCombobox } from '@/components/ui/multi-combobox';
 import { Field } from '@/components/shared/form-bits';
 import { CinLookupButton, GstinLookupButton, GstinNumberOnlyNote, type GstinDetails } from '@/components/gst/gstn-portal';
-import { BUSINESS_NATURES, COMPANY_TYPES, companyTypeFrom } from '@/lib/company-profile';
+import { BUSINESS_NATURES, CA_COMPANY_TYPES, COMPANY_TYPES, companyTypeFrom } from '@/lib/company-profile';
 import { api } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
 import { usePermission } from '@/lib/store/hooks';
@@ -34,8 +34,10 @@ export interface Registration {
   constitution: string; businessNature: string[]; cin: string; incorporatedOn: string; gstRegisteredOn: string;
 }
 
-export function CompanyRegistration({ value, onChange, canEdit, gstin, registrationType, savedCin = '' }: {
+export function CompanyRegistration({ value, onChange, canEdit, gstin, registrationType, savedCin = '', canadian = false }: {
   value: Registration;
+  /** A Canadian company: its GST/HST number, Canada's kinds of business and its corporation number, with no Indian look-ups. */
+  canadian?: boolean;
   /** The CIN on file: not looked up again by itself. */
   savedCin?: string;
   onChange: (v: Registration) => void;
@@ -46,6 +48,48 @@ export function CompanyRegistration({ value, onChange, canEdit, gstin, registrat
 }) {
   const set = (patch: Partial<Registration>) => onChange({ ...value, ...patch });
   const [lookup, setLookup] = useState<GstinDetails | null>(null);
+  if (canadian) {
+    const types: readonly string[] = CA_COMPANY_TYPES;
+    return (
+      <Card className="space-y-4 p-5" data-slot="company-registration">
+        <div>
+          <h3 className="text-sm font-semibold">Company registration</h3>
+          <p className="mt-0.5 text-xs text-muted-foreground">The GST/HST registration, the kind of business and when it was formed. Saved with the details above.</p>
+        </div>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="GST/HST number" hint={gstin ? 'The Business Number with its RT account · edited under Branches below' : 'Add it to the primary branch below'}>
+            <Input value={gstin ?? ''} readOnly className="bg-muted/40 font-mono" placeholder="Not registered" />
+          </Field>
+          <Field label="GST/HST registered on" hint="The effective date on the CRA's confirmation">
+            <Input type="date" value={value.gstRegisteredOn} onChange={(e) => set({ gstRegisteredOn: e.target.value })} disabled={!canEdit} />
+          </Field>
+          <Field label="Type of business">
+            <select value={value.constitution} onChange={(e) => set({ constitution: e.target.value })} disabled={!canEdit}
+              className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm" aria-label="Type of business" data-slot="company-type">
+              <option value="">Choose the type</option>
+              {types.map((t) => <option key={t} value={t}>{t}</option>)}
+              {value.constitution && !types.includes(value.constitution) && <option value={value.constitution}>{value.constitution}</option>}
+            </select>
+          </Field>
+          <Field label="Nature of business" hint="Everything it does">
+            {canEdit ? (
+              <MultiCombobox options={BUSINESS_NATURES.map((n) => ({ value: n, label: n }))} value={value.businessNature}
+                onChange={(v) => set({ businessNature: v })} placeholder="Choose what it does" searchPlaceholder="Search" />
+            ) : (
+              <Input value={value.businessNature.join(', ')} readOnly className="bg-muted/40" />
+            )}
+          </Field>
+          <Field label="Corporation number" hint="Federal (Corporations Canada) or provincial; corporations only">
+            <Input value={value.cin} onChange={(e) => set({ cin: e.target.value.toUpperCase() })} className="font-mono" maxLength={21}
+              placeholder="1234567-8" disabled={!canEdit} data-slot="corporation-number" />
+          </Field>
+          <Field label="Date of incorporation" hint="On the certificate or articles of incorporation">
+            <Input type="date" value={value.incorporatedOn} onChange={(e) => set({ incorporatedOn: e.target.value })} disabled={!canEdit} />
+          </Field>
+        </div>
+      </Card>
+    );
+  }
   return (
     <Card className="space-y-4 p-5" data-slot="company-registration">
       <div>

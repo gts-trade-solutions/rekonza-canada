@@ -75,13 +75,16 @@ const Row = ({ title, hint, children }: { title: string; hint: string; children:
   </div>
 );
 
-export function TradeProfileCard({ value, onChange, canEdit, errors }: {
+export function TradeProfileCard({ value, onChange, canEdit, errors, canadian = false }: {
   value: TradeForm;
   onChange: (v: Partial<TradeForm>) => void;
   canEdit: boolean;
   errors: Record<string, string>;
+  /** A Canadian company: exports are zero-rated for the GST/HST, with no LUT or IGST to choose. */
+  canadian?: boolean;
 }) {
-  const abroad = value.tradeScope !== 'domestic';
+  const abroad = value.tradeScope !== 'domestic' && !canadian;
+  const home = canadian ? 'Canada' : 'India';
   const lutText = value.lutDeclared && value.lutArn
     ? `LUT ${value.lutArn}${value.lutValidFrom && value.lutValidTo ? `, ${dayLabel(value.lutValidFrom)} to ${dayLabel(value.lutValidTo)}` : ''}`
     : null;
@@ -90,26 +93,28 @@ export function TradeProfileCard({ value, onChange, canEdit, errors }: {
       <div>
         <h3 className="text-sm font-semibold">Sales and exports</h3>
         <p className="text-xs text-muted-foreground">
-          Where the business sells, what it supplies, and its Letter of Undertaking (LUT) for exports.
+          {canadian
+            ? 'Where the business sells and what it supplies. Exports from Canada are zero-rated for the GST/HST.'
+            : 'Where the business sells, what it supplies, and its Letter of Undertaking (LUT) for exports.'}
         </p>
       </div>
 
-      <Row title="Where you sell" hint="Domestic is within India. International is exports, to customers outside India.">
+      <Row title="Where you sell" hint={`Domestic is within ${home}. International is exports, to customers outside ${home}.`}>
         <Choice<TradeScope> label="Where you sell" slot="trade-scope" value={value.tradeScope} disabled={!canEdit}
           onChange={(v) => onChange({ tradeScope: v })}
           options={[
-            { v: 'domestic', icon: MapPin, label: 'Domestic', hint: 'Within India only' },
-            { v: 'both', icon: Globe2, label: 'Domestic and international', hint: 'Within India, and exports' },
+            { v: 'domestic', icon: MapPin, label: 'Domestic', hint: `Within ${home} only` },
+            { v: 'both', icon: Globe2, label: 'Domestic and international', hint: `Within ${home}, and exports` },
             { v: 'international', icon: Plane, label: 'International', hint: 'Exports only' },
           ]} />
       </Row>
 
-      <Row title="What you supply" hint="Goods carry an HSN code and stock; services carry a SAC code. GST and the returns keep them apart.">
+      <Row title="What you supply" hint={canadian ? 'Goods carry stock; services do not. The GST/HST applies to both alike, unless a supply is zero-rated or exempt.' : 'Goods carry an HSN code and stock; services carry a SAC code. GST and the returns keep them apart.'}>
         <Choice<Supplies> label="What you supply" slot="supplies" value={value.supplies} disabled={!canEdit}
           onChange={(v) => onChange({ supplies: v })}
           options={[
-            { v: 'goods', icon: Package, label: 'Goods', hint: 'HSN codes, stock, e-way bills' },
-            { v: 'services', icon: Wrench, label: 'Services', hint: 'SAC codes, no stock' },
+            { v: 'goods', icon: Package, label: 'Goods', hint: canadian ? 'Stock and shipping' : 'HSN codes, stock, e-way bills' },
+            { v: 'services', icon: Wrench, label: 'Services', hint: canadian ? 'No stock' : 'SAC codes, no stock' },
             { v: 'both', icon: Boxes, label: 'Goods and services', hint: 'Both, each kept separately' },
           ]} />
       </Row>

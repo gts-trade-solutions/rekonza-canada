@@ -114,9 +114,22 @@ export function fill(text: string, vars: Record<string, string>) {
   });
 }
 
+/** A Canadian company's built-in wording where it differs: India's delivery challan is its packing slip. */
+const CA_SPECS: Partial<Record<EmailKind, KindSpec>> = {
+  challan: doc('Packing slip', 'A packing slip is emailed to the customer.', 'Packing slip {number} from {business}',
+    'Please find packing slip {number} dated {date} for the goods we are sending you.'),
+};
+
+async function specFor(ex: Executor, orgId: number, kind: EmailKind): Promise<KindSpec> {
+  const ca = CA_SPECS[kind];
+  if (!ca) return EMAIL_SPECS[kind];
+  const org = await ex.selectFrom('organizations').select('country').where('id', '=', orgId).executeTakeFirst();
+  return org?.country === 'CA' ? ca : EMAIL_SPECS[kind];
+}
+
 export async function getTemplate(ex: Executor, orgId: number, kind: EmailKind) {
   const row = await ex.selectFrom('email_templates').select(['subject', 'body', 'updated_at']).where('org_id', '=', orgId).where('kind', '=', kind).executeTakeFirst();
-  const spec = EMAIL_SPECS[kind];
+  const spec = await specFor(ex, orgId, kind);
   return { kind, subject: row?.subject ?? spec.subject, body: row?.body ?? spec.body, custom: !!row, updatedAt: row ? new Date(row.updated_at).toISOString() : null };
 }
 
@@ -130,7 +143,7 @@ export async function listTemplates(ex: Executor, orgId: number) {
   const out = [];
   for (const kind of EMAIL_KINDS) {
     const t = await getTemplate(ex, orgId, kind);
-    const spec = EMAIL_SPECS[kind];
+    const spec = await specFor(ex, orgId, kind);
     out.push({ ...t, label: spec.label, when: spec.when, placeholders: spec.placeholders, required: spec.required, defaultSubject: spec.subject, defaultBody: spec.body });
   }
   return out;

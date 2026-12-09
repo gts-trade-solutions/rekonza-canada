@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { PageHeader } from '@/components/shared/page-header';
 import { Money } from '@/components/shared/money';
+import { formatINR } from '@/lib/money';
 import { EmptyState } from '@/components/shared/empty-state';
 import { AsyncPage, LoadingRows } from '@/components/shared/async-state';
 import { Field, MoneyInput } from '@/components/shared/form-bits';
@@ -209,7 +210,7 @@ function Rules({ rules, canEdit, onChanged, choices }: { rules: ApprovalRule[]; 
   };
   const stopEditing = () => { setEditing(null); setDoc('bill'); setThreshold(1_00_000_00); setChain(['role:accountant']); setAdminAny(true); };
   const remove = (r: ApprovalRule) => del.ask({
-    title: `Delete the rule for ${DOC_LABEL[r.documentType].toLowerCase()} from ${(r.thresholdPaise / 100).toLocaleString('en-IN')}?`,
+    title: `Delete the rule for ${DOC_LABEL[r.documentType].toLowerCase()} from ${formatINR(r.thresholdPaise)}?`,
     description: 'New documents no longer wait for it. Documents already waiting for approval stay waiting; approve or reject them as before.',
     reason: false,
     run: () => approvals.deleteRule(r.id),

@@ -289,7 +289,8 @@ function SettingsPage() {
                       disabled={!canEdit}
                     />
                   </Field>
-                  <Field label="PAN" error={save.fieldErrors.pan}>
+                  {/* India's PAN and TAN; a Canadian company's Business Number is its GST/HST number, kept on the branch. */}
+                  {!canadian && <Field label="PAN" error={save.fieldErrors.pan}>
                     <Input
                       value={form.pan}
                       onChange={(e) => setForm({ ...form, pan: e.target.value.toUpperCase() })}
@@ -297,8 +298,8 @@ function SettingsPage() {
                       maxLength={10}
                       disabled={!canEdit}
                     />
-                  </Field>
-                  <Field label="TAN" hint="For TDS returns and challans" error={save.fieldErrors.tan}>
+                  </Field>}
+                  {!canadian && <Field label="TAN" hint="For TDS returns and challans" error={save.fieldErrors.tan}>
                     <Input
                       value={form.tan}
                       onChange={(e) => setForm({ ...form, tan: e.target.value.toUpperCase() })}
@@ -306,7 +307,7 @@ function SettingsPage() {
                       maxLength={10}
                       disabled={!canEdit}
                     />
-                  </Field>
+                  </Field>}
                   <Field label="Email" error={save.fieldErrors.email}>
                     <Input
                       value={form.email}
@@ -334,7 +335,7 @@ function SettingsPage() {
                     className="sm:col-span-2"
                   >
                     <Input
-                      value={`Starts ${MONTHS[d.org.fiscalYearStartMonth]} · ${d.org.currency} · ${d.org.gstRegistrationType} scheme`}
+                      value={`Starts ${MONTHS[d.org.fiscalYearStartMonth]} · ${d.org.currency} · ${canadian ? (d.org.gstRegistrationType === 'unregistered' ? 'not registered for the GST/HST' : 'registered for the GST/HST') : `${d.org.gstRegistrationType} scheme`}`}
                       readOnly
                       className="bg-muted/40"
                     />
@@ -391,8 +392,9 @@ function SettingsPage() {
                 gstin={d.branches.find((b) => b.isPrimary)?.gstin ?? d.branches[0]?.gstin ?? null}
                 registrationType={d.org.gstRegistrationType}
                 savedCin={d.org.cin ?? ''}
+                canadian={canadian}
               />
-              <TradeProfileCard value={form} onChange={(v) => setForm({ ...form, ...v })} canEdit={canEdit} errors={save.fieldErrors} />
+              <TradeProfileCard value={form} onChange={(v) => setForm({ ...form, ...v })} canEdit={canEdit} errors={save.fieldErrors} canadian={canadian} />
               {canEdit && (
                 <div className="flex justify-end">
                   <Button size="sm" onClick={submit} disabled={save.busy} data-slot="org-save">

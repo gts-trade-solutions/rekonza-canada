@@ -1,5 +1,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// An amount in words, the Indian way: lakh and crore, not million.
+// An amount in words, the Indian way: lakh and crore, not million; and the
+// international way, thousand, million and billion, for any other currency
+// and for a Canadian cheque.
 //
 // Printed on every tax invoice, where it is customary and where a wrong word
 // is a document the customer's accountant will send back. Pure, and tested.
@@ -49,4 +51,34 @@ export function rupeesInWords(paise: number): string {
   const rupees = Math.floor(Math.abs(paise) / 100);
   const rest = Math.abs(paise) % 100;
   return `Rupees ${indianWords(rupees)}${rest ? ` and ${belowHundred(rest)} Paise` : ''} Only`;
+}
+
+/** 1,234,567 → "One Million Two Hundred Thirty-Four Thousand Five Hundred Sixty-Seven": thousand, million, billion. */
+export function internationalWords(value: number): string {
+  let n = Math.floor(Math.abs(value));
+  if (n === 0) return 'Zero';
+  const parts: string[] = [];
+  for (const [size, name] of [[1_000_000_000_000, 'Trillion'], [1_000_000_000, 'Billion'], [1_000_000, 'Million'], [1_000, 'Thousand']] as const) {
+    const k = Math.floor(n / size);
+    n %= size;
+    if (k) parts.push(`${k >= 1000 ? internationalWords(k) : belowThousand(k)} ${name}`);
+  }
+  if (n) parts.push(belowThousand(n));
+  return parts.join(' ');
+}
+
+/** 1250 cents → "Twelve and Fifty", the cents part in words, or none. */
+export function centsInWords(cents: number): string {
+  const rest = Math.abs(cents) % 100;
+  return rest ? belowHundred(rest) : '';
+}
+
+/**
+ * 123456 cents → "One Thousand Two Hundred Thirty-Four and 56/100 Dollars":
+ * the legal amount on a Canadian (or American) cheque, the cents as a fraction
+ * of a hundred so nothing can be squeezed in after them.
+ */
+export function chequeWords(cents: number): string {
+  const whole = Math.floor(Math.abs(cents) / 100);
+  return `${internationalWords(whole)} and ${String(Math.abs(cents) % 100).padStart(2, '0')}/100 Dollars`;
 }

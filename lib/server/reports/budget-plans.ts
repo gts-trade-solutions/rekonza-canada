@@ -36,6 +36,7 @@ import { inventoryInLedger, type AccountBalance, type AccountType } from './stat
 import { stockPosition } from './stock';
 import { lineFilterSql, type LineFilter } from './line-filters';
 import { fyLabelFor, fyRange } from './budgets';
+import { currentFyStartMonth } from '../money-context';
 import { CODE } from '../ledger/chart-of-accounts';
 
 export type BudgetPeriod = 'monthly' | 'quarterly' | 'half_yearly' | 'yearly';
@@ -49,19 +50,19 @@ const monthEnd = (y: number, m0: number) => new Date(Date.UTC(y, m0 + 1, 0)).toI
 
 export interface PeriodSpan { no: number; label: string; from: string; to: string }
 
-/** The periods of a plan: April to March in twelve, four, two or one. */
-export function planPeriods(fy: string, period: BudgetPeriod | ColumnMode): PeriodSpan[] {
+/** The periods of a plan: the company's year (April to March in India) in twelve, four, two or one. */
+export function planPeriods(fy: string, period: BudgetPeriod | ColumnMode, startMonth: number = currentFyStartMonth()): PeriodSpan[] {
   const y = Number(fy.slice(0, 4));
   const size = period === 'monthly' || period === 'month' ? 1 : period === 'quarterly' || period === 'quarter' ? 3 : period === 'half_yearly' || period === 'half' ? 6 : 12;
   const out: PeriodSpan[] = [];
   for (let k = 0; k < 12 / size; k++) {
-    const startM = 3 + k * size; // 0-based month index from January of y (3 = April)
+    const startM = startMonth - 1 + k * size; // 0-based month index from January of y (3 = April)
     const sy = y + Math.floor(startM / 12), sm = startM % 12;
     const endM = startM + size - 1;
     const ey = y + Math.floor(endM / 12), em = endM % 12;
     const from = `${sy}-${String(sm + 1).padStart(2, '0')}-01`;
     const to = monthEnd(ey, em);
-    const label = size === 1 ? `${MONTHS[sm]} ${sy}` : size === 3 ? `Q${k + 1} (${MONTHS[sm]}–${MONTHS[em]})` : size === 6 ? `H${k + 1} (${MONTHS[sm]}–${MONTHS[em]})` : `FY ${fy}`;
+    const label = size === 1 ? `${MONTHS[sm]} ${sy}` : size === 3 ? `Q${k + 1} (${MONTHS[sm]}–${MONTHS[em]})` : size === 6 ? `H${k + 1} (${MONTHS[sm]}–${MONTHS[em]})` : `FY ${startMonth === 1 ? fy.slice(0, 4) : fy}`;
     out.push({ no: k + 1, label, from, to });
   }
   return out;

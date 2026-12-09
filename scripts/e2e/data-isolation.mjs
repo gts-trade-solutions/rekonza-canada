@@ -27,6 +27,8 @@ async function signUpOn(p, business, person) {
   await p.goto(`${BASE}/register`, { waitUntil: 'domcontentloaded', timeout: 180000 });
   await p.waitForLoadState('networkidle', { timeout: 30000 }).catch(() => {});
   await p.locator('#businessName').fill(business);
+  // Sign-up starts as a Canadian company in this edition: these tests are India's.
+  await p.locator('[data-slot="register-country-IN"]').check();
   await p.locator('[data-slot="combobox-trigger"]').first().click();
   await p.getByPlaceholder('Search states').fill('Tamil');
   await p.getByRole('option', { name: /Tamil Nadu/ }).click();

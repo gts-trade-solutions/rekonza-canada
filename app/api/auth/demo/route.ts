@@ -1,3 +1,4 @@
+import { sql } from 'kysely';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { db } from '@/lib/server/db';
@@ -41,10 +42,13 @@ export const POST = route(
     const ip = clientIp(req);
     const userAgent = req.headers.get('user-agent');
 
+    // This is the Canada edition: its Canadian demo book opens first, and an
+    // Indian one only on a server that has no Canadian demo.
     const org = await db
       .selectFrom('organizations')
       .select(['id', 'name'])
       .where('is_demo', '=', 1)
+      .orderBy(sql`country = 'CA'`, 'desc')
       .orderBy('id')
       .executeTakeFirst();
 

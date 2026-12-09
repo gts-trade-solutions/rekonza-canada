@@ -9,6 +9,8 @@ import { LABEL_COUNT, labelsFor, PRINT_LANGUAGES, translate, type PrintLanguage 
 const SCRIPT: Record<PrintLanguage, [number, number]> = {
   hi: [0x0900, 0x097f], mr: [0x0900, 0x097f], bn: [0x0980, 0x09ff], gu: [0x0a80, 0x0aff],
   ta: [0x0b80, 0x0bff], te: [0x0c00, 0x0c7f], kn: [0x0c80, 0x0cff], ml: [0x0d00, 0x0d7f],
+  // French (a Canadian company's second language): Latin letters with their accents.
+  fr: [0x0041, 0x024f],
 };
 
 test('every language has every label, written in its own script', () => {
@@ -28,6 +30,7 @@ test('every language has every label, written in its own script', () => {
 test('labels are looked up by their English, and none without a second language', () => {
   assert.equal(translate('Tax Invoice', 'hi'), 'कर बीजक');
   assert.equal(translate('Invoice total', 'ta'), 'மொத்தத் தொகை');
+  assert.equal(translate('Invoice total', 'fr'), 'Total de la facture');
   assert.equal(translate('Tax Invoice', null), null);
   assert.equal(translate('Something unknown', 'hi'), null);
 });

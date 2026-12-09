@@ -23,11 +23,13 @@ import { SettingsNav } from '@/components/settings/all-settings';
 import { usePermission } from '@/lib/store/hooks';
 import { useApi } from '@/lib/api/use-api';
 import { docPreferences, type DocPreferences } from '@/lib/api/client';
-import { PREF_MODULES, type PrefModule } from '@/components/settings/pref-modules';
+import { prefModule, type PrefModule } from '@/components/settings/pref-modules';
+import { useAppStore } from '@/lib/store';
 
 export default function ModulePreferencesPage() {
   const { module } = useParams<{ module: string }>();
-  const m = PREF_MODULES[module] ?? PREF_MODULES.quotes;
+  const canadian = useAppStore((st) => st.org?.country) === 'CA';
+  const m = prefModule(module, canadian);
   const state = useApi(() => docPreferences.get(m.type), [m.type]);
   return (
     <div className="-mx-6 -mb-6 -mt-5 flex min-h-[calc(100vh-75px)]" data-slot="settings-frame">

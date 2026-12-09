@@ -31,6 +31,10 @@ import { badRequest, conflict, notFound } from '../http';
 import { partyStatement } from '../reports/party-statement';
 import { seal, unseal } from '../crypto/fields';
 import { sealContactFor } from '../crypto/contact-fields';
+import { localParts, orgTimezone } from './company-time';
+import { modeLabel } from '../../payment-modes';
+import { taxProfile } from './tax-profile';
+import { normalisePostalCode, postalCodeProblem } from '../../tax/canada';
 
 export type PortalSide = 'customer' | 'vendor';
 const hash = (t: string) => createHash('sha256').update(t).digest('hex');
@@ -73,19 +77,23 @@ export async function revokePortalLinks(trx: Trx, orgId: number, contactId: numb
 }
 
 const day = (v: unknown) => String(v).slice(0, 10);
-const fyStart = (today: string) => `${Number(today.slice(0, 4)) - (Number(today.slice(5, 7)) < 4 ? 1 : 0)}-04-01`;
+/** The first day of the company's year that holds today: April for most Indian companies, often January in Canada. */
+const fyStart = (today: string, month: number) => `${Number(today.slice(0, 4)) - (Number(today.slice(5, 7)) < month ? 1 : 0)}-${String(month).padStart(2, '0')}-01`;
 
 /** Everything a contact sees on their portal. */
 export async function portalOverview(ex: Executor, orgId: number, contactId: number, side: PortalSide) {
-  const today = new Date(Date.now() + 5.5 * 3_600_000).toISOString().slice(0, 10);
+  // Today by the company's own clock (India's, or the province's in Canada).
+  const today = localParts(new Date(), await orgTimezone(ex, orgId)).date;
   const [org, contact, branch] = await Promise.all([
-    ex.selectFrom('organizations').select(['name', 'legal_name', 'email', 'phone', 'logo_file_id']).where('id', '=', orgId).executeTakeFirstOrThrow(),
+    ex.selectFrom('organizations').select(['name', 'legal_name', 'email', 'phone', 'logo_file_id', 'country', 'fiscal_year_start_month']).where('id', '=', orgId).executeTakeFirstOrThrow(),
     ex.selectFrom('contacts').select(['display_name', 'gstin']).where('id', '=', contactId).executeTakeFirstOrThrow(),
     ex.selectFrom('branches').select('gstin').where('org_id', '=', orgId).orderBy('is_primary', 'desc').executeTakeFirst(),
   ]);
-  const statement = await partyStatement(ex, orgId, contactId, side, fyStart(today), today);
+  const country: 'IN' | 'CA' = org.country === 'CA' ? 'CA' : 'IN';
+  const statement = await partyStatement(ex, orgId, contactId, side, fyStart(today, org.fiscal_year_start_month || 4), today);
   const base = {
     side,
+    country,
     business: { name: org.legal_name || org.name, email: org.email, phone: org.phone, gstin: branch?.gstin ?? null },
     contact: { name: contact.display_name, gstin: contact.gstin },
     // Without the source links: those are the business's own screens.
@@ -120,7 +128,7 @@ export async function portalOverview(ex: Executor, orgId: number, contactId: num
         overdue: day(i.due_date) < today && toPaiseFromSql(i.total) > toPaiseFromSql(i.amount_paid),
       })),
       quotes: quotes.map((q) => ({ id: String(q.id), number: q.number, date: day(q.estimate_date), validUntil: day(q.expiry_date), totalPaise: toPaiseFromSql(q.total), status: q.status })),
-      payments: payments.map((p) => ({ id: String(p.id), number: p.number, date: day(p.payment_date), amountPaise: toPaiseFromSql(p.amount), mode: p.mode })),
+      payments: payments.map((p) => ({ id: String(p.id), number: p.number, date: day(p.payment_date), amountPaise: toPaiseFromSql(p.amount), mode: modeLabel(p.mode, base.country) })),
     };
   }
   const [orders, bills, payments] = await Promise.all([
@@ -143,7 +151,7 @@ export async function portalOverview(ex: Executor, orgId: number, contactId: num
       id: String(b.id), ourNumber: b.internal_no, yourNumber: b.vendor_invoice_no, date: day(b.bill_date), dueDate: day(b.due_date),
       totalPaise: toPaiseFromSql(b.total), balancePaise: toPaiseFromSql(b.total) - toPaiseFromSql(b.amount_paid), status: b.status,
     })),
-    payments: payments.map((p) => ({ id: String(p.id), number: p.number, date: day(p.payment_date), amountPaise: toPaiseFromSql(p.amount), tdsPaise: toPaiseFromSql(p.tds_amount), mode: p.mode, reference: p.reference })),
+    payments: payments.map((p) => ({ id: String(p.id), number: p.number, date: day(p.payment_date), amountPaise: toPaiseFromSql(p.amount), tdsPaise: toPaiseFromSql(p.tds_amount), mode: modeLabel(p.mode, base.country), reference: p.reference })),
   };
 }
 
@@ -152,7 +160,7 @@ export async function answerQuote(trx: Trx, orgId: number, contactId: number, es
   const q = await trx.selectFrom('estimates').select(['id', 'number', 'status', 'expiry_date', 'customer_id']).where('id', '=', estimateId).where('org_id', '=', orgId).forUpdate().executeTakeFirst();
   if (!q || q.customer_id !== contactId) throw notFound('That quote is not yours.');
   if (q.status !== 'sent') throw conflict(`That quote is already ${q.status}.`);
-  const today = new Date(Date.now() + 5.5 * 3_600_000).toISOString().slice(0, 10);
+  const today = localParts(new Date(), await orgTimezone(trx, orgId)).date;
   if (day(q.expiry_date) < today) throw conflict('That quote has expired. Ask for a fresh one.');
   await trx.updateTable('estimates').set({ status: decision }).where('id', '=', q.id).execute();
   return { number: q.number };
@@ -300,13 +308,24 @@ export async function updatePortalProfile(
   input: { email?: string | null; phone?: string | null; billingAddress?: string | null; billingCity?: string | null; billingPincode?: string | null; shippingAddress?: string | null; shippingCity?: string | null; shippingPincode?: string | null },
 ) {
   const clean = (v: string | null | undefined, max: number) => (v === undefined ? undefined : (v ?? '').trim().slice(0, max) || null);
+  // A Canadian business's contacts give a postal code (K1A 0B1), kept as six characters; an Indian one's a PIN code.
+  const canadian = (await taxProfile(trx, orgId)).country === 'CA';
+  if (canadian) {
+    for (const k of ['billingPincode', 'shippingPincode'] as const) {
+      const v = input[k];
+      if (v === undefined || v === null || !v.trim()) continue;
+      const problem = postalCodeProblem(v);
+      if (problem) throw badRequest(problem);
+      input = { ...input, [k]: normalisePostalCode(v) };
+    }
+  }
   const values: Record<string, string | null | undefined> = {
     email: clean(input.email, 190), phone: clean(input.phone, 30),
     billing_address: clean(input.billingAddress, 500), billing_city: clean(input.billingCity, 60), billing_pincode: clean(input.billingPincode, 6),
     shipping_address: clean(input.shippingAddress, 500), shipping_city: clean(input.shippingCity, 60), shipping_pincode: clean(input.shippingPincode, 6),
   };
   if (values.email && !EMAIL.test(values.email)) throw badRequest('That email address does not look right.');
-  for (const pin of [values.billing_pincode, values.shipping_pincode]) if (pin && !PIN.test(pin)) throw badRequest('A PIN code is six digits.');
+  if (!canadian) for (const pin of [values.billing_pincode, values.shipping_pincode]) if (pin && !PIN.test(pin)) throw badRequest('A PIN code is six digits.');
   const set = Object.fromEntries(Object.entries(values).filter(([, v]) => v !== undefined)) as Record<string, string | null>;
   if (!Object.keys(set).length) throw badRequest('Nothing to change.');
   const before = await trx.selectFrom('contacts').selectAll().where('id', '=', contactId).where('org_id', '=', orgId).executeTakeFirstOrThrow();
@@ -337,9 +356,13 @@ export async function requestBankChange(
   trx: Trx, orgId: number, contactId: number, input: { bankName: string; accountName: string; accountNo: string; ifsc: string },
 ) {
   const accountNo = input.accountNo.replace(/\s/g, '');
-  const ifsc = input.ifsc.trim().toUpperCase();
-  if (!/^\d{6,20}$/.test(accountNo)) throw badRequest('The account number is 6 to 20 digits.');
-  if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc)) throw badRequest('That IFSC does not look right: four letters, a zero, then six letters or digits.');
+  const ifsc = input.ifsc.trim().toUpperCase().replace(/[\s-]/g, '');
+  // A Canadian account is found by 0 + the 3-digit institution + the 5-digit transit, kept in the IFSC's place (migration 147).
+  const canadian = (await taxProfile(trx, orgId)).country === 'CA';
+  if (!(canadian ? /^\d{5,12}$/ : /^\d{6,20}$/).test(accountNo)) throw badRequest(canadian ? 'The account number is 5 to 12 digits.' : 'The account number is 6 to 20 digits.');
+  if (canadian) {
+    if (!/^0\d{8}$/.test(ifsc)) throw badRequest('Give the 3-digit institution number and the 5-digit transit (branch) number.');
+  } else if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc)) throw badRequest('That IFSC does not look right: four letters, a zero, then six letters or digits.');
   if (!input.accountName.trim()) throw badRequest('Give the name the account is in.');
   await trx.updateTable('portal_requests').set({ status: 'rejected', decided_at: new Date() })
     .where('org_id', '=', orgId).where('contact_id', '=', contactId).where('kind', '=', 'bank_details').where('status', '=', 'pending').execute();

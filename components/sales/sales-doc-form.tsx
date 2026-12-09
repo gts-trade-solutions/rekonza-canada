@@ -42,12 +42,12 @@ import {
 import {
   GST_STATES, STATE_ALPHA, computeLineTax, placeOfSupplyFor, resolveSupplyType, stateTaxLabel, sumTax, totalTaxPaise,
 } from '@/lib/tax/gst';
-import { formatINR, roundToRupee } from '@/lib/money';
+import { currencySymbol, formatINR, roundToRupee } from '@/lib/money';
 import { toastWarnings } from '@/lib/api/warnings';
 import { isHsnDigits } from '@/lib/tax/hsn';
 import { REVERSE_CHARGE_NOTE } from '@/lib/tax/reverse-charge';
 import type { Contact, ContactAddress } from '@/lib/types';
-import { ATTACH_TARGET, CHALLAN_TYPES, CREDIT_REASONS, SALES_DOC, type SalesDocKindZ } from './sales-docs';
+import { ATTACH_TARGET, CREDIT_REASONS, challanTypes, useSalesDoc, type SalesDocKindZ } from './sales-docs';
 import { caTaxLabels, isProvince, OUTSIDE_CANADA, provinceName } from '@/lib/tax/canada';
 import { stateOptions } from '@/lib/options';
 import type { SupplyType } from '@/lib/types';
@@ -126,7 +126,7 @@ export function SalesDocumentForm({ kind, editing }: {
   /** Zoho's Edit: the document as saved, shown and saved back over it. */
   editing?: EditableSalesDoc;
 }) {
-  const info = SALES_DOC[kind];
+  const info = useSalesDoc(kind);
   const router = useRouter();
   const params = useSearchParams();
   const s = useAppStore();
@@ -356,7 +356,7 @@ export function SalesDocumentForm({ kind, editing }: {
     if (!customerId) out.push('Select a customer.');
     if (!lines.some((l) => l.qty > 0 && (l.itemId || l.description.trim()))) out.push('Enter the valid item name or description.');
     if ((isQuote || isOrder) && customerId && !pos) out.push('Please select a place of supply');
-    if (isChallan && !challanType) out.push('Please choose an appropriate Challan type.');
+    if (isChallan && !challanType) out.push(`Please choose an appropriate ${canadian ? 'reason for the packing slip' : 'Challan type'}.`);
     if (isCredit && !reason) out.push('Please select a reason for issuing the credit note.');
     if (linesWithoutCode.length && hsnRequired && !draftSave) {
       out.push(`Give ${linesWithoutCode.map(({ n }) => `line ${n}`).join(', ')} an HSN or SAC code: Settings → Items asks for at least ${hsnDigits} digits on every document.`);
@@ -568,8 +568,8 @@ export function SalesDocumentForm({ kind, editing }: {
           </FormRowPair>
         )}
         {isChallan && (
-          <FormRow label="Challan Type" required hint="Choose a proper challan type.">
-            <Combobox options={CHALLAN_TYPES} value={challanType} onChange={setChallanType} placeholder="Choose a proper challan type." showAvatar={false} />
+          <FormRow label={canadian ? 'Reason' : 'Challan Type'} required hint={canadian ? 'Why the goods leave unsold.' : 'Choose a proper challan type.'}>
+            <Combobox options={challanTypes(s.org?.country ?? null)} value={challanType} onChange={setChallanType} placeholder={canadian ? 'Choose why the goods leave.' : 'Choose a proper challan type.'} showAvatar={false} />
           </FormRow>
         )}
         {!isChallan && (
@@ -606,7 +606,9 @@ export function SalesDocumentForm({ kind, editing }: {
         <h2 className="text-sm font-semibold">Item Table</h2>
         <LineItemsEditor docDate={date} lines={lines} onChange={setLines} priceFor={priceFor} supplyType={supplyType} province={canadian ? pos : null}
           {...(isCredit ? { accountOptions: incomeAccounts, accountValues: lineAccounts, onAccountChange: (k: string, v: string) => setLineAccounts((m) => ({ ...m, [k]: v })) } : {})} />
-        {isChallan && <p className="text-xs text-muted-foreground">A delivery challan moves goods without selling them: it carries their value, and no GST.</p>}
+        {isChallan && <p className="text-xs text-muted-foreground">{canadian
+          ? 'A packing slip moves goods without selling them: it carries their value, and no GST/HST.'
+          : 'A delivery challan moves goods without selling them: it carries their value, and no GST.'}</p>}
         {linesWithoutCode.length > 0 && (
           <p className={hsnRequired ? 'rounded-md border border-destructive/40 bg-destructive/5 p-2.5 text-[12px] text-destructive' : 'rounded-md border border-amber-500/40 bg-amber-50 p-2.5 text-[12px] text-amber-800 dark:bg-amber-950/30 dark:text-amber-200'} data-slot="cn-hsn-warning">
             {linesWithoutCode.map(({ n }) => `Line ${n}`).join(', ')} {linesWithoutCode.length === 1 ? 'has' : 'have'} no HSN or SAC code.
@@ -679,7 +681,7 @@ export function SalesDocumentForm({ kind, editing }: {
             {totals.roundOff !== 0 && (
               <div className="flex items-center justify-between"><dt className="text-muted-foreground">Round Off</dt><dd className="tabular">{formatINR(totals.roundOff)}</dd></div>
             )}
-            <div className="flex items-center justify-between border-t pt-2.5 text-base font-semibold"><dt>Total ( ₹ )</dt><dd className="tabular">{formatINR(totals.total)}</dd></div>
+            <div className="flex items-center justify-between border-t pt-2.5 text-base font-semibold"><dt>Total ( {currencySymbol()} )</dt><dd className="tabular">{formatINR(totals.total)}</dd></div>
             {rcm && totals.rcmTax > 0 && (
               <div className="rounded border border-dashed p-2 text-[12px] text-muted-foreground" data-slot="rcm-note">
                 {REVERSE_CHARGE_NOTE} Tax payable by the recipient: <span className="font-medium text-foreground tabular">{formatINR(totals.rcmTax)}</span>

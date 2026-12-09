@@ -12,7 +12,7 @@
 import { Suspense, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { AlertCircle, ArrowLeft, ArrowRight, BookOpen, Eye, EyeOff, KeyRound, Loader2, LogIn, ReceiptIndianRupee, ShieldCheck, UserCog } from 'lucide-react';
+import { AlertCircle, ArrowLeft, ArrowRight, BookOpen, Eye, EyeOff, KeyRound, Loader2, LogIn, ReceiptText, ShieldCheck, UserCog } from 'lucide-react';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -23,8 +23,8 @@ import { BRAND, Logo } from '@/components/brand/logo';
 /** The four seeded roles. Each one sees a materially different app. */
 const DEMO_ROLES = [
   { role: 'admin' as const, label: 'Admin', blurb: 'Everything, including settings and period locks', icon: UserCog, chip: 'bg-blue-600 text-white' },
-  { role: 'accountant' as const, label: 'Accountant', blurb: 'Books, banking, GST and journals', icon: BookOpen, chip: 'bg-violet-600 text-white' },
-  { role: 'sales' as const, label: 'Sales', blurb: 'Quotes and invoices; costs stay hidden', icon: ReceiptIndianRupee, chip: 'bg-emerald-600 text-white' },
+  { role: 'accountant' as const, label: 'Accountant', blurb: 'Books, banking, sales tax and journals', icon: BookOpen, chip: 'bg-violet-600 text-white' },
+  { role: 'sales' as const, label: 'Sales', blurb: 'Quotes and invoices; costs stay hidden', icon: ReceiptText, chip: 'bg-emerald-600 text-white' },
   { role: 'viewer' as const, label: 'Viewer', blurb: 'Read-only, for auditors', icon: Eye, chip: 'bg-amber-500 text-white' },
 ];
 
@@ -111,7 +111,7 @@ function LoginInner() {
             <Logo width={200} priority onDark />
           </Link>
           <p className="max-w-lg text-sm text-white/80">
-            {BRAND.tagline} Double-entry accounting, GST compliance and banking for Indian
+            {BRAND.tagline} Double-entry accounting, GST/HST, payroll and banking for Canadian
             business.
           </p>
         </div>

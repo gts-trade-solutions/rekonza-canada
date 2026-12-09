@@ -29,6 +29,7 @@ import { groupedBalanceSheet, groupedProfitAndLoss, type StatementGroup } from '
 import { cashFlow } from './analysis';
 import { accountFilterSql, cutsByAccount, cutsByDimension, describeFilter, lineFilterSql, type LineFilter } from './line-filters';
 import { lineOf, overrides } from './schedule-iii';
+import { currentFyStartMonth } from '../money-context';
 
 export type CustomReportKind = 'profit-and-loss' | 'balance-sheet' | 'trial-balance' | 'general-ledger' | 'account-transactions' | 'cash-flow';
 
@@ -68,6 +69,8 @@ export function columnsFor(spec: CustomSpec): Column[] {
   const label = (from: string, to: string) => (asAt ? `As of ${dmy(to)}` : `${dmy(from)} – ${dmy(to)}`);
   const by = spec.reportBy ?? 'total';
   if (by !== 'total' && spec.report !== 'general-ledger' && spec.report !== 'account-transactions') {
+    // The month the company's fiscal year starts, 0-indexed (money-context.ts): 3 (April) in India.
+    const sm0 = currentFyStartMonth() - 1;
     const out: Column[] = [];
     let start = spec.from;
     for (let k = 0; start <= spec.to && k < 60; k++) {
@@ -75,18 +78,21 @@ export function columnsFor(spec: CustomSpec): Column[] {
       let end: string;
       if (by === 'month') end = monthEnd(d.getUTCFullYear(), d.getUTCMonth());
       else if (by === 'quarter') {
-        // Indian quarters: Apr–Jun, Jul–Sep, Oct–Dec, Jan–Mar.
+        // The company's quarters: Apr–Jun, Jul–Sep, Oct–Dec, Jan–Mar in India; from its own month in Canada.
         const m = d.getUTCMonth();
-        end = monthEnd(d.getUTCFullYear(), m <= 2 ? 2 : m <= 5 ? 5 : m <= 8 ? 8 : 11);
+        const qEnd = (sm0 + Math.floor(((m - sm0 + 12) % 12) / 3) * 3 + 2) % 12;
+        end = monthEnd(qEnd < m ? d.getUTCFullYear() + 1 : d.getUTCFullYear(), qEnd);
       } else {
-        const fyEndYear = d.getUTCMonth() < 3 ? d.getUTCFullYear() : d.getUTCFullYear() + 1;
-        end = `${fyEndYear}-03-31`;
+        // The company's year end: 31 March in India, the day before its own start month in Canada.
+        const endMonth = (sm0 + 11) % 12;
+        const fyEndYear = d.getUTCMonth() <= endMonth ? d.getUTCFullYear() : d.getUTCFullYear() + 1;
+        end = monthEnd(fyEndYear, endMonth);
       }
       if (end > spec.to) end = spec.to;
       const sd = at(start);
       const lab = by === 'month' ? `${MON[sd.getUTCMonth()]} ${sd.getUTCFullYear()}`
         : by === 'quarter' ? `${MON[sd.getUTCMonth()]}–${MON[at(end).getUTCMonth()]} ${at(end).getUTCFullYear()}`
-          : `FY ${at(end).getUTCFullYear() - 1}-${String(at(end).getUTCFullYear() % 100).padStart(2, '0')}`;
+          : sm0 === 0 ? `FY ${at(end).getUTCFullYear()}` : `FY ${at(end).getUTCFullYear() - 1}-${String(at(end).getUTCFullYear() % 100).padStart(2, '0')}`;
       out.push({ key: `c${k}`, label: asAt ? `As of ${dmy(end)}` : lab, from: start, to: end });
       start = addDays(end, 1);
     }

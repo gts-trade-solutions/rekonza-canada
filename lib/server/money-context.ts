@@ -13,12 +13,15 @@ import 'server-only';
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { moneyLocaleFor, setMoneySource, type MoneyLocale } from '../money';
+import { setFyStartSource } from '../date-range';
 import { db } from './db';
 
 /** The company's currency, and the month its fiscal year starts (document numbers carry the year: services/sales.ts fyLabelFor). */
 type OrgLocale = MoneyLocale & { fyStartMonth?: number };
 const store = new AsyncLocalStorage<OrgLocale>();
 setMoneySource(() => store.getStore());
+// The date filters' "this financial year" is the request's company's year too (lib/date-range.ts).
+setFyStartSource(() => store.getStore()?.fyStartMonth);
 
 export function withMoney<T>(locale: OrgLocale, fn: () => T): T {
   return store.run(locale, fn);

@@ -70,8 +70,9 @@ import { stateName } from '@/lib/tax/gst';
 import { PAYMENT_TERMS, termsOptions } from '@/lib/options';
 import { PRESETS } from '@/lib/date-range';
 import { today as todayIso } from '@/lib/selectors';
-import { GST_TREATMENTS } from '@/components/contacts/contact-form';
-import { formatINR, formatINRCompact, baseCurrency } from '@/lib/money';
+import { CA_TREATMENTS, GST_TREATMENTS } from '@/components/contacts/contact-form';
+import { provinceName } from '@/lib/tax/canada';
+import { formatINR, formatINRCompact, baseCurrency, currencyName } from '@/lib/money';
 import { downloadWorkbook } from '@/lib/xlsx';
 import { cn } from '@/lib/utils';
 
@@ -80,6 +81,7 @@ type Detail = ContactDetail['contact'];
 
 const TERMS: Record<string, string> = Object.fromEntries(PAYMENT_TERMS.map((x) => [x.value, x.label]));
 const TREATMENT: Record<string, string> = Object.fromEntries(GST_TREATMENTS.map((x) => [x.value, x.label]));
+const CA_TREATMENT: Record<string, string> = Object.fromEntries(CA_TREATMENTS.map((x) => [x.value, x.label]));
 const day = (d: string | null | undefined) => (d ? new Date(`${d.slice(0, 10)}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '');
 const stamp = (d: string) => new Date(d).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 const titleCase = (x: string) => x.replace(/_/g, ' ').replace(/\b\w/g, (m) => m.toUpperCase());
@@ -254,6 +256,8 @@ function Overview({ d, side, canEdit, onChanged }: { d: ContactDetail; side: Sid
   const persons = useApi<{ persons: ContactPerson[] }>(() => contactPersons.list(c.id), [c.id]);
   const tags = useApi(() => api.get<{ tags: { id: string; name: string; options: { id: string; value: string }[] }[]; values: Record<string, string> }>('/api/reporting-tags', { entity: 'contact', id: c.id }), [c.id]);
   const users = useAppStore((s) => s.users);
+  // A Canadian contact: GST/HST status and number, the province; none of India's PAN, TDS, MSME or CIN.
+  const canadian = useAppStore((s) => s.org?.country) === 'CA';
   const primary = [c.salutation, c.firstName, c.lastName].filter(Boolean).join(' ');
   const owed = side === 'customer' ? d.summary.receivablePaise : d.summary.payablePaise;
   const unused = (side === 'customer' ? d.summary.unusedCreditsPaise : d.summary.vendorUnusedCreditsPaise) ?? 0;
@@ -299,11 +303,11 @@ function Overview({ d, side, canEdit, onChanged }: { d: ContactDetail; side: Sid
             {side === 'customer' && <Row label="Customer Type">{c.contactType === 'individual' ? 'Individual' : 'Business'}</Row>}
             <Row label="Default Currency">{c.currency ?? baseCurrency()}</Row>
             {side === 'customer' && <Row label="Price List">{c.priceListLabel}</Row>}
-            <Row label="GST Treatment">{TREATMENT[c.gstTreatment] ?? titleCase(c.gstTreatment)}</Row>
-            <Row label="GSTIN">{c.gstin}</Row>
+            <Row label={canadian ? 'GST/HST Status' : 'GST Treatment'}>{(canadian ? CA_TREATMENT : TREATMENT)[c.gstTreatment] ?? titleCase(c.gstTreatment)}</Row>
+            <Row label={canadian ? 'GST/HST No.' : 'GSTIN'}>{c.gstin}</Row>
             <Row label="Business Legal Name">{c.businessLegalName}</Row>
             <Row label="Business Trade Name">{c.businessTradeName}</Row>
-            {c.gstTreatment !== 'overseas' && <Row label={side === 'customer' ? 'Place of Supply' : 'Source of Supply'} keep>{c.stateCode && c.stateCode !== '96' ? stateName(c.stateCode) : 'Yet to be updated'}</Row>}
+            {c.gstTreatment !== 'overseas' && <Row label={canadian ? 'Province' : side === 'customer' ? 'Place of Supply' : 'Source of Supply'} keep>{c.stateCode && c.stateCode !== '96' ? canadian ? provinceName(c.stateCode) : stateName(c.stateCode) : 'Yet to be updated'}</Row>}
             {side === 'customer' && c.gstTreatment !== 'overseas' && <Row label="Tax Preference">{c.taxPreference === 'exempt' ? `Tax Exempt${c.taxExemptionReason ? ` (${c.taxExemptionReason})` : ''}` : 'Taxable'}</Row>}
             <Row label="Portal Status">{c.portalEnabled ? 'Enabled' : 'Disabled'}</Row>
             <Row label={side === 'customer' ? 'Customer Language' : 'Vendor Language'}>{c.language ?? 'English'}</Row>
@@ -311,13 +315,13 @@ function Overview({ d, side, canEdit, onChanged }: { d: ContactDetail; side: Sid
             <Row label="Website URL">{c.website ? <a href={/^https?:/.test(c.website) ? c.website : `https://${c.website}`} target="_blank" rel="noreferrer" className="text-link hover:underline">{c.website}</a> : null}</Row>
             {c.linked && <Row label={`Linked ${other}`}><Link href={`${c.linked.kind === 'vendor' ? '/purchases/vendors' : '/sales/customers'}/${c.linked.id}`} className="text-link hover:underline">{c.linked.displayName}</Link></Row>}
             {/* Rekonza's own. */}
-            <Row label="PAN">{c.pan || (c.gstin && c.gstin.length === 15 ? c.gstin.slice(2, 12) : '')}</Row>
+            {!canadian && <Row label="PAN">{c.pan || (c.gstin && c.gstin.length === 15 ? c.gstin.slice(2, 12) : '')}</Row>}
             <Row label="Credit Limit">{c.creditLimitPaise > 0 ? formatINR(c.creditLimitPaise) : null}</Row>
-            <Row label="TDS Sections">{c.tdsSections?.length ? c.tdsSections.join(', ') : null}</Row>
-            <Row label="MSME">{c.isMsme ? [c.msmeCategory, c.msmeUdyamNo].filter(Boolean).join(' · ') || 'Yes' : null}</Row>
+            {!canadian && <Row label="TDS Sections">{c.tdsSections?.length ? c.tdsSections.join(', ') : null}</Row>}
+            {!canadian && <Row label="MSME">{c.isMsme ? [c.msmeCategory, c.msmeUdyamNo].filter(Boolean).join(' · ') || 'Yes' : null}</Row>}
             <Row label="Kind of Business">{c.constitution}</Row>
-            <Row label="GST Registered On">{c.gstRegisteredOn ? day(c.gstRegisteredOn) : null}</Row>
-            <Row label="CIN">{c.cin}</Row>
+            <Row label={canadian ? 'GST/HST Registered On' : 'GST Registered On'}>{c.gstRegisteredOn ? day(c.gstRegisteredOn) : null}</Row>
+            {!canadian && <Row label="CIN">{c.cin}</Row>}
             <Row label="Department">{c.department}</Row>
             <Row label="Designation">{c.designation}</Row>
             <Row label="Account Owner">{c.ownerUserId ? users.find((u) => u.id === c.ownerUserId)?.name : null}</Row>
@@ -385,12 +389,12 @@ function Overview({ d, side, canEdit, onChanged }: { d: ContactDetail; side: Sid
             </thead>
             <tbody>
               <tr className="border-b">
-                <td className="px-3 py-2.5">INR- Indian Rupee</td>
+                <td className="px-3 py-2.5">{baseCurrency()}- {currencyName()}</td>
                 <td className="px-3 py-2.5 text-right"><Money value={owed} className="text-link" /></td>
                 <td className="px-3 py-2.5 text-right"><Money value={unused} className="text-link" /></td>
               </tr>
               <tr className="font-medium">
-                <td className="px-3 py-2.5">TOTAL (INR)</td>
+                <td className="px-3 py-2.5">TOTAL ({baseCurrency()})</td>
                 <td className="px-3 py-2.5 text-right" data-slot="contact-owed"><Money value={owed} /></td>
                 <td className="px-3 py-2.5 text-right" data-slot="contact-unused"><Money value={unused} /></td>
               </tr>
@@ -535,7 +539,14 @@ function TxBlock({ s, rows, open, setOpen, active }: { s: TxSection; rows: Conta
 function Transactions({ id, side, active }: { id: string; side: Side; active: boolean }) {
   const state = useApi(() => contactActivity.transactions(id, side), [id, side]);
   const ref = useRef<HTMLDivElement>(null);
-  const sections = side === 'customer' ? CUSTOMER_SECTIONS : VENDOR_SECTIONS;
+  const canadian = useAppStore((st) => st.org?.country) === 'CA';
+  // India's delivery challan is a Canadian company's packing slip.
+  const sections = useMemo(() => {
+    const all = side === 'customer' ? CUSTOMER_SECTIONS : VENDOR_SECTIONS;
+    return canadian
+      ? all.map((s) => (s.kind === 'challan' ? { ...s, label: 'Packing Slips', cols: s.cols.map((c, i) => (i === 0 ? { ...c, head: 'Packing Slip#' } : c)) } : s))
+      : all;
+  }, [side, canadian]);
   const [open, setOpen] = useState<Record<string, boolean>>(() => Object.fromEntries(sections.map((s) => [s.kind, !!s.open])));
   const goTo = (k: ContactTxKind) => {
     setOpen((o) => ({ ...o, [k]: true }));

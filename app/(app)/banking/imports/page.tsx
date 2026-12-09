@@ -39,6 +39,7 @@ import { api, ApiError, files as fileApi } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
 import { usePermission } from '@/lib/store/hooks';
 import { dayLabel } from '@/lib/date-range';
+import { useCanadian } from '@/lib/tax/use-ca-rates';
 import {
   guessMapping, MAPPING_FIELDS, readWithMapping, type DateOrder, type StatementMapping, type StatementRow,
 } from '@/lib/bank-statement';
@@ -128,6 +129,7 @@ function fromGrid(base: { name: string; format: StatementFormat; grid: null; map
 }
 
 export default function BankImportsPage() {
+  const canadian = useCanadian();
   const canImport = usePermission('banking', 'create');
   const canEdit = usePermission('banking', 'edit');
   const canDelete = usePermission('banking', 'void');
@@ -360,7 +362,7 @@ export default function BankImportsPage() {
           <Card className="space-y-3 p-5">
             <h3 className="text-sm font-semibold">What can be uploaded</h3>
             <ul className="space-y-1.5 text-xs text-muted-foreground">
-              <li><b className="text-foreground">CSV, TSV and Excel</b> as any Indian bank downloads them; the columns are found and can be re-mapped.</li>
+              <li><b className="text-foreground">CSV, TSV and Excel</b> as {canadian ? 'any Canadian bank' : 'any Indian bank'} downloads them; the columns are found and can be re-mapped.</li>
               <li><b className="text-foreground">OFX / QFX</b> and <b className="text-foreground">QIF</b> from net banking and personal finance tools.</li>
               <li><b className="text-foreground">CAMT.053</b> and <b className="text-foreground">MT940</b> from corporate net banking.</li>
               <li><b className="text-foreground">JSON</b>: a list of lines, or Rekonza&apos;s own export of statement lines.</li>
@@ -371,9 +373,11 @@ export default function BankImportsPage() {
             <div className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/5 p-3">
               <Info className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
               <p className="text-xs leading-relaxed text-muted-foreground">
-                A live feed in India runs through the Account Aggregator framework, which needs a licensed aggregator as a partner — a
+                {canadian
+                  ? <>A live feed needs the bank&apos;s own API agreement or a data aggregator under contract — a commercial arrangement rather than a feature. Until then, uploading statements (or forwarding them to the account&apos;s statement address) is the way in, and duplicate detection means re-uploading an overlapping period costs nothing.</>
+                  : <>A live feed in India runs through the Account Aggregator framework, which needs a licensed aggregator as a partner — a
                 commercial arrangement rather than a feature. Until then, uploading statements is the way in, and duplicate detection means
-                re-uploading an overlapping period costs nothing.
+                re-uploading an overlapping period costs nothing.</>}
               </p>
             </div>
           </Card>

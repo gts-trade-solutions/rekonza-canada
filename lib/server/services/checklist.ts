@@ -23,7 +23,7 @@ import { stockPosition } from '../reports/stock';
 import { budgetVsActual } from '../reports/budgets';
 import { assetRegister } from './fixed-assets';
 import { indiaToday } from './held-journals';
-import { formatINR } from '../../money';
+import { formatINR, moneyLocale } from '../../money';
 import { supplyMix } from '../reports/supply-mix';
 import { tradeProfile } from './trade-profile';
 import { dayLabel } from '../../date-range';
@@ -122,7 +122,7 @@ export async function checklist(ex: Executor, orgId: number): Promise<ChecklistA
   // entry → entries, batch → batches, run → runs.
   const plural = (k: number, word: string) => {
     const many = /[^aeiou]y$/.test(word) ? `${word.slice(0, -1)}ies` : /(ch|sh|s|x)$/.test(word) ? `${word}es` : `${word}s`;
-    return `${k.toLocaleString('en-IN')} ${k === 1 ? word : many}`;
+    return `${k.toLocaleString(moneyLocale().locale)} ${k === 1 ? word : many}`;
   };
 
   // The figures the points show beside the counts above.
@@ -265,7 +265,7 @@ export async function checklist(ex: Executor, orgId: number): Promise<ChecklistA
     ],
     budgets: [
       p('Budgets', `${plural(budgets, 'budget')} for ${fyLabel}`, '/accountant/budgets', budgets > 0),
-      p('Variance analysis', budget ? `Budget to date ${inr(budget.totals.budgetToDatePaise)}; variance ${inr(Math.abs(budget.totals.varianceToDatePaise))} ${budget.totals.varianceToDatePaise >= 0 ? 'favourable' : 'adverse'}, month by month` : 'Budget against actual: variance in rupees and per cent, month by month', '/accountant/budgets', !!budget),
+      p('Variance analysis', budget ? `Budget to date ${inr(budget.totals.budgetToDatePaise)}; variance ${inr(Math.abs(budget.totals.varianceToDatePaise))} ${budget.totals.varianceToDatePaise >= 0 ? 'favourable' : 'adverse'}, month by month` : 'Budget against actual: variance in amount and per cent, month by month', '/accountant/budgets', !!budget),
       p('Cost centres', `${plural(costCentres, 'cost centre')}, profit by each`, '/accountant/cost-centres', costCentres > 0),
     ],
     reporting: [
@@ -352,7 +352,7 @@ export async function checklist(ex: Executor, orgId: number): Promise<ChecklistA
     {
       key: 'banking', area: 'Banking', status: status(Number(bank?.total ?? 0) > 0),
       evidence: [
-        `${Number(bank?.matched ?? 0).toLocaleString('en-IN')} of ${Number(bank?.total ?? 0).toLocaleString('en-IN')} statement lines reconciled, from ${plural(imports, 'imported statement')} (CSV or Excel)`,
+        `${Number(bank?.matched ?? 0).toLocaleString(moneyLocale().locale)} of ${Number(bank?.total ?? 0).toLocaleString(moneyLocale().locale)} statement lines reconciled, from ${plural(imports, 'imported statement')} (CSV or Excel)`,
         `${plural(cheques, 'cheque')} in the register; ${plural(chequePayments, 'payment')} by cheque, each printable on the cheque leaf`,
         `${plural(batches, 'payment batch', )} with a bank upload file (NEFT/RTGS)`,
       ],
@@ -464,6 +464,20 @@ export async function checklist(ex: Executor, orgId: number): Promise<ChecklistA
       p('T5018 and NR4', `${plural(t5018, 'subcontractor')} for T5018; ${plural(nr4, 'non-resident')} with Part XIII tax held back`, '/tax-returns', t5018 + nr4 > 0),
       p('CCA and GIFI', 'Schedule 8 from the asset register; Schedules 100 and 125 for the T2', '/tax-returns?tab=gifi', true),
     ];
+    // India's statutory words, rails and layouts, in Canada's.
+    const swap = (key: string, label: string, next: ChecklistPoint | null) => {
+      POINTS[key] = POINTS[key].flatMap((x) => (x.label === label ? (next ? [next] : []) : [x]));
+    };
+    swap('company', 'Statutory configuration', p('Statutory configuration', gstins ? plural(gstins, 'GST/HST registration') : 'Not set', '/settings?tab=statutory', gstins > 0));
+    POINTS.security = POINTS.security.map((x) => (x.label === 'Audit log export' ? { ...x, value: x.value.replace('Indian time', 'the company’s time') } : x));
+    POINTS.masters = POINTS.masters.map((x) => (x.label === 'Employee masters' ? { ...x, href: '/payroll/canada?tab=employees' } : x));
+    swap('banking', 'Payment processing', p('Payment processing', `${plural(batches, 'EFT batch')} (CPA-005) · ${plural(chequePayments, 'cheque payment')}`, '/purchases/payment-batches', batches + chequePayments > 0));
+    swap('payables', 'MSME 45-day watch', null);
+    swap('assets', 'Depreciation', p('Depreciation', depRuns ? `${plural(depRuns, 'run')} to ${day(lastDep?.at)}; written down to ${inr(assetNet)}` : 'Straight-line or declining balance, monthly or yearly; CCA by class for the T2', '/accountant/fixed-assets', depRuns > 0));
+    swap('reporting', 'Balance sheet', p('Balance sheet', 'Classified, with the previous year', '/reports/balance-sheet'));
+    swap('reporting', 'Profit and loss', p('Profit and loss', 'Monthly or yearly, with the previous year', '/reports/profit-and-loss'));
+    swap('integration', 'Tally', p('Bank and government files', 'CPA-005 credit and debit files; T4, T5018 and NR4 XML; ROE Web', '/settings?tab=integrations'));
+    swap('integration', 'Payroll', p('Payroll', 'Posted to the ledger; CPP, EI and income tax remitted against their payables', '/payroll/canada?tab=remittances', caRuns > 0));
     for (const a of areas) {
       if (a.key === 'gst') {
         a.area = 'Sales Tax & Compliance';
@@ -473,6 +487,42 @@ export async function checklist(ex: Executor, orgId: number): Promise<ChecklistA
         ];
         a.screens = [{ label: 'GST/HST return', href: '/sales-tax' }, { label: 'QST return', href: '/sales-tax?tab=qst' }, { label: 'PST returns', href: '/sales-tax?tab=pst' }, { label: 'Tax returns', href: '/tax-returns' }];
         a.outside = ['Filing itself is on the portals of the CRA, Revenu Québec and the provinces (or in certified T2 software); the returns here give the figures.'];
+      }
+      if (a.key === 'trade') {
+        a.evidence = [
+          `Sells within Canada${caExports ? ` and abroad (${plural(caExports, 'export')} zero-rated)` : ''}; supplies ${SUPPLIES[trade.supplies]}, each kept separately`,
+          `${plural(customRoles, 'custom role')} on top of the five standard ones, each with its own rights part by part`,
+        ];
+      }
+      if (a.key === 'company') {
+        a.evidence = a.evidence.map((e) => (e.startsWith('Statutory details') ? (gstins ? `GST/HST registration on file (${plural(gstins, 'branch')})` : 'The GST/HST number goes under Settings → Statutory') : e));
+      }
+      if (a.key === 'masters') {
+        a.screens = a.screens.map((x) => (x.label === 'Employees' ? { ...x, href: '/payroll/canada?tab=employees' } : x));
+      }
+      if (a.key === 'banking') {
+        a.evidence = a.evidence.map((e) => e.replace('a bank upload file (NEFT/RTGS)', 'a CPA-005 file for the bank').replace(/\(CSV or Excel\)/, '(CSV, Excel, OFX, CAMT.053 or MT940)'));
+        a.outside = ['Statements come in as files (or forwarded by email); a live feed needs the bank’s own API agreement.'];
+      }
+      if (a.key === 'payables') {
+        a.evidence = a.evidence.map((e) => (e.startsWith('Payables ageing') ? 'Payables ageing; bills due and overdue raised as exceptions' : e));
+        a.screens = a.screens.filter((x) => x.href !== '/purchases/msme-tracker');
+      }
+      if (a.key === 'assets') {
+        a.evidence = a.evidence.map((e) => e.replace(' under Schedule II', '').replace('Depreciation under Schedule II, run monthly or yearly, with the Income-tax block schedule', 'Depreciation run monthly or yearly, with capital cost allowance by class (Schedule 8)'));
+      }
+      if (a.key === 'reporting') {
+        a.evidence = a.evidence.map((e) => e.replace('Profit & Loss (also as Schedule III)', 'Profit & Loss (also in the US GAAP layout)'));
+      }
+      if (a.key === 'integration') {
+        a.evidence = [
+          `Open API with ${plural(apiKeys, 'live key')} and ${plural(webhooks, 'webhook')}`,
+          'Power BI and Excel read the books as tables (Settings → Developer)',
+          `Email ${mail.configured ? 'connected' : 'ready, once the mail server is set'}; bank and CRA exchanges as files: CPA-005, T4, T5018 and NR4 XML, ROE Web`,
+          'Payroll is built in: CPP, EI and income tax by the CRA’s formulas',
+        ];
+        a.screens = [{ label: 'Settings → Developer', href: '/settings' }, { label: 'Integrations', href: '/settings?tab=integrations' }, { label: 'Import', href: '/settings/import' }];
+        a.outside = ['A live bank feed needs the bank’s own API agreement; an ERP connects through the open API and webhooks.'];
       }
       if (a.key === 'payroll') {
         a.evidence = [`${plural(employees, 'employee')}; ${plural(caRuns, 'pay run')} posted by the CRA's payroll formulas; ${plural(caRemit, 'remittance')} recorded`, 'T4 and RL-1 slips and Records of Employment from the runs'];

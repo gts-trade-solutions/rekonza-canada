@@ -12,6 +12,8 @@ import { toast } from 'sonner';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { fyOf, fyRange } from '@/lib/date-range';
+import { today } from '@/lib/selectors';
 
 const FEEDS = [
   { id: 'journal-lines', set: 'JournalLines', label: 'Journal lines', note: 'every posting, with account, party and cost centre' },
@@ -24,11 +26,9 @@ const FEEDS = [
   { id: 'onestream', set: 'OneStream', label: 'OneStream trial balance', note: 'by month, in OneStream’s import layout' },
 ];
 
-const fyStart = () => {
-  const d = new Date(Date.now() + 5.5 * 3_600_000);
-  return `${d.getUTCMonth() >= 3 ? d.getUTCFullYear() : d.getUTCFullYear() - 1}-04-01`;
-};
-const todayIso = () => new Date(Date.now() + 5.5 * 3_600_000).toISOString().slice(0, 10);
+/** The start of the company's fiscal year and today, by the browser's clock (lib/date-range.ts). */
+const fyStart = () => fyRange(fyOf(today())).from;
+const todayIso = () => today();
 
 function CopyRow({ label, note, url, onCopy }: { label: string; note?: string; url: string; onCopy: (u: string) => void }) {
   return (

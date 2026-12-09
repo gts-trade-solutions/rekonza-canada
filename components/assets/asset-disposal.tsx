@@ -37,6 +37,7 @@ import { useAppStore } from '@/lib/store';
 import { usePermission } from '@/lib/store/hooks';
 import { currencySymbol, moneyLocale } from '@/lib/money';
 import { useCanadian } from '@/lib/tax/use-ca-rates';
+import { fyOf, fyRange } from '@/lib/date-range';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const fmt = (iso: string | null) => (iso ? new Date(`${iso.slice(0, 10)}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
@@ -44,7 +45,8 @@ const err = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const rupees = (p: number) => `${currencySymbol()}${(Math.abs(p) / 100).toLocaleString(moneyLocale().locale, { minimumFractionDigits: 2 })}`;
 const r2 = (p: number) => (p / 100).toFixed(2);
 const th = 'px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground';
-const currentFy = () => { const d = new Date(); return d.getMonth() < 3 ? d.getFullYear() - 1 : d.getFullYear(); };
+/** The company's fiscal year today falls in, by the year it starts (lib/date-range.ts). */
+const currentFy = () => fyOf(today());
 const HOW: Record<string, string> = { invoice: 'Sold by tax invoice', bank: 'Sold, money into the bank', none: 'Scrapped' };
 
 type How = 'invoice' | 'bank' | 'scrap';
@@ -301,7 +303,7 @@ export function DisposalHistory({ disposals }: { disposals: AssetDisposalRecord[
 /** The Disposals report, tied to the ledger. */
 export function DisposalsTab({ onOpen }: { onOpen: (id: string) => void }) {
   const fy = currentFy();
-  const [from, setFrom] = useState(`${fy}-04-01`);
+  const [from, setFrom] = useState(fyRange(fy).from);
   const [to, setTo] = useState(today());
   const state = useApi(() => assetDisposals.report(from, to), [from, to]);
   const canEdit = usePermission('accountant', 'edit');

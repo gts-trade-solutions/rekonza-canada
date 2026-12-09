@@ -13,6 +13,7 @@ import { StatusBadge } from '@/components/shared/status-badge';
 import { salesDocuments, type SalesDocListResponse, type SalesDocRow } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
 import { toRupees } from '@/lib/money';
+import { useCanadian } from '@/lib/tax/use-ca-rates';
 
 const short = (d: string | null) => (d ? new Date(d).toLocaleDateString('en-IN') : '—');
 
@@ -30,6 +31,7 @@ const columns: GridColumn<SalesDocRow>[] = [
 ];
 
 export default function CreditNoteDetailsPage() {
+  const canadian = useCanadian();
   const [range, setRange] = useReportRange();
   const state = useApi<SalesDocListResponse>(
     () => salesDocuments.list('credit-note', { from: range.from, to: range.to, limit: 500 }),
@@ -39,7 +41,9 @@ export default function CreditNoteDetailsPage() {
   return (
     <ReportShell
       title="Credit Note Details"
-      description="Every credit note in the period, what it was against, and why. The reason is reported in GSTR-1."
+      description={canadian
+        ? 'Every credit note in the period, what it was against, and why. The GST/HST it reverses comes off the return for the period it is issued in.'
+        : 'Every credit note in the period, what it was against, and why. The reason is reported in GSTR-1.'}
       range={range}
       onRangeChange={setRange}
       onExport={() => {

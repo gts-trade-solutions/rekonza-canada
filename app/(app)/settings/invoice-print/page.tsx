@@ -8,7 +8,7 @@
 // for the balance due, the standard terms and the signatory's name.
 // ─────────────────────────────────────────────────────────────────────────────
 
-import { PRINT_LANGUAGES } from '@/lib/print-languages';
+import { printLanguagesFor } from '@/lib/print-languages';
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, ImageUp, Loader2, Save, Trash2 } from 'lucide-react';
@@ -67,11 +67,12 @@ function toForm(d: InvoicePrintSettings): Form {
 
 export default function InvoicePrintPage() {
   const state = useApi(() => invoicePrint.get(), []);
+  const canadian = useCanadian();
   return (
     <>
       <PageHeader
         title="Invoice print"
-        description="The logo, bank details, UPI code and standard terms printed on every invoice."
+        description={canadian ? 'The logo, bank details and standard terms printed on every invoice.' : 'The logo, bank details, UPI code and standard terms printed on every invoice.'}
         actions={
           <Button variant="outline" size="sm" asChild>
             <Link href="/settings"><ArrowLeft className="mr-1.5 size-3.5" /> Settings</Link>
@@ -269,7 +270,7 @@ function PrintForm({ data, onSaved }: { data: InvoicePrintSettings; onSaved: () 
               <select value={f.printLanguage} onChange={(e) => set('printLanguage', e.target.value)} disabled={!canEdit}
                 className="h-9 w-full max-w-xs rounded-md border border-input bg-background px-2 text-sm">
                 <option value="">English only</option>
-                {Object.entries(PRINT_LANGUAGES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                {printLanguagesFor(canadian ? 'CA' : 'IN').map(([k, v]) => <option key={k} value={k}>{v}</option>)}
               </select>
             </div>
           </Field>

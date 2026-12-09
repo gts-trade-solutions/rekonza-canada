@@ -13,11 +13,20 @@ export const PRINT_LANGUAGES = {
   kn: 'ಕನ್ನಡ · Kannada',
   ml: 'മലയാളം · Malayalam',
   bn: 'বাংলা · Bengali',
+  // Quebec's Charter of the French language wants invoices in French (beside
+  // another language is allowed): a Canadian company's second language.
+  fr: 'Français · French',
 } as const;
 
 export type PrintLanguage = keyof typeof PRINT_LANGUAGES;
 
 export const isPrintLanguage = (v: unknown): v is PrintLanguage => typeof v === 'string' && v in PRINT_LANGUAGES;
+
+/** The second languages a company of each country is offered: India's eight, or French in Canada. */
+export function printLanguagesFor(country: 'IN' | 'CA' | null | undefined): [PrintLanguage, string][] {
+  const all = Object.entries(PRINT_LANGUAGES) as [PrintLanguage, string][];
+  return country === 'CA' ? all.filter(([k]) => k === 'fr') : all.filter(([k]) => k !== 'fr');
+}
 
 const KEYS = [
   'Tax Invoice', 'Bill of Supply', 'Invoice', 'Original for recipient', 'Duplicate for supplier', 'Duplicate for transporter',
@@ -75,6 +84,12 @@ const T: Record<PrintLanguage, string[]> = {
     'সরবরাহকারীর জন্য তৃতীয় কপি', 'সরবরাহকারী', 'বিল প্রাপক', 'মাল পাঠানো হয়েছে', 'চালান নম্বর', 'চালানের তারিখ', 'প্রদানের শেষ তারিখ', 'সরবরাহের স্থান',
     'রিভার্স চার্জ', 'না', 'অর্ডার নম্বর', 'ই-ওয়ে বিল', 'বিবরণ', 'পরিমাণ', 'দর', 'ছাড়', 'করযোগ্য', 'টাকা', 'করযোগ্য মূল্য',
     'পরিবহন খরচ', 'রাউন্ড অফ', 'মোট টাকা', 'কথায়', 'মন্তব্য', 'শর্তাবলী', 'অনুমোদিত স্বাক্ষরকারী', 'রাজ্য', 'সেস',
+  ],
+  fr: [
+    'Facture', 'Facture de fourniture', 'Facture', 'Original pour le destinataire', 'Copie pour le fournisseur', 'Copie pour le transporteur',
+    'Triplicata pour le fournisseur', 'Fournisseur', 'Facturé à', 'Expédié à', 'Nº de facture', 'Date de la facture', "Date d'échéance", 'Lieu de fourniture',
+    'Autocotisation', 'Non', 'Nº de commande', 'Lettre de transport', 'Description', 'Qté', 'Prix', 'Rem.', 'Taxable', 'Montant', 'Valeur taxable',
+    'Livraison', 'Arrondi', 'Total de la facture', 'Montant en lettres', 'Notes', 'Conditions', 'Signataire autorisé', 'Province', 'Taxe additionnelle',
   ],
 };
 

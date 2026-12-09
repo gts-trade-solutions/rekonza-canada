@@ -5,6 +5,8 @@
 // (scripts/tests/bank-match.test.ts); lib/server/services/bank-match.ts loads
 // what is open in the books and posts the match.
 
+import type { PaymentMode } from './payment-modes';
+
 export type CandidateType = 'invoice' | 'bill' | 'payment' | 'expense' | 'transfer' | 'journal';
 
 export interface Candidate {
@@ -206,13 +208,22 @@ export function groupMatches(line: BankLineFacts, scored: ScoredCandidate[]): Gr
   return out;
 }
 
-/** How a mode of payment reads in a narration. */
-export function modeFromNarration(narration: string): 'upi' | 'neft' | 'rtgs' | 'imps' | 'cheque' | 'card' | 'other' {
+/**
+ * How a mode of payment reads in a narration: an Indian bank's (UPI, RTGS,
+ * IMPS, NEFT) or a Canadian one's (Interac e-Transfer, wire, EFT, bill
+ * payment; an Interac purchase is a debit card at a till).
+ */
+export function modeFromNarration(narration: string): PaymentMode {
   const t = narration.toUpperCase();
   if (/\bUPI\b|UPI\//.test(t)) return 'upi';
   if (/RTGS/.test(t)) return 'rtgs';
   if (/IMPS|MMT/.test(t)) return 'imps';
   if (/NEFT/.test(t)) return 'neft';
+  if (/INTERAC (PURCHASE|RETAIL|DEBIT)|\bIDP\b/.test(t)) return 'card';
+  if (/E-?TRANSFER|E-?TRF|ETRNSFR|INTERAC/.test(t)) return 'etransfer';
+  if (/\bWIRE\b|\bSWIFT\b/.test(t)) return 'wire';
+  if (/\bEFT\b|DIRECT DEP/.test(t)) return 'eft';
+  if (/BILL ?PAY|ONLINE BANKING|\bBPY\b/.test(t)) return 'netbanking';
   if (/\bCHQ\b|CHEQUE|CLG/.test(t)) return 'cheque';
   if (/\bPOS\b|CARD/.test(t)) return 'card';
   return 'other';

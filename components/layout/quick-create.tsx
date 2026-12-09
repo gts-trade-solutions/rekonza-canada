@@ -44,8 +44,17 @@ export function QuickCreate({
 
   // Someone who sees only their own records is not offered the company-wide
   // screens (lib/own-reports.ts), as the sidebar does not offer them.
-  const restricted = useSession().user?.seesAll === false;
-  const allPages = ALL_NAV_ITEMS.filter((i) => !restricted || !isCompanyWideScreen(i.href)).map((i) => (i.group ? { ...i, label: `${i.group} › ${i.label}` } : i));
+  const session = useSession();
+  const restricted = session.user?.seesAll === false;
+  // Only this company's country's screens, as the sidebar (India's GSTR-1 and
+  // Form 16 are not a Canadian company's, nor Canada's GST/HST return an
+  // Indian one's). Both payrolls have Expense Claims at one address: offered once.
+  const country = session.org?.country ?? 'IN';
+  const seen = new Set<string>();
+  const allPages = ALL_NAV_ITEMS
+    .filter((i) => (!i.country || i.country === country) && (!restricted || !isCompanyWideScreen(i.href)))
+    .filter((i) => (seen.has(i.href) ? false : (seen.add(i.href), true)))
+    .map((i) => (i.group ? { ...i, label: `${i.group} › ${i.label}` } : i));
   const actions = CREATE_ACTIONS.filter((a) => !restricted || !isCompanyWideScreen(a.href));
 
   return (

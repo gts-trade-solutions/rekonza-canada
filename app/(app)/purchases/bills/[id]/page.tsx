@@ -44,6 +44,8 @@ import { stateTaxLabel } from '@/lib/tax/gst';
 import { VoidedNote } from '@/components/shared/voided-note';
 import { refreshSplitList } from '@/components/shared/record-split';
 import { caTaxLabels, isProvince } from '@/lib/tax/canada';
+import { companyModeLabel } from '@/lib/use-payment-modes';
+import { useCanadian } from '@/lib/tax/use-ca-rates';
 
 const d = (s: string) =>
   new Date(s).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -98,6 +100,7 @@ function MatchCard({ bill, onAccepted }: { bill: BillDetail; onAccepted: () => v
 }
 
 export default function BillDetailPage() {
+  const canadian = useCanadian();
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const canEdit = usePermission('purchases', 'edit');
@@ -178,10 +181,10 @@ export default function BillDetailPage() {
             <div className="flex flex-wrap items-center gap-3">
               <StatusBadge status={bill.status as never} />
               {bill.vendor.isMsme && <Badge variant="outline" className="text-[10px]">MSME supplier</Badge>}
-              {bill.isRcm && <Badge variant="secondary" className="text-[10px]">Reverse charge</Badge>}
+              {bill.isRcm && <Badge variant="secondary" className="text-[10px]">{canadian ? 'Self-assessed' : 'Reverse charge'}</Badge>}
               {bill.tdsPaise > 0 && (
                 <Badge variant="outline" className="text-[10px]">
-                  TDS {bill.tdsSection} · {formatINR(bill.tdsPaise)}
+                  {canadian ? 'Part XIII tax' : `TDS ${bill.tdsSection}`} · {formatINR(bill.tdsPaise)}
                 </Badge>
               )}
               {bill.balancePaise > 0 && (
@@ -234,14 +237,14 @@ export default function BillDetailPage() {
                         <p className="mt-0.5 text-sm text-muted-foreground">{bill.vendor.address}</p>
                       )}
                       {bill.vendor.gstin && (
-                        <p className="mt-1 font-mono text-xs text-muted-foreground">GSTIN {bill.vendor.gstin}</p>
+                        <p className="mt-1 font-mono text-xs text-muted-foreground">{canadian ? 'GST/HST No.' : 'GSTIN'} {bill.vendor.gstin}</p>
                       )}
                     </div>
                     <div className="sm:text-right">
                       <p className="micro-label">Received at</p>
                       <p className="mt-1 font-medium">{bill.branch.name}</p>
                       {bill.branch.gstin && (
-                        <p className="mt-1 font-mono text-xs text-muted-foreground">GSTIN {bill.branch.gstin}</p>
+                        <p className="mt-1 font-mono text-xs text-muted-foreground">{canadian ? 'GST/HST No.' : 'GSTIN'} {bill.branch.gstin}</p>
                       )}
                       <p className="mt-1 text-xs text-muted-foreground">Due {d(bill.dueDate)}</p>
                     </div>
@@ -253,7 +256,7 @@ export default function BillDetailPage() {
                     <thead>
                       <tr className="border-b bg-muted/50 text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
                         <th className="px-4 py-2.5 text-left">Item</th>
-                        <th className="px-4 py-2.5 text-left">HSN/SAC</th>
+                        {!canadian && <th className="px-4 py-2.5 text-left">HSN/SAC</th>}
                         <th className="px-4 py-2.5 text-right">Qty</th>
                         <th className="px-4 py-2.5 text-right">Rate</th>
                         <th className="px-4 py-2.5 text-right">Taxable</th>
@@ -270,7 +273,7 @@ export default function BillDetailPage() {
                               <span className="ml-2 text-xs text-muted-foreground">{l.accountName}</span>
                             )}
                           </td>
-                          <td className="px-4 py-2.5 font-mono text-xs text-muted-foreground">{l.hsnSac ?? '—'}</td>
+                          {!canadian && <td className="px-4 py-2.5 font-mono text-xs text-muted-foreground">{l.hsnSac ?? '—'}</td>}
                           <td className="px-4 py-2.5 text-right tabular">{l.qty} {l.uqc}</td>
                           <td className="px-4 py-2.5 text-right"><Money value={l.ratePaise} /></td>
                           <td className="px-4 py-2.5 text-right"><Money value={l.taxablePaise} /></td>
@@ -301,8 +304,10 @@ export default function BillDetailPage() {
                     )}
                     {bill.isRcm && (
                       <p className="mt-4 border-t pt-4 text-xs leading-relaxed text-muted-foreground">
-                        Under reverse charge the supplier does not charge GST — we owe it directly, in cash. The entry
-                        posts the liability, and the credit against it where the purchase is eligible for credit.
+                        {canadian
+                          ? <>The supplier did not charge GST/HST, so we self-assess it. The entry posts the tax owed, and the input tax credit against it where the purchase is for taxable activities.</>
+                          : <>Under reverse charge the supplier does not charge GST — we owe it directly, in cash. The entry
+                        posts the liability, and the credit against it where the purchase is eligible for credit.</>}
                         {bill.selfInvoiceNo && (
                           <> Our self-invoice for it is{' '}
                             <Link href={`/purchases/bills/${bill.id}/self-invoice`} className="font-medium text-primary hover:underline">{bill.selfInvoiceNo}</Link>.
@@ -329,7 +334,7 @@ export default function BillDetailPage() {
                       {bill.tdsPaise > 0 && (
                         <div className="flex justify-between gap-4">
                           <dt className="text-muted-foreground">
-                            Less TDS {bill.tdsSection && `(${bill.tdsSection})`}
+                            {canadian ? 'Less Part XIII tax' : <>Less TDS {bill.tdsSection && `(${bill.tdsSection})`}</>}
                           </dt>
                           <dd className="text-muted-foreground">− <Money value={bill.tdsPaise} /></dd>
                         </div>
@@ -426,7 +431,7 @@ export default function BillDetailPage() {
                           <div className="min-w-0 flex-1">
                             <p className="font-medium">{p.number}</p>
                             <p className="text-xs text-muted-foreground">
-                              {d(p.date)} · <span className="uppercase">{p.mode}</span>
+                              {d(p.date)} · <span>{companyModeLabel(p.mode)}</span>
                             </p>
                           </div>
                           <Money value={p.amountPaise} className="font-medium" />

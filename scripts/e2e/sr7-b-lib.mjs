@@ -101,6 +101,8 @@ export async function enter(t) {
   if (FRESH) {
     await goto(t, '/register');
     await page.locator('#businessName').fill(`Auditor Test ${t.item} ${stamp}`);
+    // Sign-up starts as a Canadian company in this edition: these tests are India's.
+    await page.locator('[data-slot="register-country-IN"]').check();
     await page.locator('[data-slot="combobox-trigger"]', { hasText: 'Select a state' }).click();
     await page.locator('input[placeholder="Search states"]').fill('Tamil');
     await page.getByRole('option', { name: /Tamil Nadu/ }).first().click();

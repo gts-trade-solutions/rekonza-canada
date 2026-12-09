@@ -15,6 +15,7 @@ import { Card } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
 import { ledgerHref } from '@/lib/source-links';
 import { toRupees } from '@/lib/money';
+import { useCanadian } from '@/lib/tax/use-ca-rates';
 import type { GroupedBalanceSheetReport, GroupedProfitAndLossReport, StatementGroup } from '@/lib/api/client';
 
 export type StatementFormat = 'general' | 'horizontal';
@@ -36,7 +37,9 @@ export function readFormat(v: string | null): StatementFormat {
 /** The formats; Schedule III and US GAAP open their own pages, on the matching statement. */
 export function FormatSwitch({ value, statement, base }: { value: StatementFormat | PageFormat; statement: 'pl' | 'bs'; base: string }) {
   const router = useRouter();
-  const items: (StatementFormat | PageFormat)[] = ['general', 'horizontal', 'schedule-iii', 'us-gaap'];
+  // Schedule III is India's Companies Act layout: not offered to a Canadian company.
+  const canadian = useCanadian();
+  const items: (StatementFormat | PageFormat)[] = canadian ? ['general', 'horizontal', 'us-gaap'] : ['general', 'horizontal', 'schedule-iii', 'us-gaap'];
   return (
     <div role="tablist" aria-label="Report format" className="inline-flex flex-wrap gap-1 rounded-lg border bg-muted/40 p-1 print:hidden">
       {items.map((f) => (

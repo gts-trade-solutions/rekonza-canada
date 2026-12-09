@@ -16,6 +16,7 @@ import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { api } from '@/lib/api/client';
 import { EditButton } from '@/components/shared/row-actions';
+import { useAppStore } from '@/lib/store';
 
 export interface SeriesRow {
   scope: 'branch' | 'org';
@@ -39,15 +40,19 @@ export function NumberingPanel({ series, canEdit, onChanged }: { series: SeriesR
   const branches = [...new Set(series.filter((s) => s.scope === 'branch').map((s) => s.branchName))];
   const org = series.filter((s) => s.scope === 'org');
   const fy = series[0]?.fyLabel;
+  const canadian = useAppStore((st) => st.org?.country) === 'CA';
 
   return (
     <div className="space-y-4">
       <Card className="p-5">
         <h3 className="mb-1 text-sm font-semibold">Document numbering{fy ? ` · FY ${fy}` : ''}</h3>
         <p className="text-xs leading-relaxed text-muted-foreground">
-          Invoices, credit notes and delivery challans must be numbered consecutively, uniquely for the financial
-          year, in at most 16 characters of letters, digits, hyphens and slashes (rules 46, 53 and 55). Each branch
-          keeps its own series per year, held in the database so two people saving at the same moment never get the
+          {canadian
+            ? <>Each invoice and credit note carries a number that identifies it, as the CRA&apos;s input tax credit rules
+          ask of the invoice a customer claims from. Each branch</>
+            : <>Invoices, credit notes and delivery challans must be numbered consecutively, uniquely for the financial
+          year, in at most 16 characters of letters, digits, hyphens and slashes (rules 46, 53 and 55). Each branch</>}
+          {' '}keeps its own series per year, held in the database so two people saving at the same moment never get the
           same number. You can change a series&apos; prefix and padding; the count carries on from where it is, and
           the new style carries into next year.
         </p>

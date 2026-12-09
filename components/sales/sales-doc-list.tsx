@@ -29,7 +29,7 @@ import { useApi } from '@/lib/api/use-api';
 import { usePermission } from '@/lib/store/hooks';
 import { importHref, importModule } from '@/lib/imports/modules';
 import { toRupees } from '@/lib/money';
-import { SALES_DOC, VIEWS, zohoDay, zohoStatus, type SalesDocKindZ } from './sales-docs';
+import { salesDoc, useSalesDoc, VIEWS, zohoDay, zohoStatus, type SalesDocKindZ } from './sales-docs';
 
 /** Each list's import module (lib/imports/modules.ts); a challan has none. */
 const IMPORT_SLUG: Record<SalesDocKindZ, string | null> = { estimate: 'quotes', 'sales-order': 'sales-orders', challan: null, 'credit-note': 'credit-notes' };
@@ -71,7 +71,7 @@ function columnsFor(kind: SalesDocKindZ): Column<SalesDocRow>[] {
         { key: 'products', header: 'Products', defaultHidden: true, sortValue: (r) => r.items?.[0]?.name ?? '', cell: (r) => (r.items ?? []).map((i) => i.name).join(', ') },
       ];
     case 'challan':
-      return [{ ...date, defaultHidden: true }, { key: 'number', header: 'Delivery Challan#', sortValue: (r) => r.number, cell: num }, ref, customer, status,
+      return [{ ...date, defaultHidden: true }, { key: 'number', header: salesDoc('challan').numberLabel, sortValue: (r) => r.number, cell: num }, ref, customer, status,
         { key: 'invoiceStatus', header: 'Invoice Status', sortValue: (r) => invoiceState(r), cell: (r) => <StatusBadge status={invoiceState(r)} /> },
         amount,
         { key: 'products', header: 'Products', defaultHidden: true, sortValue: (r) => r.items?.[0]?.name ?? '', cell: (r) => (r.items ?? []).map((i) => i.name).join(', ') },
@@ -95,7 +95,7 @@ const SORTS: Record<SalesDocKindZ, { key: string; label: string }[]> = {
 };
 
 export function SalesDocList({ kind }: { kind: SalesDocKindZ }) {
-  const info = SALES_DOC[kind];
+  const info = useSalesDoc(kind);
   const router = useRouter();
   const canCreate = usePermission('sales', 'create');
   const canExport = usePermission('sales', 'export');
@@ -147,7 +147,7 @@ export function SalesDocList({ kind }: { kind: SalesDocKindZ }) {
                     {SORTS[kind].map((s) => (
                       <DropdownMenuItem key={s.key} data-slot="list-sort-by" data-value={s.key}
                         onClick={() => setSort((c) => ({ key: s.key, dir: c.key === s.key && c.dir === 'desc' ? 'asc' : 'desc' }))}>
-                        {s.label}{sort.key === s.key ? (sort.dir === 'asc' ? ' ↑' : ' ↓') : ''}
+                        {kind === 'challan' && s.key === 'number' ? info.numberLabel : s.label}{sort.key === s.key ? (sort.dir === 'asc' ? ' ↑' : ' ↓') : ''}
                       </DropdownMenuItem>
                     ))}
                   </DropdownMenuSubContent>

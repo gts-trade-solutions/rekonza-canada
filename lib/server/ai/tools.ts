@@ -24,6 +24,7 @@ import 'server-only';
 
 import { sql, type RawBuilder } from 'kysely';
 import { z } from 'zod';
+import { PAYMENT_MODES, modeLabel } from '../../payment-modes';
 import type { Executor } from '../db';
 import { hasPermission } from '../../rbac';
 import type { RoleName } from '../../types';
@@ -43,6 +44,7 @@ import {
   complianceReport, documentsReport, expensesReport, fixedAssetsReport, gstReport, ordersReport, paymentsReport, payrollReport, pendingPaymentsReport,
   profitAndLossReport, projectsReport, ratiosReport, reconciliationReport, reportKey, safely, salesReport, statementReport,
   stockAgeingReport, stockItemReport, stockReport, tdsReport, trialBalanceReport,
+  caPayrollReport, salesTaxReport,
   type ReportDraft,
 } from './reports';
 import { formatDay, fyStartOf, previousMonth } from './time';
@@ -58,6 +60,11 @@ import { assetRegister } from '../services/fixed-assets';
 import { listRuns as listPayrollRuns } from '../payroll/payroll';
 import { complianceCalendar } from '../tax/compliance-calendar';
 import { quarterRange, quarterReturn, type Quarter } from '../tax/tds-returns';
+import { caDeadlines } from '../tax/canada-calendar';
+import { caPeriods, gstHstReturn, pstReturns, qstReturn } from '../reports/canada-sales-tax';
+import { caRunDetail, listCaRuns, remittancesDue } from '../payroll/canada-payroll';
+import { taxProfile } from '../services/tax-profile';
+import { formatMoney } from '../../money';
 import type { ToolCall, ToolSpec } from './types';
 import { COMPANY_WIDE_MESSAGE, withOwnerScope } from '../own-records';
 
@@ -67,9 +74,13 @@ export interface ToolContext {
   orgId: number;
   userId: number;
   role: RoleName;
-  /** 'YYYY-MM-DD', India. */
+  /** 'YYYY-MM-DD', by the company's own clock. */
   today: string;
   fyStart: string;
+  /** The month the company's fiscal year starts (1–12): April in India, usually January in Canada. */
+  fyStartMonth?: number;
+  /** Where the company is: which tax and payroll tools it is offered. India unless told otherwise. */
+  country?: 'IN' | 'CA';
   /**
    * The person whose documents this assistant may read, when they see only
    * their own records (own-records.ts); null or absent, the whole company.
@@ -134,15 +145,12 @@ function allows(gate: Gate, role: RoleName): boolean {
 
 // ── Formatting ───────────────────────────────────────────────────────────────
 
-const INR = new Intl.NumberFormat('en-IN', {
-  style: 'currency',
-  currency: 'INR',
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
-
-/** ₹12,34,567.89 — the model is told to quote these exactly. */
-const amt = (paise: number): string => INR.format(paise / 100);
+/**
+ * ₹12,34,567.89 for an Indian company, $1,234,567.89 for a Canadian one (the
+ * question runs in its company's currency: assistant.ts) — the model is told
+ * to quote these exactly.
+ */
+const amt = (paise: number): string => formatMoney(paise);
 
 /** '₹1,25,000.00 Dr' — a balance and the side it sits on. */
 const withSide = (paise: number, debitNormal: boolean): string =>
@@ -191,7 +199,7 @@ const params = (properties: Record<string, unknown>, required: string[] = []) =>
 
 /** A period from optional dates: the financial year to date unless told otherwise. */
 function period(ctx: ToolContext, from?: string, to?: string): { from: string; to: string } {
-  let f = from ?? (to ? fyStartOf(to) : ctx.fyStart);
+  let f = from ?? (to ? fyStartOf(to, ctx.fyStartMonth ?? 4) : ctx.fyStart);
   let t = to ?? ctx.today;
   if (f > t) [f, t] = [t, f];
   return { from: f, to: t };
@@ -335,6 +343,10 @@ interface ToolDef<A> {
   /** Shown while it runs: "Reading the ledger…". */
   label: string;
   description: string;
+  /** What a Canadian company's model is told instead, where the words differ. */
+  descriptionCa?: string;
+  /** Only for a company in this country: India's GST and TDS, Canada's GST/HST and CRA remittances. */
+  country?: 'IN' | 'CA';
   parameters: Record<string, unknown>;
   schema: z.ZodType<A>;
   gate: Gate;
@@ -387,8 +399,8 @@ const TOOLS: AnyTool[] = [
         };
       }
       const asOf = a.as_of ?? ctx.today;
-      let from = a.from ?? fyStartOf(asOf);
-      if (from > asOf) from = fyStartOf(asOf);
+      let from = a.from ?? fyStartOf(asOf, ctx.fyStartMonth ?? 4);
+      if (from > asOf) from = fyStartOf(asOf, ctx.fyStartMonth ?? 4);
       const gl = await generalLedger(ctx.ex, ctx.orgId, match.id, from, asOf);
       const debitNormal = isDebitNormal(match.type);
       return {
@@ -737,6 +749,7 @@ const TOOLS: AnyTool[] = [
     label: 'Ageing what we owe suppliers',
     description:
       'What the business owes suppliers on a date, aged from the due date, the suppliers owed most, and unpaid bills from MSME suppliers with their days left under the 45-day rule (section 43B(h)). For one named supplier, their open bills.',
+    descriptionCa: 'What the business owes suppliers on a date, aged from the due date, and the suppliers owed most. For one named supplier, their open bills.',
     parameters: params({
       as_of: P.day('The date, YYYY-MM-DD. Defaults to today.'),
       vendor: P.text('Part of a supplier name, to see that supplier in detail.'),
@@ -745,9 +758,11 @@ const TOOLS: AnyTool[] = [
     gate: 'purchases',
     run: async (ctx, a) => {
       const asOf = a.as_of ?? ctx.today;
+      const canadian = ctx.country === 'CA';
       const [ap, msme] = await Promise.all([
         ageing(ctx.ex, ctx.orgId, 'payable', asOf),
-        sql<{ name: string; internal_no: string; vendor_invoice_no: string; bill_date: string; balance: string }>`
+        // India's MSME 45-day rule; Canada has none.
+        canadian ? Promise.resolve({ rows: [] as { name: string; internal_no: string; vendor_invoice_no: string; bill_date: string; balance: string }[] }) : sql<{ name: string; internal_no: string; vendor_invoice_no: string; bill_date: string; balance: string }>`
           SELECT c.display_name AS name, b.internal_no, b.vendor_invoice_no, b.bill_date,
                  (b.total - b.amount_paid) AS balance
             FROM bills b JOIN contacts c ON c.id = b.vendor_id
@@ -799,7 +814,7 @@ const TOOLS: AnyTool[] = [
             overdue: amt(overdueOf(r.buckets)),
             by_days_overdue: buckets(r.buckets),
           })),
-          msme_bills_unpaid: msme.rows.map((b) => {
+          msme_bills_unpaid: canadian ? undefined : msme.rows.map((b) => {
             const age = daysBetween(day(b.bill_date), ctx.today);
             return {
               supplier: b.name,
@@ -826,7 +841,7 @@ const TOOLS: AnyTool[] = [
             rows,
             owed: a.vendor ? owedBy(rows) : owedTo,
             advances: a.vendor ? undefined : paidAhead,
-            msme: {
+            msme: canadian ? undefined : {
               unpaid: msme.rows.length,
               past45: msme.rows.filter((b) => daysBetween(day(b.bill_date), ctx.today) >= 45).length,
             },
@@ -1133,6 +1148,7 @@ const TOOLS: AnyTool[] = [
 
   define({
     name: 'get_gst_summary',
+    country: 'IN',
     label: 'Working out the GST position',
     description:
       'GSTR-3B for a month: tax on sales, reverse charge, input tax credit (and what is blocked), how credit is set off head by head, the GST payable in cash, and the filing due dates.',
@@ -1273,6 +1289,7 @@ const TOOLS: AnyTool[] = [
     label: 'Checking what needs attention',
     description:
       'Problems found by rules over the books: duplicate supplier invoice numbers, invoices near the e-invoice deadline, MSME bills near 45 days, missing HSN codes, unapplied payments, negative stock, unreconciled bank lines, invoices left in draft.',
+    descriptionCa: 'Problems found by rules over the books: duplicate supplier invoice numbers, unapplied payments, negative stock, unreconciled bank lines, invoices left in draft.',
     parameters: params({}),
     schema: z.object({}),
     gate: 'any',
@@ -1351,7 +1368,7 @@ const TOOLS: AnyTool[] = [
           };
         }
         const line = hits[0];
-        const from = fyStartOf(asOf);
+        const from = fyStartOf(asOf, ctx.fyStartMonth ?? 4);
         const [led, item] = await Promise.all([
           stockLedger(ctx.ex, ctx.orgId, Number(line.itemId), from, asOf),
           ctx.ex.selectFrom('items').select(['min_level', 'reorder_level']).where('id', '=', Number(line.itemId)).executeTakeFirst(),
@@ -1492,10 +1509,11 @@ const TOOLS: AnyTool[] = [
     label: 'Looking through payments',
     description:
       'Payments already received from customers or made to suppliers in a period, optionally for one party or one mode (UPI, NEFT, cheque, cash…), with the total, the split by mode and the latest payments. Not for what is still pending or owed — get_pending_payments answers that.',
+    descriptionCa: 'Payments already received from customers or made to suppliers in a period, optionally for one party or one mode (EFT, Interac e-Transfer, wire, cheque, cash…), with the total, the split by mode and the latest payments. Not for what is still pending or owed — get_pending_payments answers that.',
     parameters: params({
       direction: P.oneOf(['received', 'made'], 'received (from customers) or made (to suppliers). Defaults to received.'),
       party: P.text('Part of the customer or supplier name.'),
-      mode: P.oneOf(['cash', 'cheque', 'neft', 'rtgs', 'imps', 'upi', 'card', 'netbanking', 'other'], 'Only payments made this way.'),
+      mode: P.oneOf([...PAYMENT_MODES], 'Only payments made this way.'),
       from: P.day('Payment date from, YYYY-MM-DD. Defaults to the start of the financial year.'),
       to: P.day('Payment date to, YYYY-MM-DD. Defaults to today.'),
       limit: P.limit(),
@@ -1503,7 +1521,7 @@ const TOOLS: AnyTool[] = [
     schema: z.object({
       direction: z.enum(['received', 'made']).optional(),
       party: z.string().trim().min(1).max(100).optional(),
-      mode: z.enum(['cash', 'cheque', 'neft', 'rtgs', 'imps', 'upi', 'card', 'netbanking', 'other']).optional(),
+      mode: z.enum(PAYMENT_MODES).optional(),
       from: Day.optional(),
       to: Day.optional(),
       limit: Limit.optional(),
@@ -1532,7 +1550,7 @@ const TOOLS: AnyTool[] = [
           .orderBy('payments.payment_date', 'desc').orderBy('payments.id', 'desc').limit(a.limit ?? 10).execute(),
         q.select(['payments.mode', sql<string>`SUM(payments.amount)`.as('total'), sql<number>`COUNT(*)`.as('n')]).groupBy('payments.mode').execute(),
       ]);
-      const byMode = modes.map((m) => ({ mode: m.mode.toUpperCase(), amount: toPaiseFromSql(m.total), count: Number(m.n) })).sort((x, y) => y.amount - x.amount);
+      const byMode = modes.map((m) => ({ mode: modeLabel(m.mode, ctx.country ?? 'IN'), amount: toPaiseFromSql(m.total), count: Number(m.n) })).sort((x, y) => y.amount - x.amount);
       const total = byMode.reduce((t, m) => t + m.amount, 0);
       const count = byMode.reduce((t, m) => t + m.count, 0);
       return {
@@ -1548,7 +1566,7 @@ const TOOLS: AnyTool[] = [
             date: day(r.payment_date),
             [direction === 'received' ? 'from' : 'to']: r.display_name,
             amount: amt(toPaiseFromSql(r.amount)),
-            mode: r.mode,
+            mode: modeLabel(r.mode, ctx.country ?? 'IN'),
             tds: toPaiseFromSql(r.tds_amount) ? amt(toPaiseFromSql(r.tds_amount)) : undefined,
             reference: r.reference ?? undefined,
           })),
@@ -1558,7 +1576,7 @@ const TOOLS: AnyTool[] = [
           paymentsReport({
             direction, from: w.from, to: w.to, total, count,
             byMode: byMode.map((m) => ({ mode: m.mode, amount: m.amount })),
-            rows: rows.map((r) => ({ number: r.number, date: day(r.payment_date), party: r.display_name, mode: r.mode.toUpperCase(), amount: toPaiseFromSql(r.amount) })),
+            rows: rows.map((r) => ({ number: r.number, date: day(r.payment_date), party: r.display_name, mode: modeLabel(r.mode, ctx.country ?? 'IN'), amount: toPaiseFromSql(r.amount) })),
           }),
         ),
       };
@@ -1567,6 +1585,7 @@ const TOOLS: AnyTool[] = [
 
   define({
     name: 'get_tds_summary',
+    country: 'IN',
     label: 'Adding up TDS',
     description:
       'TDS the business deducted from suppliers in a quarter, by section (194C, 194J, 194Q…), what has been deposited each month against the 7th-of-next-month due date, problems that would stop the TDS return being filed, the return due date, and the TDS customers deducted from payments to the business.',
@@ -1649,6 +1668,7 @@ const TOOLS: AnyTool[] = [
 
   define({
     name: 'get_compliance_calendar',
+    country: 'IN',
     label: 'Checking the compliance calendar',
     description:
       'Returns and tax payments due from this business — GSTR-1, GSTR-3B, TDS deposits and returns, advance tax, PF and ESI, ROC filings, MSME-1 — with each due date and whether it is done, overdue, due within a week or upcoming. Use for "what is due this month", "have we filed GSTR-3B", "what is overdue".',
@@ -1805,6 +1825,7 @@ const TOOLS: AnyTool[] = [
 
   define({
     name: 'get_payroll_summary',
+    country: 'IN',
     label: 'Reading the payroll',
     description:
       'Payroll runs by month — employees paid, gross and net pay, status — and for the latest run the PF, ESI, professional tax and TDS withheld from salaries and the employer contributions on top.',
@@ -2217,15 +2238,204 @@ const TOOLS: AnyTool[] = [
       };
     },
   }),
+  // ── A Canadian company's taxes and payroll ──────────────────────────────────
+
+  define({
+    name: 'get_sales_tax_return',
+    country: 'CA',
+    label: 'Working out the GST/HST return',
+    description:
+      'The GST/HST return for a reporting period, from the books: sales and other revenue (line 101), GST/HST collected (103) by place of supply, input tax credits (108), net tax (109) and the balance owing or refund (115 or 114), with the due date; the QST return and each registered province\'s PST when the company collects them; and whether the return agrees with the ledger. Use for "how much GST/HST do we owe", "what are our ITCs", "sales tax for last quarter".',
+    parameters: params({
+      from: P.day('Period start, YYYY-MM-DD. Defaults to the last reporting period that has ended.'),
+      to: P.day('Period end, YYYY-MM-DD.'),
+    }),
+    schema: z.object({ from: Day.optional(), to: Day.optional() }),
+    gate: 'gst',
+    run: async (ctx, a) => {
+      const profile = await taxProfile(ctx.ex, ctx.orgId);
+      const f = profile.filingFrequency;
+      const around = (d: string) => { const y = Number(d.slice(0, 4)); return [...caPeriods(y, f), ...caPeriods(y - 1, f)]; };
+      const one = a.from ?? a.to;
+      const period = a.from && a.to
+        ? (a.from <= a.to ? { from: a.from, to: a.to } : { from: a.to, to: a.from })
+        : one
+          ? around(one).find((x) => x.from <= one && one <= x.to) ?? { from: one, to: one }
+          : around(ctx.today).find((x) => x.to < ctx.today) ?? around(ctx.today)[0];
+      const [g, q, pst] = await Promise.all([
+        gstHstReturn(ctx.ex, ctx.orgId, period),
+        qstReturn(ctx.ex, ctx.orgId, period),
+        pstReturns(ctx.ex, ctx.orgId, period),
+      ]);
+      const L = g.lines;
+      const owing = L.line115 >= L.line114;
+      const places = g.detail.byProvince.filter((r) => r.taxable || r.gst || r.hst);
+      const registeredPst = pst.filter((x) => x.registered);
+      const differences = [...g.checks, ...q.checks].filter((c) => !c.ok);
+      return {
+        data: {
+          period: { from: period.from, to: period.to },
+          filing_frequency: g.frequency,
+          due_date: g.dueDate,
+          business_number: g.businessNumber ?? undefined,
+          gst_hst: {
+            sales_and_other_revenue_line_101: amt(L.line101),
+            gst_hst_collected_line_103: amt(L.line103),
+            total_gst_hst_line_105: amt(L.line105),
+            input_tax_credits_line_108: amt(L.line108),
+            net_tax_line_109: amt(L.line109),
+            ...(owing ? { balance_owing_line_115: amt(L.line115) } : { refund_claimed_line_114: amt(L.line114) }),
+          },
+          by_place_of_supply: places.map((r) => ({ place: r.name, taxable_sales: amt(r.taxable), gst: amt(r.gst), hst: amt(r.hst) })),
+          zero_rated_exports: g.detail.exports ? amt(g.detail.exports) : undefined,
+          exempt_sales: g.detail.exempt ? amt(g.detail.exempt) : undefined,
+          qst: q.registered
+            ? { qst_number: q.registered, qst_collected_line_205: amt(q.lines.line205), input_tax_refunds_line_206: amt(q.lines.line206), net_qst_line_209: amt(q.lines.line209) }
+            : undefined,
+          pst: registeredPst.length
+            ? registeredPst.map((x) => ({ province: x.name, tax: x.tax, taxable_sales: amt(x.taxableSales), collected: amt(x.collected), commission_kept: x.commission ? amt(x.commission) : undefined, to_remit: amt(x.remit) }))
+            : undefined,
+          marketplace_collected_elsewhere: g.marketplace.collectedByMarketplace ? amt(g.marketplace.collectedByMarketplace) : undefined,
+          agrees_with_ledger: differences.length === 0,
+          ledger_differences: differences.length
+            ? differences.map((c) => ({ check: c.label, return: amt(c.documents), ledger: amt(c.ledger) }))
+            : undefined,
+          note: 'What the books cannot know — adjustments (line 104), instalments (110), rebates (111) and tax self-assessed on imports (405) — is typed into the return on the GST/HST Return screen; here those lines are zero.',
+        },
+        sources: [{ label: 'GST/HST Return', href: '/sales-tax' }],
+        report: safely(() =>
+          salesTaxReport({
+            from: period.from, to: period.to, due: g.dueDate,
+            collected: L.line105, itc: L.line108, net: L.line109,
+            byProvince: places.map((r) => ({ name: r.name, taxable: r.taxable, gst: r.gst, hst: r.hst })),
+            provincial: [
+              ...(q.registered ? [{ name: 'QST', remit: q.lines.line209 }] : []),
+              ...registeredPst.map((x) => ({ name: `${x.name} ${x.tax}`, remit: x.remit })),
+            ],
+            ledgerDifferences: differences.map((c) => `${c.label}: the return shows ${amt(c.documents)}, the ledger ${amt(c.ledger)}.`),
+          }),
+        ),
+      };
+    },
+  }),
+
+  define({
+    name: 'get_canadian_payroll',
+    country: 'CA',
+    label: 'Reading the payroll',
+    description:
+      'Pay runs by pay day — employees paid, gross and net pay, status — and for the latest run the CPP/QPP, EI, QPIP and income tax withheld and the employer contributions on top; and the source deductions owed to the CRA and Revenu Québec each month, with their due dates (the 15th of the next month) and whether each is remitted.',
+    parameters: params({ runs: { type: 'integer', minimum: 1, maximum: 26, description: 'How many recent pay runs. Defaults to 12.' } }),
+    schema: z.object({ runs: z.number().int().min(1).max(26).optional() }),
+    gate: 'payroll',
+    run: async (ctx, a) => {
+      const runs = (await listCaRuns(ctx.ex, ctx.orgId)).slice(0, a.runs ?? 12);
+      if (!runs.length) {
+        return { data: { runs: [], note: 'No pay run has been made in this book yet. Pay runs are made under Payroll → Pay Runs.' }, sources: [{ label: 'Pay runs', href: '/payroll/canada' }] };
+      }
+      const latest = runs.find((r) => r.status !== 'draft') ?? runs[0];
+      const detail = await caRunDetail(ctx.ex, ctx.orgId, Number(latest.id));
+      const t = detail.totals;
+      const year = Number(ctx.today.slice(0, 4));
+      const dues = [...(await remittancesDue(ctx.ex, ctx.orgId, year - 1)), ...(await remittancesDue(ctx.ex, ctx.orgId, year))]
+        .filter((d) => d.totalPaise > 0);
+      const unpaid = dues.filter((d) => !d.paid);
+      const late = unpaid.filter((d) => d.dueDate < ctx.today);
+      const recent = dues.filter((d) => !d.paid || d.dueDate >= shiftDays(ctx.today, -62));
+      const withheld = t.cppPaise + t.eiPaise + t.qpipPaise + t.federalTaxPaise + t.provincialTaxPaise;
+      return {
+        data: {
+          runs: runs.map((r) => ({ pay_date: r.payDate, period: `${r.periodStart} to ${r.periodEnd}`, status: r.status, employees: r.employees, gross: amt(r.grossPaise), net: amt(r.netPaise) })),
+          latest_run: {
+            pay_date: detail.payDate,
+            status: detail.status,
+            employees: t.employees,
+            gross: amt(t.grossPaise),
+            net_pay: amt(t.netPaise),
+            withheld_from_pay: { cpp_qpp: amt(t.cppPaise), ei: amt(t.eiPaise), qpip: t.qpipPaise ? amt(t.qpipPaise) : undefined, federal_tax: amt(t.federalTaxPaise), provincial_tax: amt(t.provincialTaxPaise), total: amt(withheld) },
+            employer_contributions: amt(t.employerPaise),
+            cost_to_employer: amt(t.costPaise),
+          },
+          remittances: recent.map((d) => ({
+            to: d.authority === 'CRA' ? 'CRA' : 'Revenu Québec', for_pay_days_in: d.period, due: d.dueDate, amount: amt(d.totalPaise),
+            status: d.paid ? `remitted ${d.paid.paidOn}` : d.dueDate < ctx.today ? 'overdue' : 'to remit',
+          })),
+          still_to_remit: amt(unpaid.reduce((s, d) => s + d.totalPaise, 0)),
+          overdue_remittances: late.length,
+          note: 'A regular remitter remits by the 15th of the month after the pay day; the CRA charges a penalty of 3% to 10% on late remittances, plus interest.',
+        },
+        sources: [{ label: 'Pay runs', href: '/payroll/canada' }, { label: 'Remittances', href: '/payroll/canada?tab=remittances' }],
+        report: safely(() =>
+          caPayrollReport({
+            runs: runs.map((r) => ({ payDate: r.payDate, status: r.status, employees: r.employees, gross: r.grossPaise, net: r.netPaise })),
+            latest: { payDate: detail.payDate, gross: t.grossPaise, net: t.netPaise, withheld, employees: t.employees },
+            unpaidRemittances: late.length,
+          }),
+        ),
+      };
+    },
+  }),
+
+  define({
+    name: 'get_tax_deadlines',
+    country: 'CA',
+    label: 'Checking the tax deadlines',
+    description:
+      'What this Canadian business owes the CRA and Revenu Québec, and by when: GST/HST and QST returns, payroll source deduction remittances (marked remitted from the payroll records), T4 and RL-1 slips, T5018 and NR4 returns, and the T2 corporation return and balance of tax — each with its due date and status. Use for "what is due this month", "what is overdue", "when is the GST/HST return due".',
+    parameters: params({
+      from: P.day('From, YYYY-MM-DD. Defaults to 30 days ago.'),
+      to: P.day('To, YYYY-MM-DD. Defaults to 60 days ahead.'),
+    }),
+    schema: z.object({ from: Day.optional(), to: Day.optional() }),
+    gate: 'gst',
+    run: async (ctx, a) => {
+      const from = a.from ?? shiftDays(ctx.today, -30);
+      const to = a.to ?? shiftDays(ctx.today, 60);
+      const rows = await caDeadlines(ctx.ex, ctx.orgId, { from, to, today: ctx.today, payroll: allows('payroll', ctx.role) });
+      const order = { overdue: 0, unmarked: 1, due_soon: 2, upcoming: 3, done: 4 } as const;
+      const sorted = [...rows].sort((x, y) => order[x.status] - order[y.status] || x.dueDate.localeCompare(y.dueDate));
+      return {
+        data: {
+          today: ctx.today,
+          window: { from, to },
+          overdue: rows.filter((r) => r.status === 'overdue').length,
+          due_within_a_week: rows.filter((r) => r.status === 'due_soon').length,
+          past_returns_not_marked_filed: rows.filter((r) => r.status === 'unmarked').length,
+          items: sorted.slice(0, 25).map((r) => ({
+            what: r.title,
+            for: r.periodLabel,
+            due: r.dueDate,
+            status: r.status === 'due_soon' ? 'due soon' : r.status === 'unmarked' ? 'past its due date, not marked filed' : r.status === 'done' ? (r.tracked ? 'remitted' : 'filed') : r.status,
+            days_left: r.status === 'done' ? undefined : r.daysLeft,
+            done_on: r.done?.on ?? undefined,
+            confirmation: r.done?.reference ?? undefined,
+            amount: r.amountPaise ? amt(r.amountPaise) : undefined,
+            note: r.note,
+          })),
+          note: 'Returns are filed with the CRA outside this app, which does not hear back: someone marks each filed on the Tax deadlines screen. A past return not marked filed may have been filed without being marked, so it is never called overdue; say it is not marked filed and suggest checking. Remittances show as remitted once recorded in Payroll.',
+        },
+        sources: [{ label: 'Tax deadlines', href: '/sales-tax/deadlines' }],
+        report: safely(() =>
+          complianceReport({
+            from, to, title: 'Tax deadlines', source: { label: 'Tax deadlines', href: '/sales-tax/deadlines' },
+            rows: sorted.map((r) => ({ title: r.title, period: r.periodLabel, due: r.dueDate, status: r.status, daysLeft: r.daysLeft })),
+          }),
+        ),
+      };
+    },
+  }),
 ];
 
 const BY_NAME = new Map(TOOLS.map((t) => [t.name, t]));
 
-/** The tools this role is offered. The rest are not mentioned to the model at all. */
-export function toolSpecsFor(role: RoleName, ownerId?: number | null): ToolSpec[] {
-  return TOOLS.filter((t) => allows(t.gate, role) && (!ownerId || OWN_TOOLS.has(t.name))).map((t) => ({
+/** A tool the company's country has: India's GST and TDS, or Canada's GST/HST and CRA remittances. */
+const forCountry = (t: { country?: 'IN' | 'CA' }, country: 'IN' | 'CA') => !t.country || t.country === country;
+
+/** The tools this role is offered, in its company's country. The rest are not mentioned to the model at all. */
+export function toolSpecsFor(role: RoleName, ownerId?: number | null, country: 'IN' | 'CA' = 'IN'): ToolSpec[] {
+  return TOOLS.filter((t) => forCountry(t, country) && allows(t.gate, role) && (!ownerId || OWN_TOOLS.has(t.name))).map((t) => ({
     name: t.name,
-    description: t.description,
+    description: (country === 'CA' && t.descriptionCa) || t.description,
     parameters: t.parameters,
   }));
 }
@@ -2235,13 +2445,13 @@ export const toolNames = (): string[] => TOOLS.map((t) => t.name);
 export const toolLabel = (name: string): string => BY_NAME.get(name)?.label ?? 'Looking that up';
 
 /** What this role cannot see, in words the prompt and the page can both use. */
-export function hiddenAreas(role: RoleName): string[] {
+export function hiddenAreas(role: RoleName, country: 'IN' | 'CA' = 'IN'): string[] {
   const out: string[] = [];
   if (!allows('costs', role)) out.push(HIDDEN_AREA_WORDS.costs);
   if (!allows('sales', role)) out.push(HIDDEN_AREA_WORDS.sales);
   if (!allows('purchases', role)) out.push(HIDDEN_AREA_WORDS.purchases);
   if (!allows('cash', role)) out.push(HIDDEN_AREA_WORDS.banking);
-  if (!allows('gst', role)) out.push(HIDDEN_AREA_WORDS.gst);
+  if (!allows('gst', role)) out.push(country === 'CA' ? HIDDEN_AREA_WORDS.gstCa : HIDDEN_AREA_WORDS.gst);
   if (!allows('inventory', role)) out.push(HIDDEN_AREA_WORDS.inventory);
   if (!allows('projects', role)) out.push(HIDDEN_AREA_WORDS.projects);
   if (!allows('payroll', role)) out.push(HIDDEN_AREA_WORDS.payroll);
@@ -2270,6 +2480,8 @@ export async function runTool(ctx: ToolContext, call: ToolCall): Promise<ToolRun
   // Checked again here, not only when the list was offered: the model can
   // name a tool it was never given, and this is where that is refused.
   if (!def || !allows(def.gate, ctx.role)) return fail(`The tool "${call.name}" is not available to this person.`);
+  // India's GST and TDS mean nothing to a Canadian company's books, nor Canada's GST/HST to an Indian one's.
+  if (!forCountry(def, ctx.country ?? 'IN')) return fail(`The tool "${call.name}" is not for a company in ${ctx.country === 'CA' ? 'Canada' : 'India'}.`);
   // Someone who sees only their own records: their own documents, never the company's totals.
   if (ctx.ownerId && !OWN_TOOLS.has(def.name)) return fail(COMPANY_WIDE_MESSAGE);
 

@@ -25,6 +25,7 @@ import { localDay } from '@/lib/selectors';
 import { useApi } from '@/lib/api/use-api';
 import { ApiError, projects as projectsApi, retainers, type RetainerDetail } from '@/lib/api/client';
 import { refreshSplitList } from '@/components/shared/record-split';
+import { currencySymbol } from '@/lib/money';
 
 interface Row { key: string; description: string; amountPaise: number }
 let next = 0;
@@ -165,7 +166,7 @@ export function RetainerForm({ editing }: { editing?: RetainerDetail }) {
         </FormRow>
         <div className="space-y-2 rounded-[var(--radius-card)] bg-muted/30 p-4 text-[13px]" data-slot="retainer-totals">
           <div className="flex justify-between"><span>Sub Total</span><Money value={total} /></div>
-          <div className="flex justify-between border-t pt-2 font-semibold"><span>Total ( ₹ )</span><Money value={total} /></div>
+          <div className="flex justify-between border-t pt-2 font-semibold"><span>Total ( {currencySymbol()} )</span><Money value={total} /></div>
         </div>
       </div>
       <FormRow label="Terms & Conditions" width="full">

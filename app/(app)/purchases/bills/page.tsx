@@ -31,6 +31,7 @@ import { today } from '@/lib/selectors';
 import { formatINRCompact } from '@/lib/money';
 import { bills as billApi, type BillListItem, type BillListResponse } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
+import { useCanadian } from '@/lib/tax/use-ca-rates';
 
 const FILTERS = ['all', 'draft', 'open', 'partially_paid', 'paid', 'void'] as const;
 const TAB_LABEL: Record<(typeof FILTERS)[number], string> = {
@@ -145,11 +146,12 @@ export default function BillsPage() {
     },
   ];
 
+  const canadian = useCanadian();
   return (
     <>
       <PageHeader
         title="Bills"
-        description="Supplier invoices. Input credit, reverse charge and TDS are worked out from the vendor and the lines."
+        description={canadian ? 'Supplier invoices. Input tax credits, PST and Part XIII tax are worked out from the vendor, its province and the lines.' : 'Supplier invoices. Input credit, reverse charge and TDS are worked out from the vendor and the lines.'}
         actions={<>{
           <>
             <Refreshing active={state.refreshing} />

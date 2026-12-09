@@ -14,6 +14,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { formatAxis, formatValue } from '../analytics/format';
+import { moneyLocale } from '../money';
 
 export type ReportUnit = 'inr' | 'count' | 'pct' | 'days' | 'ratio';
 
@@ -94,13 +95,13 @@ export function formatFigure(v: number | null | undefined, unit: ReportUnit): st
       return formatValue(v, 'percent');
     case 'days': {
       const d = Math.round(v);
-      return `${d.toLocaleString('en-IN')} day${d === 1 ? '' : 's'}`;
+      return `${d.toLocaleString(moneyLocale().locale)} day${d === 1 ? '' : 's'}`;
     }
     case 'ratio':
       return v.toFixed(2);
     case 'count':
     default:
-      return Math.round(v).toLocaleString('en-IN');
+      return Math.round(v).toLocaleString(moneyLocale().locale);
   }
 }
 
@@ -128,12 +129,14 @@ export function formatCell(v: ReportCell, unit?: ReportUnit): string {
 }
 
 /** "receivables-ageing-2026-09-15.png" — what a download is saved as. */
-export function reportFileName(r: Pick<AiReport, 'title'>, ext: 'png' | 'csv', at = new Date()): string {
+export function reportFileName(r: Pick<AiReport, 'title'>, ext: 'png' | 'csv', at = new Date(), timeZone?: string | null): string {
   const slug = r.title
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 60);
-  const day = new Date(at.getTime() + 330 * 60_000).toISOString().slice(0, 10);
+  // The company's day: its own timezone when known, else India's (the default book) or the browser's.
+  const tz = timeZone || (moneyLocale().locale === 'en-IN' ? 'Asia/Kolkata' : undefined);
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at);
   return `rekonza-${slug || 'report'}-${day}.${ext}`;
 }

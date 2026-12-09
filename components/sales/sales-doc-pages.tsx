@@ -10,7 +10,7 @@ import { AsyncPage } from '@/components/shared/async-state';
 import { salesDocuments, type EditableSalesDoc } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
 import { SalesDocumentForm } from './sales-doc-form';
-import { SALES_DOC, type SalesDocKindZ } from './sales-docs';
+import { salesDoc, type SalesDocKindZ } from './sales-docs';
 
 export function NewSalesDocPage({ kind }: { kind: SalesDocKindZ }) {
   return <Suspense><SalesDocumentForm kind={kind} /></Suspense>;
@@ -31,7 +31,7 @@ export function EditSalesDocPage({ kind }: { kind: SalesDocKindZ }) {
     <AsyncPage state={state}>
       {(doc) => CLOSED[kind].includes(doc.status) ? (
         <p className="p-6 text-sm text-muted-foreground" data-slot="edit-closed">
-          {SALES_DOC[kind].noun} {doc.number} is {doc.status === 'converted' ? 'converted' : 'void'}, so it cannot be edited. Clone it to raise it again.
+          {salesDoc(kind).noun} {doc.number} is {doc.status === 'converted' ? 'converted' : 'void'}, so it cannot be edited. Clone it to raise it again.
         </p>
       ) : (
         <Suspense><SalesDocumentForm kind={kind} editing={doc} /></Suspense>

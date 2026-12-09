@@ -22,9 +22,13 @@
 //   PAD         Toronto Garage's business PAD agreement and bank account, and
 //               a draft batch collecting one of its invoices
 //   documents   PDF scans attached to a bill and an expense
+//   payments    three suppliers paid: Ontario Brake Supply by cheque (so a
+//               cheque prints), Northern Build Contracting by EFT and Ohio
+//               Tool Works by wire
 //
-// Only the marketplace settlement posts to the ledger (December 2026, inside
-// Q4). Everything else is orders, plans and settings.
+// Only the marketplace settlement (December 2026, inside Q4) and the three
+// supplier payments (November and December) post to the ledger. Everything
+// else is orders, plans and settings.
 //
 //   npx tsx --conditions=react-server --env-file=.env.local scripts/seed-canada-showcase.ts
 
@@ -45,6 +49,8 @@ import { saveTag, setTags } from '../lib/server/services/reporting-tags';
 import { bookSettlement } from '../lib/server/services/marketplace-settlements';
 import { createPadBatch } from '../lib/server/services/pad-collections';
 import { attachFile } from '../lib/server/files/attachments';
+import { makePayment } from '../lib/server/services/payments';
+import { toPaiseFromSql } from '../lib/server/money-sql';
 
 const COMPANY = 'Maple Leaf Auto Parts Inc.';
 const PASSWORD = 'Rekonza@2026';
@@ -88,6 +94,53 @@ async function main() {
       made++;
     }
     return made ? `${made} demo user(s) added (password ${PASSWORD}).` : null;
+  });
+
+  // The landing page's demo door offers four roles (app/login/page.tsx); each
+  // opens this book once it has someone in that role (app/api/auth/demo).
+  await part('demo roles', async (trx) => {
+    let made = 0;
+    const home = await branch(trx);
+    for (const [email, name, role, seesAll] of [
+      ['canada.sales@example.com', 'Demo Sales', 'sales', 0],
+      ['canada.viewer@example.com', 'Demo Viewer', 'viewer', 1],
+    ] as const) {
+      if (await userByEmail(trx, email)) continue;
+      if (await trx.selectFrom('users').select('id').where('email', '=', email).executeTakeFirst()) continue;
+      await trx.insertInto('users').values({ org_id: orgId, name, email, role, home_branch_id: home, password_hash: await hashPassword(PASSWORD), sees_all_records: seesAll, is_active: 1 }).execute();
+      made++;
+    }
+    return made ? `${made} demo role user(s) added: sales and viewer (password ${PASSWORD}).` : null;
+  });
+
+  // Payments Made was empty: three suppliers paid in full, each the Canadian way.
+  await part('payments', async (trx) => {
+    const made = await trx.selectFrom('payments').select('id').where('org_id', '=', orgId).where('kind', '=', 'made').executeTakeFirst();
+    if (made) return null;
+    const bank = await bankId(trx);
+    const user = await admin(trx);
+    const paid: string[] = [];
+    for (const [vendor, mode, reference, date] of [
+      ['Ontario Brake Supply', 'cheque', '000187', '2026-11-20'],
+      ['Northern Build Contracting', 'eft', 'EFT-1126', '2026-11-26'],
+      ['Ohio Tool Works', 'wire', 'WIRE-20261203', '2026-12-03'],
+    ] as const) {
+      const bill = await trx.selectFrom('bills as b').innerJoin('contacts as c', 'c.id', 'b.vendor_id')
+        .select(['b.id', 'b.branch_id', 'b.vendor_id', 'b.total', 'b.amount_paid', 'b.bill_date'])
+        .where('b.org_id', '=', orgId).where('c.display_name', 'like', `${vendor}%`)
+        .where('b.status', 'in', ['open', 'overdue', 'partially_paid']).where('b.tds_section', 'is', null)
+        .orderBy('b.bill_date').executeTakeFirst();
+      if (!bill) continue;
+      const due = toPaiseFromSql(bill.total) - toPaiseFromSql(bill.amount_paid);
+      if (due <= 0) continue;
+      await makePayment(trx, orgId, user, {
+        branchId: bill.branch_id, contactId: bill.vendor_id, date: String(bill.bill_date) > date ? String(bill.bill_date) : date,
+        mode, amountPaise: due, bankAccountId: bank, reference,
+        allocations: [{ targetType: 'bill', targetId: bill.id, amountPaise: due }],
+      });
+      paid.push(`${vendor} by ${mode === 'eft' ? 'EFT' : mode}`);
+    }
+    return paid.length ? `suppliers paid: ${paid.join(', ')}.` : null;
   });
 
   await part('claims link', async (trx) => {

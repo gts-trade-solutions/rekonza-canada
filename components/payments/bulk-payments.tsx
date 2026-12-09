@@ -8,7 +8,8 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { usePaymentModes } from '@/lib/use-payment-modes';
 import { Loader2, Wallet } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -23,10 +24,10 @@ import { useApi } from '@/lib/api/use-api';
 import { useAppStore } from '@/lib/store';
 import { usePermission } from '@/lib/store/hooks';
 import { formatINR } from '@/lib/money';
+// The day on the user's own clock, as every other form takes it: India's or Canada's.
+import { today } from '@/lib/selectors';
 
 interface Doc { id: string; number: string; ref: string | null; party: string; partyId: string; date: string; dueDate: string; balancePaise: number }
-const MODES = [['neft', 'NEFT'], ['rtgs', 'RTGS'], ['imps', 'IMPS'], ['upi', 'UPI'], ['cheque', 'Cheque'], ['cash', 'Cash'], ['netbanking', 'Net banking'], ['card', 'Card'], ['other', 'Other']] as const;
-const today = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
 const dmy = (d: string) => `${d.slice(8, 10)}-${d.slice(5, 7)}-${d.slice(0, 4)}`;
 
 export function BulkPayments({ side }: { side: 'received' | 'made' }) {
@@ -42,7 +43,10 @@ export function BulkPayments({ side }: { side: 'received' | 'made' }) {
     return r.bills.filter((b) => b.balancePaise > 0).map((b) => ({ id: b.id, number: b.internalNo, ref: b.vendorInvoiceNo, party: b.vendorName, partyId: b.vendorId, date: b.date, dueDate: b.dueDate, balancePaise: b.balancePaise }));
   }, [side]);
   const [date, setDate] = useState(today());
-  const [mode, setMode] = useState<string>('neft');
+  // India's ways to pay, or Canada's (lib/payment-modes.ts); the company's usual one first.
+  const payModes = usePaymentModes();
+  const [mode, setMode] = useState<string>(payModes.defaultMode);
+  useEffect(() => { if (!payModes.options.some((o) => o.value === mode)) setMode(payModes.defaultMode); }, [payModes.country]); // eslint-disable-line react-hooks/exhaustive-deps
   const [bankId, setBankId] = useState('');
   const [reference, setReference] = useState('');
   const [party, setParty] = useState('');
@@ -92,7 +96,7 @@ export function BulkPayments({ side }: { side: 'received' | 'made' }) {
       <div className="mb-4 grid gap-3 rounded-[6px] border p-4 sm:grid-cols-5" data-slot="bulk-pay-head">
         <Field label="Payment date" required><Input type="date" value={date} onChange={(e) => setDate(e.target.value)} data-slot="bulk-pay-date" /></Field>
         <Field label="Mode"><select className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={mode} onChange={(e) => setMode(e.target.value)} data-slot="bulk-pay-mode">
-          {MODES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
+          {payModes.options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select></Field>
         <Field label={word.paidInto} required><select className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={bank} onChange={(e) => setBankId(e.target.value)} data-slot="bulk-pay-bank">
           {banks.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></Field>
         <Field label="Reference#"><Input value={reference} onChange={(e) => setReference(e.target.value)} placeholder="Cheque run, UTR" data-slot="bulk-pay-ref" /></Field>
@@ -115,7 +119,7 @@ export function BulkPayments({ side }: { side: 'received' | 'made' }) {
                   <th className="px-3 py-2 text-left font-medium">Due</th>
                   <th className="px-3 py-2 text-right font-medium">Amount due</th>
                   <th className="px-3 py-2 text-right font-medium">{side === 'received' ? 'Amount received' : 'Payment'}</th>
-                  <th className="px-3 py-2 text-right font-medium">{side === 'received' ? 'TDS withheld' : 'TDS deducted'}</th>
+                  {payModes.country !== 'CA' && <th className="px-3 py-2 text-right font-medium">{side === 'received' ? 'TDS withheld' : 'TDS deducted'}</th>}
                 </tr>
               </thead>
               <tbody>
@@ -130,7 +134,7 @@ export function BulkPayments({ side }: { side: 'received' | 'made' }) {
                       <td className="px-3 py-2">{dmy(d.dueDate)}</td>
                       <td className="px-3 py-2 text-right"><Money value={d.balancePaise} /></td>
                       <td className="px-3 py-2 text-right" data-slot="bulk-pay-amount">{p ? <MoneyInput valuePaise={p.amount} onChangePaise={(v) => setPicked({ ...picked, [d.id]: { ...p, amount: v } })} /> : ''}</td>
-                      <td className="px-3 py-2 text-right" data-slot="bulk-pay-tds">{p ? <MoneyInput valuePaise={p.tds} onChangePaise={(v) => setPicked({ ...picked, [d.id]: { ...p, tds: v } })} /> : ''}</td>
+                      {payModes.country !== 'CA' && <td className="px-3 py-2 text-right" data-slot="bulk-pay-tds">{p ? <MoneyInput valuePaise={p.tds} onChangePaise={(v) => setPicked({ ...picked, [d.id]: { ...p, tds: v } })} /> : ''}</td>}
                     </tr>
                   );
                 })}

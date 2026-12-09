@@ -1,25 +1,32 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Numbers, written the way an Indian finance team reads them.
+// Numbers, written the way the company's finance team reads them.
 //
-// ₹12,34,567 — lakh and crore grouping, not 1,234,567 — and on an axis, where
-// space is short, ₹12.3L and ₹4.5Cr. A chart that shows "1.2M" to a room that
-// thinks in lakhs makes every reader convert in their head, and some of them
-// will convert it wrong.
+// In India ₹12,34,567 — lakh and crore grouping, not 1,234,567 — and on an
+// axis, where space is short, ₹12.3L and ₹4.5Cr. A chart that shows "1.2M" to
+// a room that thinks in lakhs makes every reader convert in their head, and
+// some of them will convert it wrong. The same holds the other way: a Canadian
+// company reads $1,234,567, $12.3K and $1.2M (lib/money.ts's money locale).
 // ─────────────────────────────────────────────────────────────────────────────
 
 import type { Aggregation, ColumnType, NumberFormat } from './types';
-import { currencySymbol } from '../money';
+import { currencySymbol, moneyLocale } from '../money';
 
 const CR = 1_00_00_000;
 const LAKH = 1_00_000;
 
 const grouped = (n: number, decimals: number) =>
-  n.toLocaleString('en-IN', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+  n.toLocaleString(moneyLocale().locale, { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
 
-/** 12.3L / 4.5Cr / 12K — Indian units, one decimal, trailing .0 dropped. */
+/** 12.3L / 4.5Cr / 12K in India; 123K / 4.5M / 1.2B elsewhere: one decimal, trailing .0 dropped. */
 function indianCompact(v: number): string {
   const a = Math.abs(v);
   const one = (x: number) => x.toFixed(1).replace(/\.0$/, '');
+  if (moneyLocale().currency !== 'INR') {
+    if (a >= 1_000_000_000) return `${one(v / 1_000_000_000)}B`;
+    if (a >= 1_000_000) return `${one(v / 1_000_000)}M`;
+    if (a >= 1_000) return `${one(v / 1_000)}K`;
+    return one(v);
+  }
   if (a >= CR) return `${one(v / CR)}Cr`;
   if (a >= LAKH) return `${one(v / LAKH)}L`;
   if (a >= 1_000) return `${one(v / 1_000)}K`;

@@ -33,6 +33,10 @@ export interface SettingLink {
   /** Only for those who may change settings. */
   editOnly?: boolean;
   billing?: boolean;
+  /** Only for a company in this country. */
+  country?: 'IN' | 'CA';
+  /** The name a Canadian company knows it by. */
+  labelCa?: string;
 }
 
 export interface SettingGroup {
@@ -50,7 +54,7 @@ export const SETTING_SECTIONS: { title: string; groups: SettingGroup[] }[] = [
         title: 'Organization', icon: Building2, tint: 'from-[#e3f6ed] text-[#13865a]',
         links: [
           { label: 'Profile', tab: 'org' },
-          { label: 'Branches and GSTINs', tab: 'statutory' },
+          { label: 'Branches and GSTINs', labelCa: 'Branches and GST/HST numbers', tab: 'statutory' },
         ],
       },
       {
@@ -64,7 +68,7 @@ export const SETTING_SECTIONS: { title: string; groups: SettingGroup[] }[] = [
         title: 'Taxes & Compliance', icon: ShieldCheck, tint: 'from-[#e5eefc] text-[#1c5bd9]',
         links: [
           { label: 'Taxes', href: '/settings/tax-rates' },
-          { label: 'HSN and SAC codes', href: '/settings/hsn-codes' },
+          { label: 'HSN and SAC codes', href: '/settings/hsn-codes', country: 'IN' },
           { label: 'Statutory details', tab: 'statutory' },
         ],
       },
@@ -76,7 +80,7 @@ export const SETTING_SECTIONS: { title: string; groups: SettingGroup[] }[] = [
           { label: 'Quotes', href: '/settings/preferences/quotes' },
           { label: 'Sales Orders', href: '/settings/preferences/sales-orders' },
           { label: 'Invoices', href: '/settings/preferences/invoices' },
-          { label: 'Delivery Challans', href: '/settings/preferences/delivery-challans' },
+          { label: 'Delivery Challans', labelCa: 'Packing Slips', href: '/settings/preferences/delivery-challans' },
           { label: 'Credit Notes', href: '/settings/preferences/credit-notes' },
         ],
       },
@@ -94,7 +98,7 @@ export const SETTING_SECTIONS: { title: string; groups: SettingGroup[] }[] = [
         links: [
           { label: 'Transaction Number Series', tab: 'numbering' },
           { label: 'PDF Templates', href: '/settings/templates' },
-          { label: 'Bank, UPI and Terms on PDFs', href: '/settings/invoice-print' },
+          { label: 'Bank, UPI and Terms on PDFs', labelCa: 'Bank details and Terms on PDFs', href: '/settings/invoice-print' },
           { label: 'Email Notifications', href: '/settings/email-templates' },
           { label: 'Reporting Tags', tab: 'tags' },
           { label: 'Custom Fields', tab: 'custom-fields' },
@@ -130,6 +134,18 @@ export const SETTING_SECTIONS: { title: string; groups: SettingGroup[] }[] = [
 ];
 
 const hrefOf = (l: SettingLink) => l.href ?? `/settings?tab=${l.tab}`;
+
+/** The sections as this company sees them: its own country's links, by the names it knows them by. */
+function useSettingSections() {
+  const ca = useAppStore((st) => st.org?.country) === 'CA';
+  return useMemo(() => SETTING_SECTIONS.map((sec) => ({
+    ...sec,
+    groups: sec.groups.map((g) => ({
+      ...g,
+      links: g.links.filter((l) => !l.country || l.country === (ca ? 'CA' : 'IN')).map((l) => (ca && l.labelCa ? { ...l, label: l.labelCa } : l)),
+    })),
+  })), [ca]);
+}
 
 function useVisible() {
   const canEdit = usePermission('settings', 'edit');
@@ -198,12 +214,13 @@ export function AllSettings() {
   useEffect(() => () => releaseListSearch(owner), [owner]);
 
   const q = query.trim().toLowerCase();
-  const sections = useMemo(() => SETTING_SECTIONS.map((s) => ({
+  const localSections = useSettingSections();
+  const sections = useMemo(() => localSections.map((s) => ({
     ...s,
     groups: s.groups
       .map((g) => ({ ...g, links: g.links.filter((l) => visible(l) && (!q || l.label.toLowerCase().includes(q) || g.title.toLowerCase().includes(q))) }))
       .filter((g) => g.links.length),
-  })).filter((s) => s.groups.length), [q, visible]);
+  })).filter((s) => s.groups.length), [q, visible, localSections]);
 
   return (
     <div className="-mx-6 -mb-6 -mt-5 min-h-[calc(100vh-75px)] space-y-8 bg-[#f7f7fe] px-6 py-8 dark:bg-background sm:px-12" data-slot="all-settings">
@@ -260,9 +277,10 @@ function useSettingsNavFold(tab?: string): { folded: boolean; key: string } {
 /** The left menu beside an open setting. */
 export function SettingsNav({ tab, href }: { tab?: string; href?: string }) {
   const visible = useVisible();
+  const localSections = useSettingSections();
   const [open, setOpen] = useState<string | null>(null);
   const { folded, key: here } = useSettingsNavFold(tab);
-  const current = SETTING_SECTIONS.flatMap((s) => s.groups).find((g) => g.links.some((l) => (tab && l.tab === tab) || (href && (l.href === href || href.startsWith(`${l.href}/`)))))?.title ?? null;
+  const current = localSections.flatMap((s) => s.groups).find((g) => g.links.some((l) => (tab && l.tab === tab) || (href && (l.href === href || href.startsWith(`${l.href}/`)))))?.title ?? null;
   useEffect(() => { setOpen(current); }, [current]);
   if (folded) {
     return (
@@ -288,7 +306,7 @@ export function SettingsNav({ tab, href }: { tab?: string; href?: string }) {
           <ChevronsLeft className="size-4" />
         </button>
       </div>
-      {SETTING_SECTIONS.map((s) => (
+      {localSections.map((s) => (
         <div key={s.title} className="mt-3">
           <p className="px-4 pb-1 text-[11px] font-medium uppercase text-muted-foreground">{s.title}</p>
           {s.groups.map((g) => {

@@ -915,6 +915,16 @@ export interface CaCcaOpening {
   tax_year: number;
 }
 
+export interface CaDeadlineFilings {
+  confirmation: string | null;
+  created_at: Generated<Date>;
+  deadline_key: string;
+  filed_on: ColumnType<string, string, string>;
+  id: Generated<number>;
+  org_id: number;
+  recorded_by_user_id: number | null;
+}
+
 export interface CaEmployerTaxAccruals {
   amounts: Json;
   created_at: Generated<Date>;
@@ -3333,7 +3343,7 @@ export interface Payments {
   id: Generated<number>;
   journal_entry_id: number | null;
   kind: "made" | "received";
-  mode: Generated<"card" | "cash" | "cheque" | "imps" | "neft" | "netbanking" | "other" | "rtgs" | "upi">;
+  mode: Generated<"card" | "cash" | "cheque" | "eft" | "etransfer" | "imps" | "neft" | "netbanking" | "other" | "rtgs" | "upi" | "wire">;
   notes: string | null;
   number: string;
   org_id: number;
@@ -4758,6 +4768,7 @@ export interface DB {
   budget_plans: BudgetPlans;
   budgets: Budgets;
   ca_cca_opening: CaCcaOpening;
+  ca_deadline_filings: CaDeadlineFilings;
   ca_employer_tax_accruals: CaEmployerTaxAccruals;
   ca_employer_tax_payments: CaEmployerTaxPayments;
   ca_pay_lines: CaPayLines;

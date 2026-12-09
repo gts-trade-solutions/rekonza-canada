@@ -27,7 +27,7 @@ import { CustomizeButton, CustomizePanel, CustomReportView, appliedLines, custom
 import { AsyncPage, LoadingRows } from '@/components/shared/async-state';
 import { reports, type GroupedBalanceSheetReport } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
-import { comparisonRange, type CompareMode } from '@/lib/date-range';
+import { comparisonRange, fyOf, fyRange, type CompareMode } from '@/lib/date-range';
 import {
   balanceSheetRows, FormatSwitch, GeneralBalanceSheet, HorizontalBalanceSheet, readFormat,
 } from '@/components/reports/statement-formats';
@@ -54,7 +54,7 @@ function BalanceSheet() {
   const prevState = useApi<GroupedBalanceSheetReport | null>(() => (cmpTo ? reports.groupedBalanceSheet(cmpTo, branch || undefined, basis) : Promise.resolve(null)), [cmpTo, basis, branch]);
   const prev = cmpTo ? prevState.data ?? null : null;
   // Customize Report (status review 7).
-  const custom = useCustomReport('balance-sheet', () => ({ from: `${range.to.slice(0, 4)}-04-01`, to: range.to, basis, filter: { branchId: branch || null } }));
+  const custom = useCustomReport('balance-sheet', () => ({ from: fyRange(fyOf(range.to)).from, to: range.to, basis, filter: { branchId: branch || null } }));
   const cstate = useCustomReportData(custom.spec);
   const org = useOrgName();
 

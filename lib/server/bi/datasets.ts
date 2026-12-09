@@ -93,8 +93,8 @@ function monthsBetween(from: string, to: string): string[] {
   return out;
 }
 
-/** The Indian financial year a month falls in, by the year it starts. */
-const fyOf = (ym: string) => (Number(ym.slice(5, 7)) >= 4 ? Number(ym.slice(0, 4)) : Number(ym.slice(0, 4)) - 1);
+/** The financial year a month falls in, by the year it starts: April in India, the company's own month (usually January) in Canada. */
+const fyOf = (ym: string, startMonth = 4) => (Number(ym.slice(5, 7)) >= startMonth ? Number(ym.slice(0, 4)) : Number(ym.slice(0, 4)) - 1);
 
 /**
  * OneStream's trial-balance layout: one row per month, account, branch (UD1)
@@ -105,9 +105,10 @@ const fyOf = (ym: string) => (Number(ym.slice(5, 7)) >= 4 ? Number(ym.slice(0, 4
  */
 export async function oneStreamRows(orgId: number, opt: DatasetOptions, ex: Executor = db): Promise<Record<string, unknown>[]> {
   const view = opt.view ?? 'ytd';
+  const org = await ex.selectFrom('organizations').select(['name', 'fiscal_year_start_month']).where('id', '=', orgId).executeTakeFirst();
+  const sm = Number(org?.fiscal_year_start_month ?? 4) || 4;
   // No period asked for: the financial year so far, not every month since 1900.
-  if (opt.from < '2000-01-01') opt = { ...opt, from: `${fyOf(opt.to.slice(0, 7))}-04-01` };
-  const org = await ex.selectFrom('organizations').select('name').where('id', '=', orgId).executeTakeFirst();
+  if (opt.from < '2000-01-01') opt = { ...opt, from: `${fyOf(opt.to.slice(0, 7), sm)}-${String(sm).padStart(2, '0')}-01` };
   const entity = member(org?.name ?? `Org_${orgId}`).slice(0, 50);
   const startFrom = view === 'ytd' ? '1900-01-01' : `${opt.from.slice(0, 7)}-01`;
   const { rows } = await sql<{ ym: string; account_id: number; code: string; name: string; type: string; branch: string | null; cc: string | null; net: string }>`
@@ -147,9 +148,9 @@ export async function oneStreamRows(orgId: number, opt: DatasetOptions, ex: Exec
   const first = rows[0]?.ym ?? wanted[0];
   const running = new Map<string, { code: string; name: string; type: string; branch: string | null; cc: string | null; paise: number }>();
   const carried = new Map<string, number>(); // earlier years' profit, by branch and cost centre
-  let fy = first ? fyOf(first) : 0;
+  let fy = first ? fyOf(first, sm) : 0;
   for (const ym of first ? monthsBetween(first < wanted[0] ? first : wanted[0], opt.to) : []) {
-    if (fyOf(ym) !== fy) {
+    if (fyOf(ym, sm) !== fy) {
       // A new year: income and expense close into retained earnings.
       for (const [k, v] of running) {
         if (!isPl(v.type) || !v.paise) continue;
@@ -157,7 +158,7 @@ export async function oneStreamRows(orgId: number, opt: DatasetOptions, ex: Exec
         carried.set(ck, (carried.get(ck) ?? 0) + v.paise);
         running.delete(k);
       }
-      fy = fyOf(ym);
+      fy = fyOf(ym, sm);
     }
     for (const x of byMonth.get(ym) ?? []) {
       const k = `${x.account_id}|${x.branch ?? ''}|${x.cc ?? ''}`;

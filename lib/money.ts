@@ -104,6 +104,13 @@ export function currencySymbol(): string {
   return numberFormat(l, 0).formatToParts(0).find((p) => p.type === 'currency')?.value ?? l.currency;
 }
 
+/** The company's currency by name, as Zoho shows it: "Indian Rupee", "Canadian Dollar". */
+export function currencyName(code: string = baseCurrency()): string {
+  const names = typeof Intl !== 'undefined' && 'DisplayNames' in Intl ? new Intl.DisplayNames(['en'], { type: 'currency' }) : null;
+  const name = names?.of(code);
+  return name ? name.replace(/\b\w/g, (m) => m.toUpperCase()) : code;
+}
+
 /** ₹12,34,567.89 for an Indian company, $1,234,567.89 for a Canadian one. */
 export function formatINR(paise: Paise): string {
   return numberFormat(moneyLocale(), 2).format(paise / 100);

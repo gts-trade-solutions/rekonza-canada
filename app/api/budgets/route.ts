@@ -6,6 +6,7 @@ import { budgetVsActual } from '@/lib/server/reports/budgets';
 import { logAudit, auditMeta } from '@/lib/server/audit';
 import { deleteBudgetLine, setBudgetLine } from '@/lib/server/services/accountant-changes';
 import { currencySymbol, moneyLocale } from '@/lib/money';
+import { localParts, orgTimezone } from '@/lib/server/services/company-time';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Budget vs actual: the figures are worked out in lib/server/reports/budgets.ts,
@@ -24,7 +25,9 @@ const ListQuery = z.object({
 export const GET = route(
   async ({ orgId, req }) => {
     const q = query(req, ListQuery);
-    return budgetVsActual(db, orgId, { fy: q.fy, asOf: q.asOf, branchId: q.branchId ?? null, costCentreId: q.costCentreId ?? null, today: new Date().toISOString().slice(0, 10) });
+    // The company's own day: an evening in Toronto is already tomorrow in UTC.
+    const today = localParts(new Date(), await orgTimezone(db, orgId)).date;
+    return budgetVsActual(db, orgId, { fy: q.fy, asOf: q.asOf, branchId: q.branchId ?? null, costCentreId: q.costCentreId ?? null, today });
   },
   { permission: { module: 'accountant', action: 'view' } },
 );

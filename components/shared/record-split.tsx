@@ -40,9 +40,10 @@ import { StatusBadge } from '@/components/shared/status-badge';
 import { InvoiceStatus } from '@/components/shared/invoice-status';
 import { usePermission } from '@/lib/store/hooks';
 import { bills, contacts, invoices, items, payments, projects, recurringInvoices, salesDocuments, type ContactRow, type ItemRow, type SalesDocRow } from '@/lib/api/client';
-import { SALES_DOC, VIEWS, zohoDay, zohoStatus, type SalesDocKindZ } from '@/components/sales/sales-docs';
+import { salesDoc, VIEWS, zohoDay, zohoStatus, type SalesDocKindZ } from '@/components/sales/sales-docs';
 import { useForceNavCollapsed } from '@/components/layout/nav-state';
 import { claimListSearch, releaseListSearch } from '@/components/layout/page-context';
+import { companyModeLabel } from '@/lib/use-payment-modes';
 
 export type SplitKind = 'invoice' | 'bill' | 'customer' | 'vendor' | 'project' | 'item' | 'payment-received' | 'retainer' | 'recurring-invoice' | SalesDocKindZ;
 
@@ -216,12 +217,14 @@ const day = (d: string) => zohoDay(d);
 
 /** A quote's, order's, challan's or credit note's column: its views and sorts are its list's. */
 function salesDocSplit(kind: SalesDocKindZ) {
-  const info = SALES_DOC[kind];
+  // Read when the column is shown, not when this file loads: a packing slip in
+  // a Canadian company is a delivery challan in an Indian one.
+  const info = () => salesDoc(kind);
   const raw = (r: SplitRow) => r.raw as SalesDocRow;
   return {
-    label: info.plural,
-    base: info.base,
-    newHref: `${info.base}/new`,
+    get label() { return info().plural; },
+    base: info().base,
+    newHref: `${info().base}/new`,
     module: 'sales' as const,
     keepNav: true,
     redClose: true,
@@ -234,7 +237,10 @@ function salesDocSplit(kind: SalesDocKindZ) {
       search: `${d.number} ${d.customerName} ${d.reference ?? ''}`.toLowerCase(),
       raw: d,
     })),
-    views: VIEWS[kind].map((v) => ({ value: v.value, title: v.value === 'all' ? `All ${info.viewNoun}` : `${v.label} ${info.viewNoun}`, keep: (r: SplitRow) => v.keep(zohoStatus(kind, raw(r))) })),
+    get views() {
+      const noun = info().viewNoun;
+      return VIEWS[kind].map((v) => ({ value: v.value, title: v.value === 'all' ? `All ${noun}` : `${v.label} ${noun}`, keep: (r: SplitRow) => v.keep(zohoStatus(kind, raw(r))) }));
+    },
     sorts: [
       { key: 'date', label: 'Date', value: (r: SplitRow) => raw(r).date },
       { key: 'number', label: 'Number', value: (r: SplitRow) => raw(r).number },
@@ -379,7 +385,7 @@ const CONFIG: Record<SplitKind, {
       title: pm.contactName,
       amount: pm.amountPaise + pm.tdsPaise + pm.bankChargesPaise,
       sub: `${pm.number} • ${day(pm.date)}`,
-      status: pm.status === 'void' ? <StatusBadge status="void" /> : <span className="text-[12px] uppercase text-muted-foreground">{pm.type === 'Customer Advance' ? 'Advance' : pm.mode}</span>,
+      status: pm.status === 'void' ? <StatusBadge status="void" /> : <span className="text-[12px] text-muted-foreground">{pm.type === 'Customer Advance' ? 'Advance' : companyModeLabel(pm.mode)}</span>,
       search: `${pm.number} ${pm.contactName} ${pm.reference ?? ''}`.toLowerCase(),
       raw: pm,
     })),

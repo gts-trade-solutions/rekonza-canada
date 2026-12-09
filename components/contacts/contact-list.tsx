@@ -36,6 +36,7 @@ import { api, contactPersons, contacts, type ContactRow } from '@/lib/api/client
 import type { Sheet } from '@/lib/xlsx';
 import { useApi } from '@/lib/api/use-api';
 import { usePermission } from '@/lib/store/hooks';
+import { useCanadian } from '@/lib/tax/use-ca-rates';
 import { stateName } from '@/lib/tax/gst';
 import type { ViewField } from '@/lib/custom-views';
 import { baseCurrency } from '@/lib/money';
@@ -276,11 +277,14 @@ export function ContactList({ side }: { side: Side }) {
     ],
   };
 
+  const canadian = useCanadian();
   return (
     <>
       <PageHeader
         title={nouns}
-        description={customer ? 'A customer’s state decides whether their invoices carry CGST+SGST or IGST.' : 'A vendor’s state decides whether their bills carry CGST+SGST or IGST.'}
+        description={canadian
+          ? (customer ? 'A customer’s province decides the GST, PST or HST their invoices carry.' : 'A vendor’s province decides the GST, PST or HST on their bills, and what you claim back.')
+          : (customer ? 'A customer’s state decides whether their invoices carry CGST+SGST or IGST.' : 'A vendor’s state decides whether their bills carry CGST+SGST or IGST.')}
         actions={
           <div className="flex gap-2">
             {canCreate && (

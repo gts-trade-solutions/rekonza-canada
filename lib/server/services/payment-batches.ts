@@ -340,7 +340,7 @@ export async function markBatchPaid(
     if (failed.has(t.vendorId)) continue;
     const payment = await makePayment(trx, orgId, userId, {
       // A Canadian EFT is neither NEFT nor RTGS: recorded as a bank transfer.
-      branchId: b.branch_id, contactId: t.vendorId, date: ymd(b.pay_date), mode: canadian ? 'netbanking' : t.amountPaise >= RTGS_FROM ? 'rtgs' : 'neft',
+      branchId: b.branch_id, contactId: t.vendorId, date: ymd(b.pay_date), mode: canadian ? 'eft' : t.amountPaise >= RTGS_FROM ? 'rtgs' : 'neft',
       amountPaise: t.amountPaise, bankAccountId: b.bank_account_id,
       reference: opts.references?.[String(t.vendorId)]?.trim() || b.number,
       allocations: t.bills.map((x) => ({ targetType: 'bill' as const, targetId: x.billId, amountPaise: x.amountPaise })),

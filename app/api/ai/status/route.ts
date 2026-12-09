@@ -8,6 +8,7 @@ import { detectFlags, suggestedPrompts } from '@/lib/server/ai/insights';
 import { aiSettingsFor } from '@/lib/server/ai/settings';
 import { hiddenAreas } from '@/lib/server/ai/tools';
 import { istMonthStart } from '@/lib/server/ai/time';
+import { taxProfile } from '@/lib/server/services/tax-profile';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Everything the assistant's page needs before the first question: whether it
@@ -30,7 +31,7 @@ export const GET = route(
       });
     }
 
-    const [wallet, sub, flags, spent] = await Promise.all([
+    const [wallet, sub, flags, spent, tax] = await Promise.all([
       walletView(db, orgId),
       db
         .selectFrom('billing_subscriptions')
@@ -41,6 +42,7 @@ export const GET = route(
         .executeTakeFirst(),
       detectFlags(db, orgId, role),
       settings.userMonthlyCapMc !== null ? userSpendSince(db, orgId, user.userId, istMonthStart()) : Promise.resolve(null),
+      taxProfile(db, orgId),
     ]);
 
     const trial = wallet.buckets.find((b) => b.source === 'trial');
@@ -73,8 +75,8 @@ export const GET = route(
         : null,
       userCap: settings.userMonthlyCapMc !== null ? { capMc: settings.userMonthlyCapMc, spentMc: spent ?? 0 } : null,
       questionCapMc: questionCapMc(),
-      suggestions: suggestedPrompts(role),
-      hidden: hiddenAreas(role),
+      suggestions: suggestedPrompts(role, tax.country),
+      hidden: hiddenAreas(role, tax.country),
       flags,
     };
   },

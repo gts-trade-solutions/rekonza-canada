@@ -128,7 +128,7 @@ export function PortalAccess({ contactId, side, defaultEmail, canEdit }: { conta
             <dt className="text-muted-foreground">Bank</dt><dd>{r.bankName || '—'}</dd>
             <dt className="text-muted-foreground">Account name</dt><dd>{r.accountName}</dd>
             <dt className="text-muted-foreground">Account no.</dt><dd className="tabular-nums">{r.accountNoMasked}</dd>
-            <dt className="text-muted-foreground">IFSC</dt><dd>{r.ifsc}</dd>
+            {/^0\d{8}$/.test(r.ifsc) ? <><dt className="text-muted-foreground">Institution / transit</dt><dd>{r.ifsc.slice(1, 4)} / {r.ifsc.slice(4)}</dd></> : <><dt className="text-muted-foreground">IFSC</dt><dd>{r.ifsc}</dd></>}
             <dt className="text-muted-foreground">Asked</dt><dd>{when(r.at)}</dd>
           </dl>
           <p className="flex items-start gap-1.5 text-xs"><ShieldAlert className="mt-0.5 size-3.5 shrink-0" /> Before approving, ring the vendor on a number you already had — not one sent with this request — and read the account back to them. A changed account is the commonest way a supplier&apos;s payment is stolen.</p>

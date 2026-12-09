@@ -147,7 +147,7 @@ export default function ChartOfAccountsPage() {
     <>
       <PageHeader
         title="Chart of Accounts"
-        description="The list of buckets every rupee gets sorted into. Everything in the app ultimately lands in one of these."
+        description="The list of buckets every amount gets sorted into. Everything in the app ultimately lands in one of these."
         actions={<>
           <label className="flex items-center gap-2 text-xs text-muted-foreground" data-slot="accounts-show-inactive">
             <Switch checked={showInactive} onCheckedChange={setShowInactive} aria-label="Show inactive accounts" /> Show inactive

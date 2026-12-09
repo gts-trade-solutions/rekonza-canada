@@ -10,6 +10,8 @@ import { AsyncPage } from '@/components/shared/async-state';
 import { payments, type PaymentListItem, type PaymentListResponse } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
 import { toRupees } from '@/lib/money';
+import { companyModeLabel } from '@/lib/use-payment-modes';
+import { useCanadian } from '@/lib/tax/use-ca-rates';
 
 const short = (d: string) => new Date(d).toLocaleDateString('en-IN');
 
@@ -17,7 +19,7 @@ const columns: GridColumn<PaymentListItem>[] = [
   { key: 'date', header: 'Date', cell: (r) => <span className="tabular text-xs">{short(r.date)}</span>, csv: (r) => r.date },
   { key: 'number', header: 'Payment#', cell: (r) => <span className="font-medium">{r.number}</span>, csv: (r) => r.number },
   { key: 'party', header: 'Customer', cell: (r) => r.contactName, csv: (r) => r.contactName },
-  { key: 'mode', header: 'Mode', cell: (r) => <Badge variant="secondary" className="uppercase text-[10px]">{r.mode}</Badge>, csv: (r) => r.mode },
+  { key: 'mode', header: 'Mode', cell: (r) => <Badge variant="secondary" className="text-[10px]">{companyModeLabel(r.mode)}</Badge>, csv: (r) => companyModeLabel(r.mode) },
   { key: 'account', header: 'Deposited To', cell: (r) => <span className="text-xs">{r.bankName}</span>, csv: (r) => r.bankName },
   { key: 'ref', header: 'Reference', cell: (r) => <span className="text-xs text-muted-foreground">{r.reference || '—'}</span>, csv: (r) => r.reference ?? '' },
   { key: 'tds', header: 'TDS Withheld', align: 'right', cell: (r) => <Money value={r.tdsPaise} showZero={false} />, csv: (r) => toRupees(r.tdsPaise), total: (rs) => <Money value={rs.reduce((t, r) => t + r.tdsPaise, 0)} /> },
@@ -27,6 +29,9 @@ const columns: GridColumn<PaymentListItem>[] = [
 ];
 
 export default function PaymentsReceivedReportPage() {
+  // A Canadian customer withholds no tax: India's TDS column is left off.
+  const canadian = useCanadian();
+  const shown = canadian ? columns.filter((c) => c.key !== 'tds') : columns;
   const [range, setRange] = useReportRange();
   const state = useApi<PaymentListResponse>(
     () => payments.list({ kind: 'received', from: range.from, to: range.to, limit: 500 }),
@@ -40,11 +45,11 @@ export default function PaymentsReceivedReportPage() {
       range={range}
       onRangeChange={setRange}
       onExport={() => {
-        if (state.data) downloadCsv('payments-received.csv', gridCsv(state.data.payments, columns));
+        if (state.data) downloadCsv('payments-received.csv', gridCsv(state.data.payments, shown));
       }}
     >
       <AsyncPage state={state}>
-        {(d) => <ReportGrid rows={d.payments} columns={columns} emptyMessage="No receipts in this period." />}
+        {(d) => <ReportGrid rows={d.payments} columns={shown} emptyMessage="No receipts in this period." />}
       </AsyncPage>
     </ReportShell>
   );

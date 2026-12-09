@@ -192,9 +192,12 @@ const PROFILE_FIELDS: { key: keyof PortalProfile; label: string; area?: boolean;
 ];
 
 /** The contact's own address, email and phone; saved straight to the business's record of them. */
-export function ProfilePanel({ token, side, profile, bank, bankChangePendingSince, onSaved }: {
+export function ProfilePanel({ token, side, profile, bank, bankChangePendingSince, onSaved, country = 'IN' }: {
   token: string; side: 'customer' | 'vendor'; profile: PortalProfile; bank?: PortalBank; bankChangePendingSince?: string | null; onSaved: () => void;
+  /** The business's country: a Canadian one asks for a postal code and institution and transit numbers. */
+  country?: 'IN' | 'CA';
 }) {
+  const canadian = country === 'CA';
   const [form, setForm] = useState<PortalProfile>(profile);
   const [busy, setBusy] = useState(false);
   useEffect(() => setForm(profile), [profile]);
@@ -215,11 +218,11 @@ export function ProfilePanel({ token, side, profile, bank, bankChangePendingSinc
   };
   const field = (f: (typeof PROFILE_FIELDS)[number]) => (
     <div key={f.key} className={f.area ? 'space-y-1 sm:col-span-2' : 'space-y-1'}>
-      <Label htmlFor={`pf-${f.key}`}>{f.label}</Label>
+      <Label htmlFor={`pf-${f.key}`}>{canadian && f.label === 'PIN code' ? 'Postal code' : f.label}</Label>
       {f.area ? (
         <Textarea id={`pf-${f.key}`} rows={2} maxLength={f.max} value={form[f.key] ?? ''} onChange={(e) => setForm({ ...form, [f.key]: e.target.value })} />
       ) : (
-        <Input id={`pf-${f.key}`} maxLength={f.max} value={form[f.key] ?? ''} onChange={(e) => setForm({ ...form, [f.key]: e.target.value })} />
+        <Input id={`pf-${f.key}`} maxLength={canadian && f.label === 'PIN code' ? 7 : f.max} value={form[f.key] ?? ''} onChange={(e) => setForm({ ...form, [f.key]: e.target.value })} />
       )}
     </div>
   );
@@ -235,24 +238,28 @@ export function ProfilePanel({ token, side, profile, bank, bankChangePendingSinc
         {side === 'customer' && <div className="grid gap-3 sm:grid-cols-2">{PROFILE_FIELDS.slice(5).map(field)}</div>}
         <Button onClick={save} disabled={busy || !dirty}>{busy ? 'Saving…' : 'Save'}</Button>
       </Card>
-      {side === 'vendor' && bank && <BankPanel token={token} bank={bank} pendingSince={bankChangePendingSince ?? null} onSent={onSaved} />}
+      {side === 'vendor' && bank && <BankPanel token={token} bank={bank} pendingSince={bankChangePendingSince ?? null} onSent={onSaved} canadian={canadian} />}
     </div>
   );
 }
 
 /** Where a vendor is paid. A change is a request the business approves, never applied from here. */
-function BankPanel({ token, bank, pendingSince, onSent }: { token: string; bank: PortalBank; pendingSince: string | null; onSent: () => void }) {
+function BankPanel({ token, bank, pendingSince, onSent, canadian = false }: { token: string; bank: PortalBank; pendingSince: string | null; onSent: () => void; canadian?: boolean }) {
   const [editing, setEditing] = useState(false);
-  const [form, setForm] = useState({ bankName: '', accountName: '', accountNo: '', confirmNo: '', ifsc: '' });
+  const [form, setForm] = useState({ bankName: '', accountName: '', accountNo: '', confirmNo: '', ifsc: '', institution: '', transit: '' });
+  // Canada: 0 + institution + transit, kept where India keeps the IFSC.
+  const route = canadian ? `0${form.institution}${form.transit}` : form.ifsc;
+  const routeGiven = canadian ? /^\d{3}$/.test(form.institution) && /^\d{5}$/.test(form.transit) : !!form.ifsc;
+  const shownRoute = canadian && /^0\d{8}$/.test(bank.ifsc ?? '') ? `${bank.ifsc!.slice(1, 4)} / ${bank.ifsc!.slice(4)}` : bank.ifsc;
   const [busy, setBusy] = useState(false);
   const send = async () => {
     if (form.accountNo.replace(/\s/g, '') !== form.confirmNo.replace(/\s/g, '')) { toast.error('The two account numbers do not match.'); return; }
     setBusy(true);
     try {
-      await portalPost(token, { action: 'bank-details', bankName: form.bankName, accountName: form.accountName, accountNo: form.accountNo, ifsc: form.ifsc });
+      await portalPost(token, { action: 'bank-details', bankName: form.bankName, accountName: form.accountName, accountNo: form.accountNo, ifsc: route });
       toast.success('Request sent', { description: 'We will confirm the new account with you before paying into it.' });
       setEditing(false);
-      setForm({ bankName: '', accountName: '', accountNo: '', confirmNo: '', ifsc: '' });
+      setForm({ bankName: '', accountName: '', accountNo: '', confirmNo: '', ifsc: '', institution: '', transit: '' });
       onSent();
     } catch (e) {
       toast.error(errorText(e));
@@ -275,7 +282,7 @@ function BankPanel({ token, bank, pendingSince, onSent }: { token: string; bank:
           <dt className="text-muted-foreground">Bank</dt><dd>{bank.bankName || '—'}</dd>
           <dt className="text-muted-foreground">Account name</dt><dd>{bank.accountName || '—'}</dd>
           <dt className="text-muted-foreground">Account no.</dt><dd className="tabular-nums">••••{bank.accountLast4}</dd>
-          <dt className="text-muted-foreground">IFSC</dt><dd>{bank.ifsc || '—'}</dd>
+          <dt className="text-muted-foreground">{canadian ? 'Institution / transit' : 'IFSC'}</dt><dd>{shownRoute || '—'}</dd>
         </dl>
       ) : <p className="text-sm text-muted-foreground">We do not have your bank account yet.</p>}
       {pendingSince && (
@@ -290,10 +297,15 @@ function BankPanel({ token, bank, pendingSince, onSent }: { token: string; bank:
             <div className="space-y-1"><Label htmlFor="bk-holder">Name on the account</Label><Input id="bk-holder" maxLength={150} value={form.accountName} onChange={set('accountName')} /></div>
             <div className="space-y-1"><Label htmlFor="bk-no">Account number</Label><Input id="bk-no" inputMode="numeric" autoComplete="off" maxLength={30} value={form.accountNo} onChange={set('accountNo')} /></div>
             <div className="space-y-1"><Label htmlFor="bk-no2">Account number again</Label><Input id="bk-no2" inputMode="numeric" autoComplete="off" maxLength={30} value={form.confirmNo} onChange={set('confirmNo')} onPaste={(e) => e.preventDefault()} /></div>
-            <div className="space-y-1"><Label htmlFor="bk-ifsc">IFSC</Label><Input id="bk-ifsc" maxLength={11} value={form.ifsc} onChange={(e) => setForm({ ...form, ifsc: e.target.value.toUpperCase() })} /></div>
+            {canadian ? (<>
+              <div className="space-y-1"><Label htmlFor="bk-inst">Institution number</Label><Input id="bk-inst" inputMode="numeric" maxLength={3} placeholder="003" value={form.institution} onChange={(e) => setForm({ ...form, institution: e.target.value.replace(/\D/g, '') })} /></div>
+              <div className="space-y-1"><Label htmlFor="bk-transit">Transit number</Label><Input id="bk-transit" inputMode="numeric" maxLength={5} placeholder="00012" value={form.transit} onChange={(e) => setForm({ ...form, transit: e.target.value.replace(/\D/g, '') })} /></div>
+            </>) : (
+              <div className="space-y-1"><Label htmlFor="bk-ifsc">IFSC</Label><Input id="bk-ifsc" maxLength={11} value={form.ifsc} onChange={(e) => setForm({ ...form, ifsc: e.target.value.toUpperCase() })} /></div>
+            )}
           </div>
           <div className="flex gap-2">
-            <Button onClick={send} disabled={busy || !form.accountNo || !form.ifsc || !form.accountName}>{busy ? 'Sending…' : 'Send for approval'}</Button>
+            <Button onClick={send} disabled={busy || !form.accountNo || !routeGiven || !form.accountName}>{busy ? 'Sending…' : 'Send for approval'}</Button>
             <Button variant="outline" onClick={() => setEditing(false)} disabled={busy}>Cancel</Button>
           </div>
         </div>

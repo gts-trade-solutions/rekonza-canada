@@ -29,15 +29,17 @@ import { JournalDialog } from '@/components/sales/sales-doc-record';
 import { integration, type IntegrationCheckData } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
 import { downloadWorkbook } from '@/lib/xlsx';
-import { currencySymbol, moneyLocale } from '@/lib/money';
+import { baseCurrency, currencySymbol, moneyLocale } from '@/lib/money';
+import { fyOf, fyRange } from '@/lib/date-range';
+import { today } from '@/lib/selectors';
 
 const th = 'px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground';
 const td = 'px-3 py-1.5';
 const r2 = (p: number) => (p / 100).toFixed(2);
 const fmt = (iso: string | null) => (iso ? new Date(iso.length > 10 ? iso : `${iso}T00:00:00`).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', ...(iso.length > 10 ? { hour: '2-digit', minute: '2-digit' } : {}) }) : 'Never');
-/** Today in India, whatever the browser's clock zone: the check is as at the end of an Indian day. */
-const indiaToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
-const fyStart = () => { const t = indiaToday(); const y = Number(t.slice(0, 4)); return `${Number(t.slice(5, 7)) < 4 ? y - 1 : y}-04-01`; };
+/** Today by the company's clock: India's for an Indian company, whatever the browser's zone; the browser's own for a Canadian one. */
+const companyToday = () => (baseCurrency() === 'INR' ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date()) : today());
+const fyStart = () => fyRange(fyOf(companyToday())).from;
 const SOURCE: Record<string, string> = {
   bill: 'Bills (stock bought)', invoice: 'Invoices (cost of goods sold)', credit_note: 'Credit notes (goods back)', vendor_credit: 'Vendor credits', stock_valuation: 'Month-end true-up',
   stock_opening: 'Stock taken into the ledger', manual_journal: 'Manual journals', journal: 'Journals', stock_adjustment: 'Stock adjustments', production: 'Production',
@@ -70,7 +72,7 @@ export default function IntegrationCheckPage() {
   const [from, setFrom] = useState(fyStart());
   // As at today: both sides read what is posted up to this date (services/integration-check.ts),
   // so a run dated at its month's end is left out of both until then, and listed under timing.
-  const [to, setTo] = useState(indiaToday());
+  const [to, setTo] = useState(companyToday());
   const state = useApi(() => integration.check(from, to), [from, to]);
   const [journal, setJournal] = useState<{ id: string; label: string } | null>(null);
   const [open, setOpen] = useState<string | null>(null);
@@ -110,7 +112,7 @@ export default function IntegrationCheckPage() {
               <Card className="overflow-hidden p-0" data-slot="ic-runs">
                 <div className="border-b px-4 py-2.5"><p className="text-sm font-semibold">Pay runs and imported registers against their entries</p>
                   <p className="text-xs text-muted-foreground">The register&apos;s totals against what the run&apos;s own entries (net of any reversal on reopening) put in each account.</p></div>
-                {d.payroll.runs.length === 0 ? <p className="p-6 text-sm text-muted-foreground" data-slot="ic-no-runs">No posted payroll from {fmt(from)} to {fmt(to)}. Post a month&apos;s payroll (Payroll → Payroll), or import one run elsewhere (Payroll → Import Salary Register).</p> : (
+                {d.payroll.runs.length === 0 ? <p className="p-6 text-sm text-muted-foreground" data-slot="ic-no-runs">No posted payroll from {fmt(from)} to {fmt(to)}. {d.payroll.canadian ? <>Post a pay run (Payroll → Pay Runs).</> : <>Post a month&apos;s payroll (Payroll → Payroll), or import one run elsewhere (Payroll → Import Salary Register).</>}</p> : (
                   <table className="w-full text-xs">
                     <thead><tr className="border-b bg-muted/50"><th className={`${th} text-left`}>Run</th><th className={`${th} text-right`}>Employees</th><th className={`${th} text-right`}>Gross (register)</th><th className={`${th} text-right`}>Gross (ledger)</th><th className={`${th} text-right`}>Net pay (register)</th><th className={`${th} text-right`}>Net pay (ledger)</th><th className={th}>Result</th><th className={th} /></tr></thead>
                     <tbody>
@@ -126,7 +128,7 @@ export default function IntegrationCheckPage() {
                             <td className={`${td} text-right`}><Money value={net.registerPaise} /></td><td className={`${td} text-right`}><Money value={net.ledgerPaise} /></td>
                             <td className={td}><Status ok={r.ok} /></td>
                             <td className={`${td} whitespace-nowrap text-right`} onClick={(e) => e.stopPropagation()}>
-                              {r.kind === 'run' ? <Link className="text-primary hover:underline" href={`/payroll/runs/${r.id}`}>Open run</Link> : <Link className="text-primary hover:underline" href="/payroll/import">Open import</Link>}
+                              {r.kind === 'run' ? <Link className="text-primary hover:underline" href={r.href ?? `/payroll/runs/${r.id}`}>Open run</Link> : <Link className="text-primary hover:underline" href="/payroll/import">Open import</Link>}
                               {r.entryIds.map((e, i) => <button key={e} type="button" className="ml-2 text-primary hover:underline" onClick={() => setJournal({ id: e, label: `${r.label}${r.entryIds.length > 1 ? ` (${i + 1})` : ''}` })}>Entry {i + 1}</button>)}
                             </td>
                           </tr>,
@@ -150,7 +152,9 @@ export default function IntegrationCheckPage() {
 
               <Card className="overflow-hidden p-0" data-slot="ic-liabilities">
                 <div className="border-b px-4 py-2.5"><p className="text-sm font-semibold">Payroll liabilities at {fmt(to)}: what payroll says is owed against the ledger</p>
-                  <p className="text-xs text-muted-foreground">Posted by pay runs and imports, less dues paid, challans deposited and salaries paid — against the account&apos;s balance. Both sides count only what is dated on or before {fmt(to)}: a pay run posts on its month&apos;s last day, so runs up to {fmt(d.payroll.postedThrough)} are in. Entries from anywhere else are listed under it.</p></div>
+                  <p className="text-xs text-muted-foreground">{d.payroll.canadian
+                    ? <>Posted by pay runs, less remittances to the CRA and Revenu Québec and net pay paid — against the account&apos;s balance. Both sides count only what is dated on or before {fmt(to)}: a pay run posts on its pay date. Entries from anywhere else are listed under it.</>
+                    : <>Posted by pay runs and imports, less dues paid, challans deposited and salaries paid — against the account&apos;s balance. Both sides count only what is dated on or before {fmt(to)}: a pay run posts on its month&apos;s last day, so runs up to {fmt(d.payroll.postedThrough)} are in. Entries from anywhere else are listed under it.</>}</p></div>
                 <table className="w-full text-xs">
                   <thead><tr className="border-b bg-muted/50"><th className={`${th} text-left`}>Liability</th><th className={`${th} text-right`}>Posted by payroll</th><th className={`${th} text-right`}>Paid</th><th className={`${th} text-right`}>Owed per payroll</th><th className={`${th} text-right`}>Ledger balance</th><th className={`${th} text-right`}>F&amp;F / other entries</th><th className={`${th} text-right`}>Difference</th><th className={th}>Result</th></tr></thead>
                   <tbody>
@@ -241,6 +245,11 @@ export default function IntegrationCheckPage() {
                 <table className="mt-2 w-full text-xs">
                   <thead><tr className="border-b"><th className={`${th} text-left`}>Feed</th><th className={`${th} text-left`}>Last run</th><th className={`${th} text-left`}>What it did</th><th className={th} /></tr></thead>
                   <tbody>
+                    {d.payroll.canadian ? (
+                    <tr><td className={td}>Bank and government files</td><td className={td}>—</td>
+                      <td className={td}>CPA-005 credit and debit files for the bank; T4, T5018 and NR4 XML for the CRA; ROE Web for Service Canada. Exchanged as files, with nothing to connect.</td>
+                      <td className={`${td} text-right`}><Link className="text-primary hover:underline" href="/settings?tab=integrations">Integrations</Link></td></tr>
+                    ) : (<>
                     <tr className="border-b"><td className={td}>Payroll from another system (salary register file)</td><td className={td}>{fmt(d.external.payrollImport?.at ?? null)}</td>
                       <td className={td}>{d.external.payrollImport ? `${d.external.payrollImport.month}${d.external.payrollImport.source ? ` from ${d.external.payrollImport.source}` : ''} · ${d.external.payrollImport.status}` : 'None imported; payroll runs here'}</td>
                       <td className={`${td} text-right`}><Link className="text-primary hover:underline" href="/payroll/import">Import</Link></td></tr>
@@ -252,6 +261,7 @@ export default function IntegrationCheckPage() {
                     <tr><td className={td}>Export to Tally (masters, vouchers, stock)</td><td className={td}>{fmt(d.external.tallyExport?.at ?? null)}</td>
                       <td className={td}>{d.external.tallyExport ? `${d.external.tallyExport.kind}: ${d.external.tallyExport.vouchers} voucher(s), ${d.external.tallyExport.ledgers} ledger(s), ${d.external.tallyExport.from} to ${d.external.tallyExport.to}` : '—'}</td>
                       <td className={`${td} text-right`}><Link className="text-primary hover:underline" href="/tally/export">Export</Link></td></tr>
+                    </>)}
                   </tbody>
                 </table>
               </Card>

@@ -8,11 +8,15 @@ export interface HelpTopic {
   summary: string;
   steps: string[];
   links: { label: string; href: string }[];
+  /** Only for a company in this country; a topic without one is for both. */
+  country?: 'IN' | 'CA';
+  /** The other country's topic this one stands in for, whose place in the manual it takes. */
+  replaces?: string;
 }
 
 export const HELP: HelpTopic[] = [
   {
-    id: 'setup', area: 'Getting started', title: 'Setting up your books',
+    id: 'setup', country: 'IN', area: 'Getting started', title: 'Setting up your books',
     summary: 'Your business details, GST registration and opening balances, before the first invoice.',
     steps: [
       'Settings → Organisation: the legal name, PAN, address and each branch with its GSTIN and state. A branch is a GST registration; invoices are raised from one.',
@@ -35,7 +39,7 @@ export const HELP: HelpTopic[] = [
     links: [{ label: 'Users & roles', href: '/settings' }],
   },
   {
-    id: 'parties', area: 'Sales & purchases', title: 'Customers and suppliers',
+    id: 'parties', country: 'IN', area: 'Sales & purchases', title: 'Customers and suppliers',
     summary: 'The GSTIN and state decide the tax; MSME status and bank details matter for paying them.',
     steps: [
       'Sales → Customers or Purchases → Vendors → New. The GSTIN fills the state; an unregistered party needs the state of supply.',
@@ -46,7 +50,7 @@ export const HELP: HelpTopic[] = [
     links: [{ label: 'Customers', href: '/sales/customers' }, { label: 'Vendors', href: '/purchases/vendors' }],
   },
   {
-    id: 'invoice', area: 'Sales & purchases', title: 'Raising an invoice',
+    id: 'invoice', country: 'IN', area: 'Sales & purchases', title: 'Raising an invoice',
     summary: 'GST, the number in the series, the ledger entry and the e-invoice all follow from saving it.',
     steps: [
       'Sales → Invoices → New invoice. Pick the customer; the place of supply decides IGST against CGST and SGST.',
@@ -58,7 +62,7 @@ export const HELP: HelpTopic[] = [
     links: [{ label: 'Invoices', href: '/sales/invoices' }],
   },
   {
-    id: 'exports', area: 'Sales & purchases', title: 'Exports, the LUT, and goods and services',
+    id: 'exports', country: 'IN', area: 'Sales & purchases', title: 'Exports, the LUT, and goods and services',
     summary: 'Where you sell, what you supply, and whether exports go with IGST nil under a LUT or pay IGST.',
     steps: [
       'Settings → Organisation → Sales and exports. Where you sell: domestic (within India), domestic and international, or international only. What you supply: goods (HSN codes), services (SAC codes), or both.',
@@ -71,7 +75,7 @@ export const HELP: HelpTopic[] = [
     links: [{ label: 'Settings → Organisation', href: '/settings?tab=org' }, { label: 'Sales by Supply', href: '/reports/sales-by-supply' }, { label: 'Items', href: '/sales/items' }],
   },
   {
-    id: 'receipts', area: 'Sales & purchases', title: 'Money received',
+    id: 'receipts', country: 'IN', area: 'Sales & purchases', title: 'Money received',
     summary: 'Record the receipt and say which invoices it settles; TDS the customer withheld is recorded with it.',
     steps: [
       'Sales → Payments Received → New. The amount is what the customer parted with; TDS they withheld is entered separately and claimed against Form 16A.',
@@ -81,7 +85,7 @@ export const HELP: HelpTopic[] = [
     links: [{ label: 'Payments received', href: '/sales/payments' }],
   },
   {
-    id: 'bills', area: 'Sales & purchases', title: 'Recording a supplier\'s bill',
+    id: 'bills', country: 'IN', area: 'Sales & purchases', title: 'Recording a supplier\'s bill',
     summary: 'Enter it, or have it read from the PDF or photo, then check and save.',
     steps: [
       'Purchases → Bills → New. Read a bill reads the supplier, number, dates and lines from the file (it needs the AI assistant on, and uses credits); check them before saving. The file is attached to the bill.',
@@ -92,7 +96,7 @@ export const HELP: HelpTopic[] = [
     links: [{ label: 'Bills', href: '/purchases/bills' }, { label: 'New bill', href: '/purchases/bills/new' }],
   },
   {
-    id: 'pay', area: 'Sales & purchases', title: 'Paying suppliers, one by one or in a batch',
+    id: 'pay', country: 'IN', area: 'Sales & purchases', title: 'Paying suppliers, one by one or in a batch',
     summary: 'A payment batch makes one bank upload for the week\'s bills, with a second person where a rule asks.',
     steps: [
       'Purchases → Payment Batches → New batch: the bank account, the day, and the bills due by a date. MSME suppliers are marked.',
@@ -135,7 +139,7 @@ export const HELP: HelpTopic[] = [
     links: [{ label: 'Approvals', href: '/approvals' }],
   },
   {
-    id: 'gst', area: 'GST & taxes', title: 'GST returns',
+    id: 'gst', country: 'IN', area: 'GST & taxes', title: 'GST returns',
     summary: 'GSTR-1 and 3B from the books, credit checked against GSTR-2B, and the due dates.',
     steps: [
       'GST & Taxes → GSTR-1 and GSTR-3B: prepared from the invoices and bills of the period. GSTR-1 downloads as the JSON the portal takes.',
@@ -147,7 +151,7 @@ export const HELP: HelpTopic[] = [
     links: [{ label: 'Compliance calendar', href: '/gst/compliance-calendar' }],
   },
   {
-    id: 'tds', area: 'GST & taxes', title: 'TDS and TCS',
+    id: 'tds', country: 'IN', area: 'GST & taxes', title: 'TDS and TCS',
     summary: 'Deducted on bills by section, paid, returned quarterly, certified.',
     steps: [
       'Set the supplier\'s TDS section; deduction follows the yearly threshold and the PAN (20% without one).',
@@ -158,7 +162,7 @@ export const HELP: HelpTopic[] = [
     links: [{ label: 'TDS & TCS', href: '/gst/tds-tcs' }],
   },
   {
-    id: 'payroll', area: 'Payroll', title: 'Running payroll',
+    id: 'payroll', country: 'IN', area: 'Payroll', title: 'Running payroll',
     summary: 'Employees and their salary, then a month at a time: prepare, post, pay.',
     steps: [
       'Payroll → Employees: salary structure from a date, PF, ESI, PT and the tax regime.',
@@ -169,7 +173,7 @@ export const HELP: HelpTopic[] = [
     links: [{ label: 'Payroll runs', href: '/payroll/runs' }],
   },
   {
-    id: 'stock', area: 'Inventory', title: 'Stock, transfers and production',
+    id: 'stock', country: 'IN', area: 'Inventory', title: 'Stock, transfers and production',
     summary: 'Stock moves with the documents; valued at weighted average or FIFO.',
     steps: [
       'Inventory → Transfers between branches (in transit until received). Not between GSTINs: that is a sale.',
@@ -191,7 +195,7 @@ export const HELP: HelpTopic[] = [
     links: [{ label: 'Reports', href: '/reports' }, { label: 'Scheduled reports', href: '/reports/scheduled' }],
   },
   {
-    id: 'close', area: 'Accounting', title: 'Closing a month and a year',
+    id: 'close', country: 'IN', area: 'Accounting', title: 'Closing a month and a year',
     summary: 'Checks before a period is locked, and the year-end pack.',
     steps: [
       'Accountant → Period Close: the checks (unreconciled bank, drafts, IRNs, suspense) before locking.',
@@ -201,7 +205,7 @@ export const HELP: HelpTopic[] = [
     links: [{ label: 'Period close', href: '/accountant/period-close' }],
   },
   {
-    id: 'tally', area: 'Connecting', title: 'Tally',
+    id: 'tally', country: 'IN', area: 'Connecting', title: 'Tally',
     summary: 'Bring a Tally company in from its files, or send these books to Tally as a file.',
     steps: [
       'In TallyPrime, Alt+E Export → Masters → All Masters, format XML (Data Interchange): the ledgers, groups and stock items, with their opening balances and unpaid bills.',
@@ -245,7 +249,7 @@ export const HELP: HelpTopic[] = [
     links: [{ label: 'Developer settings', href: '/settings' }],
   },
   {
-    id: 'privacy', area: 'Security', title: 'Personal data and privacy',
+    id: 'privacy', country: 'IN', area: 'Security', title: 'Personal data and privacy',
     summary: 'What the DPDP Act asks of the books, and where it is done.',
     steps: [
       'Settings → Privacy: the grievance officer, how long records are kept, and how soon requests are answered.',
@@ -264,4 +268,143 @@ export const HELP: HelpTopic[] = [
     ],
     links: [],
   },
+
+  // ── A Canadian company's own topics (migrations 140–173) ───────────────────
+  {
+    id: 'setup-ca', country: 'CA', replaces: 'setup', area: 'Getting started', title: 'Setting up your books',
+    summary: 'Your business details, GST/HST registration and opening balances, before the first invoice.',
+    steps: [
+      'Settings → Organisation: the legal name, address, province, time zone and fiscal year. Each branch carries its own address.',
+      'Settings → Statutory: the GST/HST number (the business number with RT0001), and the QST, PST or RST registration where you collect it.',
+      'Accountant → Opening Balances: what each account held on the day you start, and the invoices and bills still unpaid then.',
+      'Settings → Numbering: the prefix of each document series. Numbers run on without gaps.',
+    ],
+    links: [{ label: 'Settings', href: '/settings' }, { label: 'Opening balances', href: '/accountant/opening-balances' }],
+  },
+  {
+    id: 'parties-ca', country: 'CA', replaces: 'parties', area: 'Sales & purchases', title: 'Customers and suppliers',
+    summary: 'The province decides the tax; the GST/HST number backs your input tax credits.',
+    steps: [
+      'Sales → Customers or Purchases → Vendors → New. The province of the address is the place of supply for goods shipped there.',
+      'A registered supplier’s GST/HST number goes on the vendor: a credit claimed on a purchase of $100 or more needs it, and Period Close lists the bills without one.',
+      'A construction subcontractor is ticked for T5018; a non-resident carries the NR4 income code, and Part XIII tax comes off what is paid to them.',
+      'Institution, transit and account numbers let a vendor be paid by EFT; a customer who signed a PAD agreement can be collected from by pre-authorized debit.',
+    ],
+    links: [{ label: 'Customers', href: '/sales/customers' }, { label: 'Vendors', href: '/purchases/vendors' }],
+  },
+  {
+    id: 'invoice-ca', country: 'CA', replaces: 'invoice', area: 'Sales & purchases', title: 'Raising an invoice',
+    summary: 'GST, HST, QST or PST, the number in the series and the ledger entry all follow from saving it.',
+    steps: [
+      'Sales → Invoices → New invoice. Pick the customer; the place of supply decides GST alone, HST, or GST with the province’s QST or PST.',
+      'Add lines from items, or type them. An item says whether it is taxable, zero-rated or exempt; an export to a customer outside Canada is zero-rated.',
+      'An invoice in another currency is booked in Canadian dollars at the rate.',
+      'Save: the entry is posted, and the tax lands on the GST/HST return for its period (Sales Tax).',
+      'A mistake is corrected by a credit note, or by voiding with a reason — never by editing a posted invoice.',
+    ],
+    links: [{ label: 'Invoices', href: '/sales/invoices' }],
+  },
+  {
+    id: 'receipts-ca', country: 'CA', replaces: 'receipts', area: 'Sales & purchases', title: 'Money received',
+    summary: 'Record the receipt by EFT, Interac e-Transfer, cheque, wire or card, and say which invoices it settles.',
+    steps: [
+      'Sales → Payments Received → New. Choose how it came in, and the bank account it went to.',
+      'Allocate to invoices; what is left stays on account and can be applied later.',
+      'Sales → Pre-authorized Debits: a CPA-005 debit file for your bank, from the customers who signed a PAD agreement.',
+      'Cash of $10,000 or more in one go (or within 24 hours) is listed on Accountant → FINTRAC Cash Reports.',
+    ],
+    links: [{ label: 'Payments received', href: '/sales/payments' }, { label: 'Pre-authorized debits', href: '/sales/pad' }],
+  },
+  {
+    id: 'bills-ca', country: 'CA', replaces: 'bills', area: 'Sales & purchases', title: 'Recording a supplier\'s bill',
+    summary: 'Enter it, or have it read from the PDF or photo, then check and save.',
+    steps: [
+      'Purchases → Bills → New. Read a bill reads the supplier, number, dates and lines from the file (it needs the AI assistant on, and uses credits); check them before saving. The file is attached to the bill.',
+      'The GST/HST on the bill is claimed as an input tax credit, and QST as an input tax refund; a PST or RST is never claimed back and stays in the cost.',
+      'GST/HST to self-assess on an imported service a supplier did not charge goes on the GST/HST return (line 405).',
+      'A bill from a non-resident has Part XIII tax held back; it is owed to the CRA by the 15th of the next month.',
+    ],
+    links: [{ label: 'Bills', href: '/purchases/bills' }, { label: 'New bill', href: '/purchases/bills/new' }],
+  },
+  {
+    id: 'pay-ca', country: 'CA', replaces: 'pay', area: 'Sales & purchases', title: 'Paying suppliers, one by one or in a batch',
+    summary: 'A payment batch makes one CPA-005 file for the week\'s bills, with a second person where a rule asks.',
+    steps: [
+      'Purchases → Payment Batches → EFT settings: the originator ID and the other numbers your bank gave you for CPA-005.',
+      'New batch: the bank account, the day, and the bills due by a date. Each vendor needs institution, transit and account numbers.',
+      'Release: with no approval rule it is released at once; with one (Approvals → Rules → Payment batches) a second person releases it.',
+      'Download the CPA-005 file and upload it to the bank. When the bank has paid, Mark paid; a transfer the bank returned leaves its bills unpaid.',
+    ],
+    links: [{ label: 'Payment batches', href: '/purchases/payment-batches' }],
+  },
+  {
+    id: 'salestax-ca', country: 'CA', replaces: 'gst', area: 'Sales tax & year end', title: 'GST/HST, QST and PST returns',
+    summary: 'The returns prepared from the books, line by line, for each period you file.',
+    steps: [
+      'Sales Tax → GST/HST Return: lines 101 to 109 from the invoices of the period and the input tax credits from the bills, expenses and expense claims.',
+      'QST Return (Quebec): the QST collected and the input tax refunds. PST Returns: British Columbia PST, Manitoba RST and Saskatchewan PST, each for its province, with BC’s commission when filed and paid on time.',
+      'File on CRA My Business Account, Revenu Québec’s My Account for businesses, or the province’s site, using the figures shown.',
+      'Lock the period once filed (Accountant → Transaction Locking), so the books and the return keep agreeing.',
+    ],
+    links: [{ label: 'GST/HST return', href: '/sales-tax' }, { label: 'QST return', href: '/sales-tax?tab=qst' }, { label: 'PST returns', href: '/sales-tax?tab=pst' }],
+  },
+  {
+    id: 'yearend-ca', country: 'CA', replaces: 'tds', area: 'Sales tax & year end', title: 'T5018, NR4, CCA and the T2',
+    summary: 'The slips and schedules the year end asks for, from the year’s own records.',
+    steps: [
+      'Tax Returns → T5018: payments to the subcontractors ticked for it, as the slips and the XML for the CRA’s Internet file transfer.',
+      'NR4: what was paid to non-residents and the Part XIII tax held back, as slips and XML.',
+      'CCA (Schedule 8): capital cost allowance by class from the asset register, with the half-year rule.',
+      'GIFI and Schedule 1: the balance sheet and income statement in GIFI codes, and net income reconciled to taxable income, for your T2 software.',
+    ],
+    links: [{ label: 'Tax returns', href: '/tax-returns' }],
+  },
+  {
+    id: 'payroll-ca', country: 'CA', replaces: 'payroll', area: 'Payroll', title: 'Running payroll',
+    summary: 'Employees and their pay, then a pay run at a time: work it out, post, pay, remit.',
+    steps: [
+      'Payroll → Employees: the province of employment, pay frequency, rate and TD1 claim amounts.',
+      'Pay Runs → New: hours and extras per person, then Work out. CPP or QPP, EI, QPIP and federal and provincial income tax come from the CRA’s formulas. Post, then Pay.',
+      'Remittances: what is owed to the CRA (and Revenu Québec in Quebec) by month, recorded when paid.',
+      'T4 and RL-1 slips at year end (T4 as XML), and a Record of Employment when someone leaves. Employer Taxes: the provinces’ health taxes and Quebec’s contributions.',
+    ],
+    links: [{ label: 'Pay runs', href: '/payroll/canada' }],
+  },
+  {
+    id: 'stock-ca', country: 'CA', replaces: 'stock', area: 'Inventory', title: 'Stock, transfers and production',
+    summary: 'Stock moves with the documents; valued at weighted average or FIFO.',
+    steps: [
+      'Inventory → Transfers between branches (in transit until received). Moving your own stock is not a sale, so no tax is charged on it.',
+      'Inventory → Production: a bill of materials turns components into finished goods at cost.',
+      'Settings → Policies: weighted average or FIFO, and whether stock may go below zero.',
+    ],
+    links: [{ label: 'Inventory', href: '/inventory/transfers' }],
+  },
+  {
+    id: 'close-ca', country: 'CA', replaces: 'close', area: 'Accounting', title: 'Closing a month and a year',
+    summary: 'Checks before a period is locked, and the year-end pack.',
+    steps: [
+      'Accountant → Period Close: the checks (unreconciled bank, drafts, input tax credits without a GST/HST number, suspense) before locking.',
+      'Transaction Locking: no entry can be dated into a locked period, so filed returns and the books keep agreeing.',
+      'Year end: close the year and download the Excel year pack for your accountant.',
+    ],
+    links: [{ label: 'Period close', href: '/accountant/period-close' }],
+  },
+  {
+    id: 'privacy-ca', country: 'CA', replaces: 'privacy', area: 'Security', title: 'Personal data and privacy',
+    summary: 'What PIPEDA asks of the books, and where it is done.',
+    steps: [
+      'Settings → Privacy: the person accountable for privacy, how long records are kept, and how soon requests are answered (at most 30 days).',
+      'Log a request from a person to see, correct or erase their data; download their data, or erase it as far as the tax laws allow. A request can be extended once, if the person is told why.',
+      'Record every breach and assess it for a real risk of significant harm; with one, report it to the Privacy Commissioner and tell the people affected. Breach records are kept 24 months.',
+    ],
+    links: [{ label: 'Privacy settings', href: '/settings' }],
+  },
 ];
+
+/** The topics for a company in this country, India's or Canada's, with those for both. */
+export function helpFor(country: string | null | undefined): HelpTopic[] {
+  const c = country === 'CA' ? 'CA' : 'IN';
+  const place = (t: HelpTopic) => HELP.findIndex((x) => x.id === (t.replaces ?? t.id));
+  return HELP.filter((t) => !t.country || t.country === c).sort((a, b) => place(a) - place(b));
+}

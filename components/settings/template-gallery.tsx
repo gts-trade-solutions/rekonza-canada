@@ -18,6 +18,7 @@ import {
 } from '@/lib/print-template';
 import { addressLines, taxRows, zohoWords, ZohoSheet, type SheetModel } from '@/components/print/zoho-sheet';
 import { foreignWords } from '@/lib/invoice-format';
+import { caRatesOn, caSplit, isProvince, provinceName } from '@/lib/tax/canada';
 
 /** What each kind is called on paper, and its number. */
 const SAMPLE_TITLE: Record<TemplateDoc, [string, string, string]> = {
@@ -54,7 +55,8 @@ const EXPORT_LINES = [
 ];
 
 /** Zoho's sample document, with the business's own name, logo, address and GSTIN at the top. */
-export function sampleModel(b: PdfTemplateSettings['business'], doc: TemplateDoc, format?: InvoiceFormat, formatTitleText?: string): SheetModel {
+export function sampleModel(b: PdfTemplateSettings['business'], doc: TemplateDoc, format?: InvoiceFormat, formatTitleText?: string, canadian = false): SheetModel {
+  if (canadian) return canadianSample(b, doc);
   const [baseTitle, numberLabel, number] = SAMPLE_TITLE[doc];
   const invoiceFormat = doc === 'invoice' ? format ?? null : null;
   const title = invoiceFormat ? formatTitleText ?? DEFAULT_FORMAT_TITLE[invoiceFormat] : baseTitle;
@@ -147,6 +149,74 @@ export function sampleModel(b: PdfTemplateSettings['business'], doc: TemplateDoc
     after: [],
     balanceRow: doc === 'invoice' || doc === 'retainer' || doc === 'bill' ? { label: 'Balance Due', paise: total } : null,
     words: zohoWords(total),
+    notes: 'Thanks for your business.',
+    terms: 'Your company\'s Terms and Conditions will be displayed here. You can add it in the Invoice Preferences page under Settings.',
+    payment: null, extra: null, irn: null, qr: null, signatory: b.signatoryName, footer: null,
+  };
+}
+
+/**
+ * The sample as a Canadian company's documents print (components/print/
+ * invoice-print.tsx): dollars, the province's GST and PST or HST, the GST/HST
+ * number, no HSN column and no amount in words.
+ */
+function canadianSample(b: PdfTemplateSettings['business'], doc: TemplateDoc): SheetModel {
+  // India's delivery challan is a Canadian company's packing slip.
+  const [baseTitle, numberLabel, number] = doc === 'challan' ? ['Packing Slip', 'Packing Slip#', 'PS-000017'] : SAMPLE_TITLE[doc];
+  const title = baseTitle.replace(/^Tax /, '');
+  const province = isProvince(b.stateCode) ? b.stateCode : 'ON';
+  const date = '2026-11-15';
+  const r = caRatesOn(province, date);
+  const ratePct = r.hst || r.gst + r.pst;
+  const sp = caSplit(province, date, ratePct);
+  const lines = SAMPLE_LINES.map((l) => {
+    const taxable = l.rate * l.qty;
+    const g = Math.round((taxable * sp.gstPct) / 100);
+    const p = Math.round((taxable * sp.pstPct) / 100);
+    const h = Math.round((taxable * sp.hstPct) / 100);
+    return {
+      name: l.name, description: l.description, hsn: null, qty: l.qty, unit: l.unit, ratePaise: l.rate, discountPct: 0,
+      taxablePaise: taxable, gstRatePct: ratePct, cgstPaise: g, sgstPaise: p, igstPaise: h, cessPaise: 0, amountPaise: taxable + g + p + h,
+    };
+  });
+  const sub = lines.reduce((s, l) => s + l.taxablePaise, 0);
+  const total = lines.reduce((s, l) => s + l.amountPaise, 0);
+  const payments = doc === 'payment-received' || doc === 'payment-made';
+  const owed = doc === 'invoice' || doc === 'retainer' || doc === 'bill';
+  return {
+    title, numberLabel, number, copyLabel: null, stamp: null, endorsement: null, headings: [],
+    currency: 'CAD', taxIdLabel: 'GST/HST No.',
+    seller: {
+      name: b.name, logoUrl: b.logoUrl,
+      lines: addressLines(b.address, b.city, b.pincode, b.stateCode),
+      gstin: b.gstin, extra: [b.phone, b.email].filter(Boolean).length ? [[b.phone, b.email].filter(Boolean).join(' · ')] : [],
+    },
+    billTo: {
+      label: doc === 'bill' || doc === 'vendor-credit' || doc === 'purchase-order' || doc === 'payment-made' ? 'Vendor Address' : 'Bill To',
+      name: 'Lakeshore Garage Ltd.', lines: ['88 Queen Street East', `Toronto ${province === 'ON' ? 'ON' : 'Ontario'} M5C 1S6`], gstin: '845671239RT0001',
+    },
+    shipTo: null,
+    facts: payments
+      ? [{ label: 'Payment Date', value: '15 Nov 2026' }, { label: 'Payment Mode', value: 'EFT' }]
+      : [
+          { label: `${baseTitle.replace(/^Tax /, '')} Date`, value: '15 Nov 2026' },
+          { label: 'Terms', value: 'Net 30' },
+          { label: 'Due Date', value: '15 Dec 2026' },
+          { label: 'P.O.#', value: '321014' },
+          { label: 'Place Of Supply', value: provinceName(province) },
+        ],
+    balance: owed ? { label: 'Balance Due', paise: total } : null,
+    date: '15 Nov 2026',
+    taxColumns: 'none',
+    stateTax: '',
+    lines: payments ? [] : lines,
+    subTotalPaise: payments ? null : sub,
+    totals: payments ? [] : taxRows(lines, false, false, '', { province, date }),
+    totalLabel: payments ? 'Amount Received' : 'Total',
+    totalPaise: total,
+    after: [],
+    balanceRow: owed ? { label: 'Balance Due', paise: total } : null,
+    words: null,
     notes: 'Thanks for your business.',
     terms: 'Your company\'s Terms and Conditions will be displayed here. You can add it in the Invoice Preferences page under Settings.',
     payment: null, extra: null, irn: null, qr: null, signatory: b.signatoryName, footer: null,

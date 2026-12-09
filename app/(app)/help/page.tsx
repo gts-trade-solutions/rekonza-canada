@@ -9,17 +9,21 @@ import { ArrowRight, Search } from 'lucide-react';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { PageHeader } from '@/components/shared/page-header';
-import { HELP } from '@/lib/help';
+import { helpFor } from '@/lib/help';
+import { useAppStore } from '@/lib/store';
 import { cn } from '@/lib/utils';
 
 export default function HelpPage() {
+  // India's topics or Canada's, with those for both (lib/help.ts).
+  const country = useAppStore((s) => s.org?.country);
+  const topics = useMemo(() => helpFor(country), [country]);
   const [query, setQuery] = useState('');
-  const [openId, setOpenId] = useState(HELP[0].id);
+  const [openId, setOpenId] = useState(topics[0].id);
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return HELP;
-    return HELP.filter((t) => [t.title, t.summary, t.area, ...t.steps].join(' ').toLowerCase().includes(q));
-  }, [query]);
+    if (!q) return topics;
+    return topics.filter((t) => [t.title, t.summary, t.area, ...t.steps].join(' ').toLowerCase().includes(q));
+  }, [query, topics]);
   const topic = shown.find((t) => t.id === openId) ?? shown[0];
   const areas = [...new Set(shown.map((t) => t.area))];
 

@@ -415,7 +415,7 @@ export async function businessRatios(ex: Executor, orgId: number, w: Window): Pr
   return [
     {
       key: 'gross_margin', label: 'Gross margin', value: grossPct, unit: 'pct',
-      explain: 'What is left of each rupee of sales after the direct cost of what was sold.',
+      explain: 'The share of sales left after the direct cost of what was sold.',
       good: grossPct >= 20,
     },
     {

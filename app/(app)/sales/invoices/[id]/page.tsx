@@ -48,6 +48,7 @@ import { ribbonFor } from '@/components/print/zoho-sheet';
 import { refreshSplitList } from '@/components/shared/record-split';
 import { TemplatePreview } from '@/components/settings/template-gallery';
 import { DEFAULT_TEMPLATE, INVOICE_FORMAT_LABEL, layoutForInvoice, templateInfo, templatesOf, type TemplateKey } from '@/lib/print-template';
+import { companyModeLabel } from '@/lib/use-payment-modes';
 
 /** A draft paid is marked as sent first (Zoho's "Invoice status will be changed to 'Sent'"); this browser can skip the warning. */
 const SKIP_PAY_WARNING = 'rekonza-skip-draft-payment-warning';
@@ -329,7 +330,7 @@ export default function InvoiceDetailPage() {
                           <div className="min-w-0 flex-1">
                             <p className="font-medium">{p.number}</p>
                             <p className="text-xs text-muted-foreground">
-                              {d(p.date)} · <span className="uppercase">{p.mode}</span>
+                              {d(p.date)} · <span>{companyModeLabel(p.mode)}</span>
                             </p>
                           </div>
                           <Money value={p.amountPaise} className="font-medium" />
@@ -471,7 +472,7 @@ function PaymentsReceived({ inv }: { inv: InvoiceDetail }) {
             <div key={p.id} className="flex items-center gap-4 px-5 py-2.5">
               <span className="w-28 text-muted-foreground">{d(p.date)}</span>
               <Link href={`/sales/payments/${p.id}`} className="text-link hover:underline">{p.number}</Link>
-              <span className="uppercase text-muted-foreground">{p.mode}</span>
+              <span className="text-muted-foreground">{companyModeLabel(p.mode)}</span>
               <Money value={p.amountPaise} className="ml-auto font-medium" />
             </div>
           ))}

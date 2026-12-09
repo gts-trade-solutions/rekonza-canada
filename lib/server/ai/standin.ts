@@ -20,6 +20,9 @@ import 'server-only';
 
 import { estimateTokens } from './pricing';
 import { fyStartOf, istDate, monthEnd, previousMonth } from './time';
+
+/** A formatted amount that is nothing, in any company's currency: ₹0.00, $0.00. */
+const zeroMoney = (v: unknown) => typeof v === 'string' && /^[^0-9-]*0(\.0+)?$/.test(v.trim());
 import {
   ProviderError,
   type AiProvider, type CallUsage, type ChatMessage, type ChatRequest, type ChatResult, type ToolCall,
@@ -127,19 +130,23 @@ export interface Period {
   month?: string;
 }
 
-/** The financial-year quarter a date falls in: its first day. */
-function quarterStart(date: string): string {
+/** The fiscal-year quarter a date falls in: its first day. Quarters count from the month the year starts. */
+function quarterStart(date: string, startMonth = 4): string {
   const y = Number(date.slice(0, 4));
   const m = Number(date.slice(5, 7));
-  const qm = m >= 4 ? 4 + Math.floor((m - 4) / 3) * 3 : 1;
-  return `${y}-${pad(qm)}-01`;
+  const qm = ((startMonth - 1 + Math.floor(((m - startMonth + 12) % 12) / 3) * 3) % 12) + 1;
+  return `${qm > m ? y - 1 : y}-${pad(qm)}-01`;
 }
 
+/** The fiscal year that starts in a year, in a month. */
+const fyRangeOf = (start: number, startMonth: number): { from: string; to: string } =>
+  ({ from: `${start}-${pad(startMonth)}-01`, to: shift(`${start + 1}-${pad(startMonth)}-01`, -1) });
+
 /**
- * The period a question asks about, relative to today in India. Null when it
- * names none, which every lookup reads as the financial year to date.
+ * The period a question asks about, relative to today by the company's clock.
+ * Null when it names none, which every lookup reads as the fiscal year to date.
  */
-export function extractPeriod(question: string, today: string): Period | null {
+export function extractPeriod(question: string, today: string, fyStartMonth = 4): Period | null {
   const q = question.toLowerCase();
   const clampTo = (to: string) => (to > today ? today : to);
   if (/\btoday\b/.test(q) && !/\b(?:balance|position|cash|owe|stock)\b/.test(q)) return { from: today, to: today };
@@ -151,19 +158,24 @@ export function extractPeriod(question: string, today: string): Period | null {
     const m = previousMonth(today);
     return { from: `${m}-01`, to: monthEnd(m), month: m };
   }
-  if (/\b(?:this|current)\s+quarter\b|\bqtd\b/.test(q)) return { from: quarterStart(today), to: today };
+  if (/\b(?:this|current)\s+quarter\b|\bqtd\b/.test(q)) return { from: quarterStart(today, fyStartMonth), to: today };
   if (/\b(?:last|previous)\s+quarter\b/.test(q)) {
-    const prevEnd = shift(quarterStart(today), -1);
-    return { from: quarterStart(prevEnd), to: prevEnd };
+    const prevEnd = shift(quarterStart(today, fyStartMonth), -1);
+    return { from: quarterStart(prevEnd, fyStartMonth), to: prevEnd };
   }
   const fy = q.match(/\bfy\s*'?(\d{4})\s*[-–/]\s*'?(\d{2,4})\b/) ?? q.match(/\b(?:financial|fiscal)\s+year\s+(\d{4})\s*[-–/]\s*(\d{2,4})\b/);
   if (fy) {
-    const start = Number(fy[1]);
-    return { from: `${start}-04-01`, to: clampTo(`${start + 1}-03-31`) };
+    const r = fyRangeOf(Number(fy[1]), fyStartMonth);
+    return { from: r.from, to: clampTo(r.to) };
+  }
+  // A year that is the calendar year is named by one number: "FY 2026", "fiscal 2026".
+  const fyOne = fyStartMonth === 1 ? q.match(/\b(?:fy|fiscal(?:\s+year)?|financial\s+year)\s*'?(\d{4})\b/) : null;
+  if (fyOne) {
+    const r = fyRangeOf(Number(fyOne[1]), 1);
+    return { from: r.from, to: clampTo(r.to) };
   }
   if (/\b(?:last|previous|past)\s+(?:financial\s+|fiscal\s+)?year\b|\b(?:last|previous)\s+fy\b/.test(q)) {
-    const start = Number(fyStartOf(today).slice(0, 4)) - 1;
-    return { from: `${start}-04-01`, to: `${start + 1}-03-31` };
+    return fyRangeOf(Number(fyStartOf(today, fyStartMonth).slice(0, 4)) - 1, fyStartMonth);
   }
   // "in September", "for Aug 2026", "September's sales" — whole words only,
   // or "Marina" would be March and "margin" too.
@@ -178,11 +190,25 @@ export function extractPeriod(question: string, today: string): Period | null {
   return null;
 }
 
+const systemText = (messages: ChatMessage[]): string => {
+  const system = messages.find((m) => m.role === 'system');
+  return typeof system?.content === 'string' ? system.content : '';
+};
+
 /** "Today is 31 Oct 2026 (2026-10-31), in India." — the prompt says what today is. */
 export function todayFromMessages(messages: ChatMessage[]): string {
-  const system = messages.find((m) => m.role === 'system');
-  const iso = typeof system?.content === 'string' ? system.content.match(/\((\d{4}-\d{2}-\d{2})\)/)?.[1] : undefined;
-  return iso ?? istDate();
+  return systemText(messages).match(/\((\d{4}-\d{2}-\d{2})\)/)?.[1] ?? istDate();
+}
+
+/** "…the current one is FY 2026, which began 1 Jan 2026 (2026-01-01)." — the month the company's year starts. */
+export function fyStartMonthFromMessages(messages: ChatMessage[]): number {
+  const m = systemText(messages).match(/which began [^(]*\(\d{4}-(\d{2})-\d{2}\)/)?.[1];
+  return m ? Number(m) : 4;
+}
+
+/** Where the company is, as the prompt says it. */
+export function countryFromMessages(messages: ChatMessage[]): 'IN' | 'CA' {
+  return /clock in Canada|Money is Canadian dollars/.test(systemText(messages)) ? 'CA' : 'IN';
 }
 
 /** A greeting with nothing else in it. */
@@ -204,19 +230,20 @@ const OVERVIEW_WORDS = /\bhow\s+(?:are|is)\s+(?:we|things|the\s+business|busines
  * Empty when the question needs reports this role was not given — the caller
  * says so, rather than answering a different question the role can see.
  */
-export function planTools(question: string, offered: Set<string>, today: string = istDate()): Planned[] {
+export function planTools(question: string, offered: Set<string>, today: string = istDate(), fyStartMonth = 4): Planned[] {
   const q = question.toLowerCase();
   const out: Planned[] = [];
   const add = (name: string, args: Record<string, unknown> = {}) => {
     if (!out.some((p) => p.name === name)) out.push({ name, args: Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined && v !== null)) });
   };
 
-  const period = extractPeriod(question, today);
+  const period = extractPeriod(question, today, fyStartMonth);
   const range = period ? { from: period.from, to: period.to } : {};
   const party = extractParty(question);
   const account = extractAccount(question);
   // "Cash" is a payment mode only when said as one: "paid in cash", "by cash".
-  const mode = q.match(/\b(upi|neft|rtgs|imps|cheques?|card|netbanking)\b/)?.[1]?.replace(/s$/, '')
+  const mode = q.match(/\b(upi|neft|rtgs|imps|cheques?|card|netbanking|eft|wire)\b/)?.[1]?.replace(/s$/, '')
+    ?? (/\be-?transfers?\b|\binterac\b/.test(q) ? 'etransfer' : undefined)
     ?? (/\b(?:in|by|via|through)\s+cash\b|\bcash\s+(?:payments?|receipts?|sales)\b/.test(q) ? 'cash' : undefined);
   const salesWord = /\bsales\b(?!\s*(?:orders?|receipts?|tax|reminders?))|\brevenue\b|\bturnover\b|\bsold\b|\bsell(?:ing)?\b/.test(q);
   const invoicesWord = /\binvoices?\b/.test(q) && !/e-?invoic|\birn\b/.test(q);
@@ -232,7 +259,7 @@ export function planTools(question: string, offered: Set<string>, today: string 
     || /\b(?:pending|outstanding)\s+(?:from|to)\b|\bdues\b|\bto\s+be\s+(?:received|collected|paid)\b/.test(q)
     || /\bwho\s+(?:has|have)\s+(?:not|n't)\s+(?:yet\s+)?paid\b|\btotal\s+(?:pending|outstanding|dues?)\b|\b(?:money|amount)\s+(?:is\s+|still\s+)?pending\b/.test(q)
     || /\bpayments?\s+(?:do|should|must)\s+(?:we|i)\s+(?:have\s+to\s+|need\s+to\s+)?(?:make|pay|receive|collect)\b|\bpayments?\s+(?:we|i)\s+(?:have|need)\s+to\s+(?:make|pay|receive|collect)\b/.test(q))
-    && !/\breturns?\b|\bgst\b|\btds\b|\btax\b/.test(q);
+    && !/\breturns?\b|\bgst\b|\bhst\b|\bqst\b|\bpst\b|\btds\b|\btax\b|\bremit/.test(q);
   if (pendingWords) {
     const side = /\bcustomers?\b|\breceiv|\bcollect|\bdebtors?\b|\bwho\s+(?:has|have)\s+(?:not|n't)\s+(?:yet\s+)?paid\b|\b(?:pending|outstanding|due|payments?)\s+from\b/.test(q) ? 'receive'
       : /\bsuppliers?\b|\bvendors?\b|\bcreditors?\b|\bto\s+be\s+paid\b|\b(?:make|pay)\b|\b(?:pending|outstanding|due|payments?)\s+to\b/.test(q) ? 'pay'
@@ -252,8 +279,8 @@ export function planTools(question: string, offered: Set<string>, today: string 
 
   // Customers and suppliers by name.
   // "GST payable" and "TDS payable" are tax owed to the government, not to suppliers.
-  const taxWords = /\b(?:gst|igst|cgst|sgst|tds|tcs|tax)\b/.test(q);
-  const paysWords = /\bwe\s+owe\b|\bcreditors?\b|\bowed\s+to\b|\bdue\s+to\s+(?:suppliers|vendors)\b|\bwants?\s+from\s+us\b|\b(?:asking|claims?|claiming)\s+(?:from|of)\s+us\b|\bdues?\s+(?:to|of)\b/.test(q)
+  const taxWords = /\b(?:gst|igst|cgst|sgst|hst|qst|pst|tds|tcs|tax|cra|remittances?)\b/.test(q);
+  const paysWords = (/\bwe\s+owe\b/.test(q) && !taxWords) || /\bcreditors?\b|\bowed\s+to\b|\bdue\s+to\s+(?:suppliers|vendors)\b|\bwants?\s+from\s+us\b|\b(?:asking|claims?|claiming)\s+(?:from|of)\s+us\b|\bdues?\s+(?:to|of)\b/.test(q)
     || (/\bpayables?\b/.test(q) && !taxWords)
     || (/\b(?:have|need)\s+to\s+pay\b/.test(q) && !taxWords);
   if (/\bstatement\b/.test(q) && !/bank\s+statement|statement\s+of\s+(?:profit|cash)|cash\s*flow\s+statement|financial\s+statements?/.test(q) && party) {
@@ -263,7 +290,7 @@ export function planTools(question: string, offered: Set<string>, today: string 
     add('get_payables', { vendor: paysWords ? party ?? undefined : undefined });
   }
   if (/overdue|receivables?|owe\s+us|owes\s+us|debtors?|who\s+owes|outstanding\s+(?:from|amount)|due\s+from|(?:does|do|did)\s+.+\s+owe\b/.test(q)
-    && !paysWords && !pendingWords && !invoicesWord && !billsWord && !/\bsuppliers?\b|\bvendors?\b|\bmsme\b/.test(q) && !chaseWords) {
+    && !paysWords && !pendingWords && !taxWords && !invoicesWord && !billsWord && !/\bsuppliers?\b|\bvendors?\b|\bmsme\b/.test(q) && !chaseWords) {
     add('get_receivables', { customer: party ?? undefined });
   }
   if (chaseWords) add('get_collections', { customer: party ?? undefined });
@@ -274,6 +301,11 @@ export function planTools(question: string, offered: Set<string>, today: string 
   }
   if (/\bprofit|\bloss\b|p&l|p & l|earning|making money|net income|bottom line/.test(q)) add('get_profit_and_loss', range);
   if (/\bgst\b|gstr|input (?:tax )?credit|\bitc\b|tax (?:liability|payable)/.test(q) && !/\bgstin\b/.test(q)) add('get_gst_summary', { month: period?.month });
+  // A Canadian company's GST/HST return: a whole reporting period, or the one a to-date period falls in.
+  if (/\bgst\b|\bhst\b|\bqst\b|\bpst\b|sales\s+tax|input (?:tax )?credits?|\bitcs?\b|tax (?:liability|payable|owing|owed)/.test(q)
+    && !/\bgstin\b|business\s+number|due\s+dates?|deadlines?|\bwhen\b/.test(q)) {
+    add('get_sales_tax_return', period ? (period.to === today ? { from: period.from } : { from: period.from, to: period.to }) : {});
+  }
   if (/top\s+customers?|best\s+customers?|biggest\s+customers?|sales\s+by|best[- ]selling|top[- ]selling|top\s+(?:items|products)|most\s+sold/.test(q) || salesWord) {
     const group = /item|product|selling|sold|goods/.test(q) ? 'item'
       : /salesperson|sales\s*person|sales\s+rep|executive/.test(q) ? 'salesperson'
@@ -303,14 +335,16 @@ export function planTools(question: string, offered: Set<string>, today: string 
     add('search_payments', { direction, party: party ?? undefined, mode, ...range });
   }
   if (/\btds\b|\b194[a-z]{0,2}\b|withholding|\b26q\b|\b24q\b|\b27q\b|\btan\b/.test(q)) add('get_tds_summary');
-  if (/due\s+dates?|deadlines?|compliance|\bfil(?:e|ed|ing)\b|what(?:'s|\s+is|\s+are)\s+due(?!\s+from)|\breturns?\b[^?]*\b(?:due|pending|overdue|filed)\b|\b(?:due|pending|overdue)\b[^?]*\breturns?\b|\broc\b|\baoc-?4\b|\bmgt-?7\b|advance\s+tax|\bitr\b|income[- ]tax\s+return|msme-?1/.test(q)) {
-    add('get_compliance_calendar');
-  }
+  const dueWords = /due\s+dates?|deadlines?|compliance|\bfil(?:e|ed|ing)\b|what(?:'s|\s+is|\s+are)\s+due(?!\s+from)|\breturns?\b[^?]*\b(?:due|pending|overdue|filed)\b|\b(?:due|pending|overdue)\b[^?]*\breturns?\b|\broc\b|\baoc-?4\b|\bmgt-?7\b|advance\s+tax|\bitr\b|income[- ]tax\s+return|msme-?1/.test(q);
+  if (dueWords) add('get_compliance_calendar');
+  // Canada's: what is owed the CRA and Revenu Québec, and when.
+  if (dueWords || /\bcra\b|revenu\s+qu[eé]bec|\bt4s?\b|\bt2\b|\bt5018\b|\bnr4\b|\brl-?1\b|\bwhen\b[^?]*\b(?:gst|hst|qst|remit)/.test(q)) add('get_tax_deadlines');
   if (/reconcil|unmatched|bank\s+statement|\bbrs\b|uncleared/.test(q)) add('get_bank_reconciliation');
   if (/\bprojects?\b|timesheets?|hours\s+(?:logged|billed|worked)|unbilled\s+(?:time|hours)|billable\s+hours/.test(q)) {
     add('get_projects', { project: extractProject(question) ?? undefined, status: /completed|finished|closed/.test(q) ? 'completed' : /\ball\b|every/.test(q) ? 'all' : undefined });
   }
   if (/payroll|salar(?:y|ies)|\bwages\b|\bpf\b|\bepf\b|\besi\b|\bctc\b|cost\s+to\s+company|professional\s+tax|payslips?|employees?\s+(?:cost|pay)/.test(q)) add('get_payroll_summary');
+  if (/payroll|salar(?:y|ies)|\bwages\b|pay\s*runs?|pay\s*stubs?|\bcpp\b|\bqpp\b|\bei\b|\bqpip\b|source\s+deductions?|\bremittances?\b|employees?\s+(?:cost|pay)/.test(q)) add('get_canadian_payroll');
   if (/fixed\s+assets?|asset\s+register|depreciation|\bwdv\b|written\s+down|capital\s+goods/.test(q)) add('get_fixed_assets');
   if (/\bbudget/.test(q)) add('get_budget_vs_actual');
   if (/\bquotes?\b|quotations?|estimates?|sales\s+orders?|purchase\s+orders?|\bpos?\b|pending\s+orders?|open\s+orders?|order\s+book|backlog|pipeline/.test(q)) {
@@ -411,7 +445,7 @@ function describe(name: string, d: any): string {
         const docs = kind === 'receive' ? x.invoices : x.bills;
         const first = docs?.find((i: any) => i.days_overdue);
         const oldest = first ? ` The oldest is ${kind === 'receive' ? first.invoice : first.bill} (${kind === 'receive' ? first.customer : first.supplier}), ${plural(first.days_overdue, 'day')} overdue.` : '';
-        const soon = x.due_next_7_days && x.due_next_7_days !== '₹0.00' ? ` ${x.due_next_7_days} falls due in the next 7 days.` : '';
+        const soon = x.due_next_7_days && !zeroMoney(x.due_next_7_days) ? ` ${x.due_next_7_days} falls due in the next 7 days.` : '';
         const msme = kind === 'pay' && x.msme_bills ? ` ${plural(x.msme_bills, 'is an MSME bill', 'are MSME bills')} (45-day rule).` : '';
         // Balances on the ledger but on no invoice or bill, so the figures tie to the ageing report.
         const partyKey = kind === 'receive' ? 'customer' : 'supplier';
@@ -462,7 +496,7 @@ function describe(name: string, d: any): string {
         `From ${d.period.from} to ${d.period.to}, income was **${d.income}**; after the cost of goods sold (${d.cost_of_goods_sold}) the gross profit was ${d.gross_profit}, and the net ${d.result} was **${net}**` +
         (typeof d.net_margin === 'string' && d.net_margin.endsWith('%') ? `, a net margin of ${d.net_margin}.` : '.') +
         // Books that began this year have nothing before it to compare with.
-        (before && before.income !== '₹0.00' ? ` In the ${before.from} to ${before.to} period before it, net profit was ${before.net_profit} on income of ${before.income}.` : '')
+        (before && !zeroMoney(before.income) ? ` In the ${before.from} to ${before.to} period before it, net profit was ${before.net_profit} on income of ${before.income}.` : '')
       );
     }
     case 'get_gst_summary':
@@ -544,6 +578,27 @@ function describe(name: string, d: any): string {
           : '') +
         (d.by_section?.length ? ` By section: ${d.by_section.map((s: any) => `${s.section} ${s.tds}`).join(', ')}.` : '') +
         (d.problems_before_filing?.length ? ` Before filing: ${d.problems_before_filing[0]}` : '');
+    case 'get_sales_tax_return': {
+      const g = d.gst_hst ?? {};
+      const owing = g.balance_owing_line_115;
+      return `For ${d.period.from} to ${d.period.to}, GST/HST collected is **${g.total_gst_hst_line_105}** and input tax credits are ${g.input_tax_credits_line_108}, so ${owing ? `the balance owing is **${owing}**` : `the refund claimed is **${g.refund_claimed_line_114}**`}. The return is due by ${d.due_date}.` +
+        (d.qst ? ` Net QST for Revenu Québec is ${d.qst.net_qst_line_209}.` : '') +
+        (d.pst?.length ? ` PST to remit: ${d.pst.map((x: any) => `${x.province} ${x.to_remit}`).join(', ')}.` : '') +
+        (d.agrees_with_ledger === false ? ' The return does not agree with the ledger; the report below shows where.' : '');
+    }
+    case 'get_canadian_payroll':
+      if (!d.runs?.length) return d.note ?? 'No pay run has been made yet.';
+      return `The ${d.latest_run.pay_date} pay run (${d.latest_run.status}) paid ${plural(d.latest_run.employees, 'employee')}: gross **${d.latest_run.gross}**, net **${d.latest_run.net_pay}**, with ${d.latest_run.withheld_from_pay.total} withheld for CPP, EI and income tax and ${d.latest_run.employer_contributions} of employer contributions. The cost to the employer was ${d.latest_run.cost_to_employer}.` +
+        (d.overdue_remittances ? ` **${plural(d.overdue_remittances, 'remittance is', 'remittances are')} overdue**; ${d.still_to_remit} is still to remit.` : ` Still to remit: ${d.still_to_remit}.`);
+    case 'get_tax_deadlines': {
+      const items = d.items ?? [];
+      const overdue = items.filter((i: any) => i.status === 'overdue');
+      const next = items.filter((i: any) => i.status === 'due soon' || i.status === 'upcoming').slice(0, 4);
+      const unmarked = items.filter((i: any) => /not marked filed/.test(i.status ?? ''));
+      return (overdue.length ? `**${plural(overdue.length, 'remittance is', 'remittances are')} overdue**: ${listOf(overdue.map((i: any) => `${i.what} for ${i.for} (due ${i.due}${i.amount ? `, ${i.amount}` : ''})`), 4)}. ` : 'Nothing is overdue. ') +
+        (unmarked.length ? `${listOf(unmarked.map((i: any) => `${i.what} for ${i.for} (due ${i.due})`), 3)} ${unmarked.length === 1 ? 'is' : 'are'} past due and not marked filed: if it went in, mark it filed on Tax deadlines. ` : '') +
+        (next.length ? `Coming up: ${listOf(next.map((i: any) => `${i.what} for ${i.for} by ${i.due}`), 4)}.` : 'Nothing falls due in the next two months.');
+    }
     case 'get_compliance_calendar': {
       const items = d.items ?? [];
       const overdue = items.filter((i: any) => i.status === 'overdue');
@@ -621,7 +676,22 @@ const FOLLOWUPS: Record<string, string[]> = {
   search_invoices: ['Who should we chase for payment today?', 'Which customers owe us the most?'],
   search_bills: ['Which MSME bills must we pay this week?', 'What is our cash position today?'],
   list_accounts: ['What is the closing balance of our main bank account?', 'Does the trial balance tally?'],
+  get_sales_tax_return: ['What is due to the CRA this month?', 'What are our biggest expenses this year?'],
+  get_canadian_payroll: ['What is due to the CRA this month?', 'What are our biggest expenses?'],
+  get_tax_deadlines: ['How much GST/HST do we owe?', 'What did the last pay run cost?'],
 };
+
+/** A Canadian company's follow-ups: its own words, and none about India's MSME rule or TDS. */
+const CA_FOLLOWUP: Record<string, string | null> = {
+  'Which MSME bills must we pay this week?': 'Which bills must we pay this week?',
+  'What returns are due this month?': 'What is due to the CRA this month?',
+  'How much GST do we pay this month?': 'How much GST/HST do we owe?',
+  'How much TDS is still to deposit?': null,
+  'How much TDS do we have to deposit?': null,
+  'Which bills had TDS deducted?': null,
+};
+const followupsFor = (name: string, country: 'IN' | 'CA'): string[] =>
+  (FOLLOWUPS[name] ?? []).map((q) => (country === 'CA' && q in CA_FOLLOWUP ? CA_FOLLOWUP[q] : q)).filter((q): q is string => !!q);
 
 /** What this role can ask about, in words, from the tools it was given. */
 const AREAS: [tool: string, words: string, example: string][] = [
@@ -645,6 +715,10 @@ const AREAS: [tool: string, words: string, example: string][] = [
   ['get_projects', 'projects', 'Which projects have unbilled hours?'],
   ['get_payroll_summary', 'payroll', 'What did last month\'s payroll cost?'],
   ['get_fixed_assets', 'fixed assets', 'What is the book value of our fixed assets?'],
+  // A Canadian company's.
+  ['get_sales_tax_return', 'GST/HST', 'How much GST/HST do we owe for last quarter?'],
+  ['get_tax_deadlines', 'what is due to the CRA', 'What is due to the CRA this month?'],
+  ['get_canadian_payroll', 'payroll and remittances', 'What did the last pay run cost?'],
 ];
 
 function capabilities(offered: Set<string>): { text: string; examples: string[] } {
@@ -677,7 +751,7 @@ function summaryOnly(text: string): string {
 
 const STANDIN_NOTE = '_Answered by the built-in stand-in: the figures are the reports\' own, but it does not reason about them. Connect an OpenAI key for full answers._';
 
-function writeUp(question: string, results: { name: string; data: any }[], offered: Set<string>): string {
+function writeUp(question: string, results: { name: string; data: any }[], offered: Set<string>, country: 'IN' | 'CA' = 'IN'): string {
   const body = results.map((r) => summaryOnly(describe(r.name, r.data))).join('\n\n');
   // A question the stand-in could not place was answered with what needs
   // attention; it says so, and what it can be asked instead.
@@ -694,7 +768,7 @@ function writeUp(question: string, results: { name: string; data: any }[], offer
   else if (onlyAttention && !ATTENTION_WORDS.test(question)) {
     lead = `I could not match that question to a report, so here is what needs attention instead. ${capabilities(offered).text}\n\n`;
   }
-  const questions = [...new Set(results.flatMap((r) => FOLLOWUPS[r.name] ?? []))].slice(0, 3);
+  const questions = [...new Set(results.flatMap((r) => followupsFor(r.name, country)))].slice(0, 3);
   return `${lead}${body}\n\n${STANDIN_NOTE}${followupBlock(questions)}`;
 }
 
@@ -727,7 +801,7 @@ export class StandinProvider implements AiProvider {
 
     // First round: decide what to look up.
     if (!toolResults.length && req.tools?.length && req.toolChoice !== 'none') {
-      const planned = planTools(question, offered, todayFromMessages(req.messages));
+      const planned = planTools(question, offered, todayFromMessages(req.messages), fyStartMonthFromMessages(req.messages));
       if (planned.length) {
         const calls: ToolCall[] = planned.map((p, i) => ({ id: `standin_${i + 1}`, name: p.name, arguments: JSON.stringify(p.args) }));
         return {
@@ -757,7 +831,7 @@ export class StandinProvider implements AiProvider {
       }
       return { name: m.name, data };
     });
-    return this.say(writeUp(question, results, offered), inputTokens, req);
+    return this.say(writeUp(question, results, offered, countryFromMessages(req.messages)), inputTokens, req);
   }
 
   /** Stream a finished answer a few words at a time, the way a model would. */

@@ -27,19 +27,20 @@ import { useApi } from '@/lib/api/use-api';
 import { usePermission } from '@/lib/store/hooks';
 import { downloadWorkbook, downloadZip } from '@/lib/xlsx';
 import { cn } from '@/lib/utils';
+import { useCanadian } from '@/lib/tax/use-ca-rates';
+import { fyOf, fyRange } from '@/lib/date-range';
+import { today } from '@/lib/selectors';
 
 interface ModuleInfo { key: string; label: string; dated: boolean; importKind: string | null }
 type Format = 'csv' | 'txt' | 'dsv' | 'xlsx' | 'json';
 type Period = 'all' | 'this_fy' | 'last_fy' | 'custom';
 
-const fyStart = () => {
-  const d = new Date();
-  return d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1;
-};
+// The company's fiscal year (lib/date-range.ts): April to March in India, usually the calendar year in Canada.
+const fyStart = () => fyOf(today());
 const rangeFor = (p: Period, from: string, to: string): { from?: string; to?: string } => {
   const y = fyStart();
-  if (p === 'this_fy') return { from: `${y}-04-01`, to: `${y + 1}-03-31` };
-  if (p === 'last_fy') return { from: `${y - 1}-04-01`, to: `${y}-03-31` };
+  if (p === 'this_fy') return fyRange(y);
+  if (p === 'last_fy') return fyRange(y - 1);
   if (p === 'custom') return { from, to };
   return {};
 };
@@ -52,6 +53,7 @@ const grid = (rows: Row[]): (string | number)[][] => {
 };
 
 export default function ExportPage() {
+  const canadian = useCanadian();
   const state = useApi<{ modules: ModuleInfo[] }>(() => api.get('/api/export'), []);
   const canBackup = usePermission('settings', 'view');
   const [module, setModule] = useState('contacts');
@@ -62,8 +64,8 @@ export default function ExportPage() {
   }, []);
   const [format, setFormat] = useState<Format>('csv');
   const [period, setPeriod] = useState<Period>('all');
-  const [from, setFrom] = useState(`${fyStart()}-04-01`);
-  const [to, setTo] = useState(new Date().toISOString().slice(0, 10));
+  const [from, setFrom] = useState(fyRange(fyStart()).from);
+  const [to, setTo] = useState(today());
   const [busy, setBusy] = useState<false | 'module' | 'backup' | 'zip'>(false);
   // The separator for "Delimited text": a pipe unless another is chosen.
   const [sep, setSep] = useState('|');
@@ -243,8 +245,10 @@ export default function ExportPage() {
                 )}
 
                 <p className="text-xs text-muted-foreground">
-                  GST returns have their own files: GSTR-1 and IFF JSON on their pages, the GSTR-3B return file on the GSTR-3B page,
-                  GSTR-2B and 2A JSON imported on ITC Reconciliation, and an invoice&apos;s e-invoice JSON on the invoice.
+                  {canadian
+                    ? <>Returns and slips have their own files: the GST/HST, QST and PST figures on Sales Tax, T5018 and NR4 XML on Tax Returns, and T4 XML and ROE Web files on Payroll.</>
+                    : <>GST returns have their own files: GSTR-1 and IFF JSON on their pages, the GSTR-3B return file on the GSTR-3B page,
+                  GSTR-2B and 2A JSON imported on ITC Reconciliation, and an invoice&apos;s e-invoice JSON on the invoice.</>}
                   To bring data in, use <Link href="/settings/import" className="text-primary hover:underline">Import</Link>.
                 </p>
               </div>

@@ -30,8 +30,9 @@ import { assertOwned, ownedBy } from '../own-records';
 import { assertOwnedRow } from '../own-rows';
 import { homeCurrency, taxProfile } from './tax-profile';
 
-export type PaymentMode =
-  | 'cash' | 'cheque' | 'neft' | 'rtgs' | 'imps' | 'upi' | 'card' | 'netbanking' | 'other';
+// India's NEFT, RTGS, IMPS and UPI, and Canada's EFT, wire and Interac e-Transfer (migration 174).
+import { modeLabel, type PaymentMode } from '../../payment-modes';
+export type { PaymentMode };
 
 export type AllocationTarget = 'invoice' | 'bill' | 'credit_note' | 'vendor_credit' | 'retainer' | 'opening';
 
@@ -732,7 +733,7 @@ export async function refundPayment(
   const party = { accountId: requireAccount(acc, received ? CODE.AR : CODE.AP), contactId: p.contact_id };
   const entry = await postEntry(trx, {
     orgId, branchId: p.branch_id, date: input.date, userId, module: received ? 'sales' : 'purchases',
-    memo: `Refund from ${p.number}${input.mode ? ` by ${input.mode}` : ''}${input.reference ? ` — ${input.reference}` : ''}`,
+    memo: `Refund from ${p.number}${input.mode ? ` by ${modeLabel(input.mode)}` : ''}${input.reference ? ` — ${input.reference}` : ''}`,
     sourceType: 'payment_refund', sourceId: p.id,
     lines: received
       ? [{ ...party, debit: amount, description: `Refund from ${p.number}` }, { accountId: bank.ledger_account_id, credit: amount }]

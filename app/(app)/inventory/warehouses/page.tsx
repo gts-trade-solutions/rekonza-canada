@@ -33,10 +33,12 @@ import { api, inventory, type StockResponse, type WarehouseRow } from '@/lib/api
 import { useApi, useApiAction } from '@/lib/api/use-api';
 import { useAppStore } from '@/lib/store';
 import { useCanSeeCosts, usePermission } from '@/lib/store/hooks';
+import { useCanadian } from '@/lib/tax/use-ca-rates';
 
 const BLANK = { name: '', code: '', address: '', branchId: '' };
 
 export default function WarehousesPage() {
+  const canadian = useCanadian();
   const canCreate = usePermission('inventory', 'create');
   const canEdit = usePermission('inventory', 'edit');
   const [editing, setEditing] = useState<WarehouseRow | null>(null);
@@ -239,9 +241,11 @@ export default function WarehousesPage() {
       <Card className="flex items-start gap-3 p-4">
         <Building className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
         <p className="text-xs leading-relaxed text-muted-foreground">
-          Each warehouse belongs to a branch, and each branch has its own GST registration. That link matters:
+          {canadian
+            ? <>Each warehouse belongs to a branch. Moving stock between your own warehouses is not a sale: no GST/HST or PST is charged on it, even across provinces, and the stock keeps its cost.</>
+            : <>Each warehouse belongs to a branch, and each branch has its own GST registration. That link matters:
           moving stock between warehouses in different states is treated as a supply under GST even though nothing
-          was sold, and needs a delivery challan and an e-way bill.
+          was sold, and needs a delivery challan and an e-way bill.</>}
         </p>
       </Card>
     </>

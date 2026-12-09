@@ -26,7 +26,7 @@ export const BRAND = {
   tagline: 'Books. Made Smarter.',
   short: 'Rekonza',
   description:
-    'Double-entry accounting, GST compliance, e-invoicing and banking for Indian business — one ledger, every figure traceable to the document behind it.',
+    'Double-entry accounting, GST/HST, QST and PST, payroll and banking for Canadian business — one ledger, every figure traceable to the document behind it.',
 } as const;
 
 /** The glyph alone, for a chrome slot where the name is set in text beside it. */

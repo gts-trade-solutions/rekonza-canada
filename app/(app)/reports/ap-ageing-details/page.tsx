@@ -15,6 +15,7 @@ import { useApi } from '@/lib/api/use-api';
 import { ageingBucket } from '@/lib/ledger/reports';
 import { toRupees } from '@/lib/money';
 import { cn } from '@/lib/utils';
+import { useCanadian } from '@/lib/tax/use-ca-rates';
 
 interface Row extends BillListItem {
   age: number;
@@ -58,13 +59,16 @@ const columns: GridColumn<Row>[] = [
 ];
 
 export default function ApAgeingDetailsPage() {
+  const canadian = useCanadian();
   const [range, setRange] = useReportRange();
   const state = useApi<BillListResponse>(() => bills.list({ open: true, to: range.to, limit: 500 }), [range.to]);
 
   return (
     <ReportShell
       title="AP Ageing Details"
-      description="Every unpaid bill, aged from its due date: which supplier to pay first. MSME suppliers are marked."
+      description={canadian
+        ? 'Every unpaid bill, aged from its due date: which supplier to pay first.'
+        : 'Every unpaid bill, aged from its due date: which supplier to pay first. MSME suppliers are marked.'}
       range={range}
       onRangeChange={setRange}
       asOfOnly

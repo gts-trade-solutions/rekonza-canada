@@ -24,7 +24,8 @@ import { api, bills as billsApi, payments as paymentsApi, purchaseOrders, salesD
 import { formatINR } from '@/lib/money';
 import { usePermission } from '@/lib/store/hooks';
 import { whatsappNumber } from '@/components/sales/send-invoice';
-import { CLONABLE, EMAILABLE, PRINT_NOUN, PRINT_SIDE, type PrintDoc, type PrintKind } from '@/lib/print-doc';
+import { CLONABLE, EMAILABLE, PRINT_SIDE, printNoun, type PrintDoc, type PrintKind } from '@/lib/print-doc';
+import { useAppStore } from '@/lib/store';
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -51,13 +52,14 @@ export function DeleteDocumentDialog({ kind, id, number, open, onOpenChange, onD
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const noun = printNoun(kind, useAppStore((st) => st.org?.country));
   const del = DELETABLE[kind];
   const posted = kind === 'credit-note' || kind === 'payment-received' || kind === 'payment-made' || kind === 'bill' || kind === 'vendor-credit';
   return (
     <Dialog open={open} onOpenChange={(v) => { onOpenChange(v); if (!v) { setError(null); setReason(''); } }}>
       <DialogContent onClick={(e) => e.stopPropagation()} data-slot="delete-document-dialog">
         <DialogHeader>
-          <DialogTitle>Delete {PRINT_NOUN[kind]} {number}?</DialogTitle>
+          <DialogTitle>Delete {noun} {number}?</DialogTitle>
           <DialogDescription>
             {posted
               ? 'It is removed and its entry is reversed in the ledger; whatever it settled is open again. The audit trail keeps a copy of it as it was.'
@@ -77,7 +79,7 @@ export function DeleteDocumentDialog({ kind, id, number, open, onOpenChange, onD
               setBusy(true); setError(null);
               try {
                 await del(id, reason.trim() || undefined);
-                toast.success(`${cap(PRINT_NOUN[kind])} ${number} deleted`);
+                toast.success(`${cap(noun)} ${number} deleted`);
                 onOpenChange(false);
                 onDeleted?.();
               } catch (e) {
@@ -95,7 +97,8 @@ export function DeleteDocumentDialog({ kind, id, number, open, onOpenChange, onD
 
 /** Sending, sharing and cloning one document; shared by the row menu and the print screen. A sales order can go as its proforma invoice. */
 export function useDocumentActions(kind: PrintKind, id: string, onChanged?: () => void, proforma = false) {
-  const noun = proforma ? 'proforma invoice' : PRINT_NOUN[kind];
+  const country = useAppStore((st) => st.org?.country);
+  const noun = proforma ? 'proforma invoice' : printNoun(kind, country);
   const router = useRouter();
   const area = PRINT_SIDE[kind] === 'customer' ? 'sales' : 'purchases';
   const canShare = usePermission(area, 'export');
@@ -152,7 +155,7 @@ export function useDocumentActions(kind: PrintKind, id: string, onChanged?: () =
     }),
     clone: () => run(async () => {
       const r = await api.post<{ id: string; number: string }>('/api/clone', { kind, id });
-      toast.success(`${cap(PRINT_NOUN[kind])} ${r.number} made`, { description: 'A copy dated today, with the same lines and prices.' });
+      toast.success(`${cap(printNoun(kind, country))} ${r.number} made`, { description: 'A copy dated today, with the same lines and prices.' });
       onChanged?.();
       if (!onChanged) router.push(`/print/${kind}/${r.id}`);
     }),

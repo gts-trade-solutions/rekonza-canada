@@ -15,6 +15,7 @@ import { OfflineSync } from '@/components/layout/offline-sync';
 import { ReasonPrompt } from '@/components/layout/reason-prompt';
 import { ApprovalSentNotice } from '@/components/layout/approval-sent-notice';
 import { CompanyWideGuard } from '@/components/layout/company-wide-guard';
+import { CountryGuard } from '@/components/layout/country-guard';
 import { useNavCollapsed } from '@/components/layout/nav-state';
 import { SettingsTopbar, isSettingsMode } from '@/components/settings/all-settings';
 import { usePathname } from 'next/navigation';
@@ -43,7 +44,7 @@ function Shell({ children }: { children: React.ReactNode }) {
           </aside>
         )}
         <main className="thin-scroll min-w-0 flex-1 overflow-y-auto print:overflow-visible" data-slot="app-main">
-          <div className="app-page space-y-5 px-6 pb-6 pt-5 print:max-w-none print:p-0"><CompanyWideGuard>{children}</CompanyWideGuard></div>
+          <div className="app-page space-y-5 px-6 pb-6 pt-5 print:max-w-none print:p-0"><CountryGuard><CompanyWideGuard>{children}</CompanyWideGuard></CountryGuard></div>
         </main>
       </div>
     </div>

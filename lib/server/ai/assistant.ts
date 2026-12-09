@@ -37,7 +37,9 @@ import { chargeFor, priceFor, withReportMarkup, type ModelPrice } from './pricin
 import { aiSettingsFor } from './settings';
 import { StandinProvider } from './standin';
 import { hiddenAreas, type ToolSource } from './tools';
-import { fyStartOf, istDate } from './time';
+import { fyStartOf } from './time';
+import { localParts, orgTimezone } from '../services/company-time';
+import { withOrgMoney } from '../money-context';
 import type { AiProvider } from './types';
 import { ownerScope } from '../own-records';
 
@@ -84,6 +86,8 @@ export interface BegunQuestion {
   role: RoleName;
   orgName: string;
   isDemo: boolean;
+  country: 'IN' | 'CA';
+  fyStartMonth: number;
   conversationId: number;
   isNewConversation: boolean;
   title: string;
@@ -246,6 +250,8 @@ export async function beginQuestion(input: QuestionInput): Promise<BegunQuestion
     role,
     orgName: settings.orgName,
     isDemo: settings.isDemo,
+    country: settings.country,
+    fyStartMonth: settings.fyStartMonth,
     conversationId: begun.conversationId,
     isNewConversation: !conversation,
     title,
@@ -298,7 +304,19 @@ export async function runQuestion(
   emit: (e: AgentEvent) => void,
   signal: AbortSignal,
 ): Promise<FinishedQuestion> {
-  const today = istDate();
+  // The answer streams outside route(), so it takes the company's currency
+  // itself: dollars for a Canadian company, rupees for an Indian one.
+  return withOrgMoney(q.orgId, () => answerQuestion(q, emit, signal));
+}
+
+async function answerQuestion(
+  q: BegunQuestion,
+  emit: (e: AgentEvent) => void,
+  signal: AbortSignal,
+): Promise<FinishedQuestion> {
+  // Today by the company's own clock (Toronto's, Chennai's), and its own fiscal year.
+  const today = localParts(new Date(), await orgTimezone(db, q.orgId)).date;
+  const fyStart = fyStartOf(today, q.fyStartMonth);
   // The same first question, asked again while the books stand still, gets
   // the same answer at once and costs nothing (cache.ts). A follow-up depends
   // on what came before it, so only a conversation's first question is
@@ -319,14 +337,16 @@ export async function runQuestion(
   } else {
     result = await runAgent({
       provider: q.provider,
-      tools: { ex: db, orgId: q.orgId, userId: q.userId, role: q.role, today, fyStart: fyStartOf(today), ownerId },
+      tools: { ex: db, orgId: q.orgId, userId: q.userId, role: q.role, today, fyStart, fyStartMonth: q.fyStartMonth, country: q.country, ownerId },
       prompt: {
         orgName: q.orgName,
         userName: q.userName,
         role: q.role,
         today,
-        fyStart: fyStartOf(today),
-        hidden: ownerId ? [...hiddenAreas(q.role), OWN_ONLY_WORDS] : hiddenAreas(q.role),
+        fyStart,
+        fyStartMonth: q.fyStartMonth,
+        country: q.country,
+        hidden: ownerId ? [...hiddenAreas(q.role, q.country), OWN_ONLY_WORDS] : hiddenAreas(q.role, q.country),
       },
       history: q.history,
       question: q.question,

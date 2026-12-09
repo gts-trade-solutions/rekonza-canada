@@ -29,6 +29,8 @@ import { formatINR } from '@/lib/money';
 interface StatementLine { date: string; kind: string; number: string; detail: string | null; chargePaise: number; paymentPaise: number; balancePaise: number }
 interface Base {
   side: 'customer' | 'vendor';
+  /** The business's country (migration 140): GST/HST numbers and Canada's payment names, or India's. */
+  country?: 'IN' | 'CA';
   business: { name: string; email: string | null; phone: string | null; gstin: string | null };
   contact: { name: string; gstin: string | null };
   statement: { from: string; to: string; openingPaise: number; closingPaise: number; lines: StatementLine[] };
@@ -146,7 +148,7 @@ export default function PortalPage({ params }: { params: Promise<{ token: string
           <>
             <header className="flex flex-wrap items-end justify-between gap-3">
               <div>
-                <p className="text-xs uppercase tracking-wide text-muted-foreground">{p.business.name}{p.business.gstin ? ` · GSTIN ${p.business.gstin}` : ''}</p>
+                <p className="text-xs uppercase tracking-wide text-muted-foreground">{p.business.name}{p.business.gstin ? ` · ${p.country === 'CA' ? 'GST/HST No.' : 'GSTIN'} ${p.business.gstin}` : ''}</p>
                 <h1 className="text-2xl font-semibold">{p.contact.name}</h1>
                 <p className="text-sm text-muted-foreground">Your account{p.side === 'vendor' ? ' as our supplier' : ''}. Questions: {[p.business.email, p.business.phone].filter(Boolean).join(' · ') || 'reply to the email this link came in'}.</p>
               </div>
@@ -238,7 +240,7 @@ export default function PortalPage({ params }: { params: Promise<{ token: string
                     ])} />
                   </TabsContent>
                   <TabsContent value="payments" className="mt-4">
-                    <Table head={['Receipt', 'Date', 'Mode', 'Amount']} rows={p.payments.map((x) => [<span key="n">{docLink('payment-received', x.id, x.number)}</span>, d(x.date), x.mode.toUpperCase(), formatINR(x.amountPaise)])} />
+                    <Table head={['Receipt', 'Date', 'Mode', 'Amount']} rows={p.payments.map((x) => [<span key="n">{docLink('payment-received', x.id, x.number)}</span>, d(x.date), x.mode, formatINR(x.amountPaise)])} />
                   </TabsContent>
                   <TabsContent value="projects" className="mt-4">
                     <Table head={['Project', 'Status', 'Billing', 'Hours logged', 'Billable', 'Billed']} rows={p.projects.map((x) => [
@@ -285,7 +287,7 @@ export default function PortalPage({ params }: { params: Promise<{ token: string
                     ])} />
                   </TabsContent>
                   <TabsContent value="payments" className="mt-4">
-                    <Table head={['Payment', 'Date', 'Mode', 'Reference', 'TDS withheld', 'Amount']} rows={p.payments.map((x) => [<span key="n">{docLink('payment-made', x.id, x.number)}</span>, d(x.date), x.mode.toUpperCase(), x.reference ?? '—', x.tdsPaise ? formatINR(x.tdsPaise) : '—', formatINR(x.amountPaise)])} />
+                    <Table head={['Payment', 'Date', 'Mode', 'Reference', p.country === 'CA' ? 'Part XIII tax withheld' : 'TDS withheld', 'Amount']} rows={p.payments.map((x) => [<span key="n">{docLink('payment-made', x.id, x.number)}</span>, d(x.date), x.mode, x.reference ?? '—', x.tdsPaise ? formatINR(x.tdsPaise) : '—', formatINR(x.amountPaise)])} />
                   </TabsContent>
                 </>
               )}
@@ -301,7 +303,7 @@ export default function PortalPage({ params }: { params: Promise<{ token: string
               </TabsContent>
 
               <TabsContent value="profile" className="mt-4">
-                <ProfilePanel token={token} side={p.side} profile={p.profile} onSaved={refetch}
+                <ProfilePanel token={token} side={p.side} profile={p.profile} onSaved={refetch} country={p.country}
                   bank={p.side === 'vendor' ? p.bank : undefined} bankChangePendingSince={p.side === 'vendor' ? p.bankChangePendingSince : null} />
               </TabsContent>
             </Tabs>

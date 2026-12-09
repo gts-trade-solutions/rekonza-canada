@@ -17,10 +17,12 @@ import { PageHeader } from '@/components/shared/page-header';
 import { AsyncPage } from '@/components/shared/async-state';
 import { api } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
+import { useCanadian } from '@/lib/tax/use-ca-rates';
 
 interface Tab { id: string; name: string; url: string }
 
 export default function WebTabsPage() {
+  const canadian = useCanadian();
   const state = useApi(() => api.get<{ tabs: Tab[]; canEdit: boolean }>('/api/web-tabs'), []);
   const [active, setActive] = useState<string | null>(null);
   const [editing, setEditing] = useState<Tab[] | null>(null);
@@ -67,7 +69,7 @@ export default function WebTabsPage() {
     <>
       <PageHeader
         title="Web tabs"
-        description="The websites you use every day — the GST portal, your bank, a supplier's catalogue — one click away inside the books."
+        description={`The websites you use every day — ${canadian ? 'CRA My Business Account' : 'the GST portal'}, your bank, a supplier's catalogue — one click away inside the books.`}
         actions={state.data?.canEdit && !editing ? <Button size="sm" variant="outline" onClick={() => setEditing(tabs.length ? tabs : [{ id: '', name: '', url: 'https://' }])}>Manage tabs</Button> : undefined}
       />
       <AsyncPage state={state}>
@@ -75,7 +77,7 @@ export default function WebTabsPage() {
           <Card className="space-y-3 p-4" data-slot="web-tabs-editor">
             {editing.map((t, i) => (
               <div key={i} className="flex flex-wrap gap-2">
-                <Input aria-label={`Tab ${i + 1} name`} value={t.name} onChange={(e) => setEditing(editing.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} placeholder="Name, e.g. GST portal" maxLength={40} className="w-48" />
+                <Input aria-label={`Tab ${i + 1} name`} value={t.name} onChange={(e) => setEditing(editing.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} placeholder={canadian ? 'Name, e.g. CRA My Business Account' : 'Name, e.g. GST portal'} maxLength={40} className="w-48" />
                 <Input aria-label={`Tab ${i + 1} address`} value={t.url} onChange={(e) => setEditing(editing.map((x, j) => (j === i ? { ...x, url: e.target.value } : x)))} placeholder="https://" maxLength={500} className="min-w-64 flex-1" />
                 <Button size="sm" variant="ghost" className="gap-1 text-destructive hover:text-destructive" aria-label={`Delete tab ${i + 1}`} onClick={() => setEditing(editing.filter((_, j) => j !== i))}><Trash2 className="size-3.5" /> Delete</Button>
               </div>
@@ -124,7 +126,7 @@ export default function WebTabsPage() {
                 </div>
                 <iframe key={current.id} src={current.url} title={current.name} className="h-[70vh] w-full rounded-md border bg-white"
                   sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads" referrerPolicy="no-referrer" />
-                <p className="text-xs text-muted-foreground">A blank frame means the site does not allow being shown inside other apps (most banks and the GST portal do this for safety). Use Open in a new tab.</p>
+                <p className="text-xs text-muted-foreground">A blank frame means the site does not allow being shown inside other apps (most banks and {canadian ? 'the CRA' : 'the GST portal'} do this for safety). Use Open in a new tab.</p>
               </>
             )}
           </div>

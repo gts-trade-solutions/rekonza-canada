@@ -92,6 +92,8 @@ export async function start(item) {
     const email = `auditor-${Date.now()}-${Math.floor(Math.random() * 1e4)}@example.test`;
     await page.goto(`${BASE}/register`, { waitUntil: 'domcontentloaded', timeout: 180000 }); await idle();
     await page.locator('#businessName').fill(business);
+    // Sign-up starts as a Canadian company in this edition: these tests are India's.
+    await page.locator('[data-slot="register-country-IN"]').check();
     await page.locator('[data-slot="combobox-trigger"]').first().click();
     await page.getByPlaceholder('Search states').fill('Tamil');
     await page.getByRole('option', { name: /Tamil Nadu/ }).click();

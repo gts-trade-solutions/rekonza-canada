@@ -164,7 +164,8 @@ const OrgInput = z.object({
   /** The kind of company (lib/company-profile.ts), what it does, and its registrations. */
   constitution: z.string().trim().max(60).nullish(),
   businessNature: z.array(z.string().trim().min(1).max(40)).max(8).optional(),
-  cin: z.string().trim().toUpperCase().regex(/^[LU]\d{5}[A-Z]{2}\d{4}[A-Z]{3}\d{6}$|^[A-Z]{3}-\d{4}$/, 'A CIN is 21 characters, like U74999TN2015PTC123456 (an LLPIN is like AAB-1234).').nullish()
+  // India's CIN or LLPIN; a Canadian company's federal or provincial corporation number (checked by country below).
+  cin: z.string().trim().toUpperCase().max(21).nullish()
     .or(z.literal('').transform(() => null)),
   incorporatedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish().or(z.literal('').transform(() => null)),
   gstRegisteredOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish().or(z.literal('').transform(() => null)),
@@ -222,6 +223,14 @@ export const PATCH = route(
     Object.assign(patch, await lutPatch(db, orgId, input));
     const todayIso = new Date().toISOString().slice(0, 10);
     if (input.incorporatedOn && input.incorporatedOn > todayIso) throw badRequest('The company cannot be incorporated in the future.');
+    if (input.cin) {
+      const where = await db.selectFrom('organizations').select('country').where('id', '=', orgId).executeTakeFirst();
+      if (where?.country === 'CA') {
+        if (!/^[A-Z0-9][A-Z0-9 -]{0,20}$/.test(input.cin)) throw badRequest('A corporation number is letters, digits and dashes, like 1234567-8 or 1000123456.');
+      } else if (!/^[LU]\d{5}[A-Z]{2}\d{4}[A-Z]{3}\d{6}$|^[A-Z]{3}-\d{4}$/.test(input.cin)) {
+        throw badRequest('A CIN is 21 characters, like U74999TN2015PTC123456 (an LLPIN is like AAB-1234).');
+      }
+    }
     if (input.lutValidFrom && input.lutValidTo && input.lutValidTo < input.lutValidFrom) {
       throw badRequest('The LUT cannot end before it starts.');
     }

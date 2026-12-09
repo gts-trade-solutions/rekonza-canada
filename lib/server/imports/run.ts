@@ -31,6 +31,7 @@ import { createBill, createExpense } from '../services/purchases';
 import { createCreditNote, createEstimate, createSalesOrder } from '../services/sales-documents';
 import { createPurchaseOrder } from '../services/purchase-documents';
 import { applyPayment, makePayment, receivePayment, type PaymentMode } from '../services/payments';
+import { PAYMENT_MODES, defaultMode, isPaymentMode } from '../../payment-modes';
 import { toPaiseFromSql } from '../money-sql';
 import { addOpeningDocument, setAccountOpenings } from '../services/opening-balances';
 import { findBillDuplicates } from '../services/bill-duplicates';
@@ -467,17 +468,30 @@ const expenses: Handler = async (trx, ctx, l, r) => {
   return 'created';
 };
 
-const MODES: PaymentMode[] = ['cash', 'cheque', 'neft', 'rtgs', 'imps', 'upi', 'card', 'netbanking', 'other'];
-/** Zoho's and the banks' words for a mode: "Bank Transfer", "Net Banking", "Credit Card", "Check". */
+const MODES: readonly PaymentMode[] = PAYMENT_MODES;
+/**
+ * Zoho's and the banks' words for a mode: "Bank Transfer", "Net Banking",
+ * "Credit Card", "Check", and Canada's "Interac", "e-Transfer", "Wire",
+ * "Direct deposit". A bank transfer is NEFT in an Indian company's books and
+ * EFT in a Canadian one's (migration 174).
+ */
 const MODE_WORDS: Record<string, PaymentMode> = {
-  banktransfer: 'neft', bank: 'neft', transfer: 'neft', netbanking: 'netbanking', internetbanking: 'netbanking', creditcard: 'card',
+  netbanking: 'netbanking', internetbanking: 'netbanking', onlinebanking: 'netbanking', billpayment: 'netbanking', creditcard: 'card',
   debitcard: 'card', check: 'cheque', chq: 'cheque', dd: 'cheque', demanddraft: 'cheque', gpay: 'upi', phonepe: 'upi', paytm: 'upi', others: 'other',
+  interac: 'etransfer', emailtransfer: 'etransfer', interacetransfer: 'etransfer', wiretransfer: 'wire',
+  directdeposit: 'eft', electronicfundstransfer: 'eft', pad: 'other', preauthorizeddebit: 'other',
 };
+const TRANSFER_WORDS = new Set(['banktransfer', 'bank', 'transfer']);
+/** The mode a row names, or undefined for a word that is none of them; a blank is the usual bank transfer. */
+function modeOf(word: string, canadian: boolean): PaymentMode | undefined {
+  if (!word || TRANSFER_WORDS.has(word)) return defaultMode(canadian ? 'CA' : 'IN');
+  return isPaymentMode(word) ? word : MODE_WORDS[word];
+}
 const payment = (side: 'received' | 'made'): Handler => async (trx, ctx, l, r) => {
   const who = side === 'received' ? 'Customer' : 'Vendor';
   const contactId = party(l, side === 'received' ? r.customer : r.vendor, side === 'received' ? 'customer' : 'vendor', who);
   const word = str(r.mode).toLowerCase().replace(/[^a-z]/g, '');
-  const mode = (word ? (MODES as string[]).includes(word) ? word : MODE_WORDS[word] : 'neft') as PaymentMode | undefined;
+  const mode = modeOf(word, l.canadian);
   if (!mode) fail(`"${str(r.mode)}" should be one of ${MODES.join(', ')}.`, 'Mode', r.mode);
   const amount = paise(r.amount, 'Amount') ?? fail('Amount is missing.', 'Amount', '');
   if (amount <= 0) fail('A payment is for more than zero.', 'Amount', r.amount);
@@ -560,7 +574,7 @@ const retainerPayment: Handler = async (trx, ctx, l, r) => {
   const amount = paise(r.amount, 'Amount') ?? fail('Amount is missing.');
   if (amount > open) fail(`Only ${currencySymbol()}${(open / 100).toLocaleString(moneyLocale().locale)} is still owed on ${number}.`);
   const word = str(r.mode).toLowerCase().replace(/[^a-z]/g, '');
-  const mode = (word ? (MODES as string[]).includes(word) ? word : MODE_WORDS[word] : 'neft') as PaymentMode | undefined;
+  const mode = modeOf(word, l.canadian);
   if (!mode) fail(`Mode "${str(r.mode)}" should be one of ${MODES.join(', ')}.`);
   const day = date(r.date, 'Date');
   const ref = opt(r.reference);

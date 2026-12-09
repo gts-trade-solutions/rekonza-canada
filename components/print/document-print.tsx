@@ -15,7 +15,7 @@ import { ArrowLeft, Printer } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { stateTaxLabel } from '@/lib/tax/gst';
 import { cn } from '@/lib/utils';
-import { isPrintLanguage, PRINT_LANGUAGES, type PrintLanguage } from '@/lib/print-languages';
+import { isPrintLanguage, printLanguagesFor, type PrintLanguage } from '@/lib/print-languages';
 import { printPage } from '@/lib/output-guard';
 import { useDocumentTitle } from '@/lib/use-document-title';
 import type { PrintDoc, PrintKind, PrintParty } from '@/lib/print-doc';
@@ -79,7 +79,7 @@ export function DocumentPrintView({ doc, shared = false, back, actions }: {
           <select value={lang} onChange={(e) => setLang(e.target.value as PrintLanguage | '')} aria-label="Second language"
             className="h-8 rounded-[3px] border bg-background px-2 text-xs">
             <option value="">English only</option>
-            {Object.entries(PRINT_LANGUAGES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            {printLanguagesFor(doc.country).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
           {actions}
           <Button size="sm" onClick={() => printPage(`${doc.title} ${doc.number}`)} data-slot="print-document">
@@ -147,7 +147,7 @@ export function documentModel(doc: PrintDoc, copyLabel: string | null): SheetMod
   };
   return {
     title: doc.title,
-    numberLabel: NUMBER_LABEL[doc.kind],
+    numberLabel: doc.kind === 'challan' && canadianDoc ? 'Packing Slip#' : NUMBER_LABEL[doc.kind],
     number: doc.number,
     copyLabel,
     stamp: doc.tag,

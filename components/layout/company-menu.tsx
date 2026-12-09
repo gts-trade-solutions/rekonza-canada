@@ -24,7 +24,7 @@ import { GstinLookupButton, GstinNumberOnlyNote, type GstinDetails } from '@/com
 interface Company { orgId: string; name: string; isDemo: boolean; role: string; needsCode: boolean }
 
 export function CompanyMenu({ org, branch }: {
-  org: { name: string; fiscalYearLabel?: string; pan?: string | null } | null;
+  org: { name: string; fiscalYearLabel?: string; pan?: string | null; country?: string } | null;
   branch: { name: string; gstin?: string | null } | undefined;
 }) {
   const router = useRouter();
@@ -75,7 +75,7 @@ export function CompanyMenu({ org, branch }: {
             <Building2 className="mt-0.5 size-4 shrink-0 opacity-70" />
             <div className="min-w-0 flex-1">
               <p className="truncate font-medium">{org?.name}</p>
-              <p className="truncate text-[11px] text-muted-foreground">{org?.fiscalYearLabel} · PAN {org?.pan}</p>
+              <p className="truncate text-[11px] text-muted-foreground">{org?.fiscalYearLabel}{org?.country !== 'CA' && org?.pan ? ` · PAN ${org.pan}` : ''}</p>
               <p className="mt-1 truncate text-[11px] text-muted-foreground">
                 {branch?.name} · <span className="font-mono">{branch?.gstin}</span>
               </p>

@@ -32,14 +32,18 @@ import { api } from './client';
 import { useAppStore } from '@/lib/store';
 import type { Account, BankAccount, Contact, HsnCode, Item, Org, TradeSettings, User } from '@/lib/types';
 import { moneyLocaleFor, setMoneyLocale, type MoneyLocale } from '@/lib/money';
+import { setFyStartMonth } from '@/lib/date-range';
 import { DEFAULT_BARCODE, type BarcodeSetting } from '@/lib/barcode';
 
 const MONEY_KEY = 'rk-money';
-// The last company's currency, until this one's settings arrive.
+const FY_KEY = 'rk-fy-start';
+// The last company's currency and fiscal year, until this one's settings arrive.
 if (typeof window !== 'undefined') {
   try {
     const kept = JSON.parse(localStorage.getItem(MONEY_KEY) ?? 'null') as MoneyLocale | null;
     if (kept?.currency && kept.locale) setMoneyLocale(kept);
+    const fy = Number(localStorage.getItem(FY_KEY));
+    if (fy) setFyStartMonth(fy);
   } catch { /* nothing kept */ }
 }
 
@@ -146,7 +150,10 @@ export function useMasters(): {
         if (m.org) {
           const money = moneyLocaleFor(m.org.baseCurrency);
           setMoneyLocale(money);
-          try { localStorage.setItem(MONEY_KEY, JSON.stringify(money)); } catch { /* private mode */ }
+          // "This financial year" in every date filter is the company's own (lib/date-range.ts).
+          const fyStart = Number(m.org.fiscalYearStart?.slice(5, 7)) || 4;
+          setFyStartMonth(fyStart);
+          try { localStorage.setItem(MONEY_KEY, JSON.stringify(money)); localStorage.setItem(FY_KEY, String(fyStart)); } catch { /* private mode */ }
         }
 
         useAppStore.setState({

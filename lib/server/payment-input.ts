@@ -2,6 +2,7 @@
 // PUT /api/payments/[id]): one schema and one mapping.
 
 import { z } from 'zod';
+import { PAYMENT_MODES } from '../payment-modes';
 import type { RecordPaymentInput } from './services/payments';
 
 export const PaymentInput = z.object({
@@ -9,7 +10,7 @@ export const PaymentInput = z.object({
   branchId: z.string(),
   contactId: z.string(),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a yyyy-mm-dd date.'),
-  mode: z.enum(['cash', 'cheque', 'neft', 'rtgs', 'imps', 'upi', 'card', 'netbanking', 'other']),
+  mode: z.enum(PAYMENT_MODES),
   amountPaise: z.number().int().positive('Enter an amount above zero.'),
   bankAccountId: z.string(),
   reference: z.string().nullish(),

@@ -42,6 +42,7 @@ import { items, type ItemDetail, type ItemHistoryEntry, type ItemTxKind, type It
 import { useApi } from '@/lib/api/use-api';
 import { useCanSeeCosts, usePermission } from '@/lib/store/hooks';
 import { cn } from '@/lib/utils';
+import { useCanadian } from '@/lib/tax/use-ca-rates';
 
 const day = (d: string) => new Date(`${d.slice(0, 10)}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
 const stamp = (d: string) => new Date(d).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -81,10 +82,11 @@ function itemType(d: ItemDetail): string {
 const acct = (a: { code: string; name: string } | null) => (a ? a.name : '—');
 
 function Overview({ d, canEdit, onPicture }: { d: ItemDetail; canEdit: boolean; onPicture: () => void }) {
+  const canadian = useCanadian();
   const seesCosts = useCanSeeCosts();
   const it = d.item;
   const goods = it.kind === 'goods';
-  const qty = (n: number) => `${n.toLocaleString('en-IN', { maximumFractionDigits: 3 })} ${it.uqc}`;
+  const qty = (n: number) => `${n.toLocaleString(canadian ? 'en-CA' : 'en-IN', { maximumFractionDigits: 3 })} ${it.uqc}`;
   return (
     <div className="flex flex-col gap-10 px-5 pb-10 pt-6 xl:flex-row" data-slot="item-overview">
       <div className="min-w-0 max-w-[720px] flex-1">
@@ -93,7 +95,7 @@ function Overview({ d, canEdit, onPicture }: { d: ItemDetail; canEdit: boolean; 
         </dl>
         <dl className="mt-2.5">
           {it.sku && <Row label="SKU">{it.sku}</Row>}
-          <Row label={goods ? 'HSN Code' : 'SAC'}>{it.hsnSac || '—'}</Row>
+          {!canadian && <Row label={goods ? 'HSN Code' : 'SAC'}>{it.hsnSac || '—'}</Row>}
           <Row label="Unit">
             {it.uqc}
             {it.altUqc && it.altFactor ? <span className="text-muted-foreground"> · 1 {it.altUqc} = {it.altFactor} {it.uqc}</span> : null}
@@ -283,8 +285,11 @@ function Transactions({ id }: { id: string }) {
   const state = useApi(() => items.transactions(id), [id]);
   const [kind, setKind] = useState<ItemTxKind>('estimate');
   const [status, setStatus] = useState('all');
-  const kinds = KINDS.filter((k) => k.side === 'sales' || state.data?.purchases);
-  const spec = KINDS.find((k) => k.kind === kind) ?? KINDS[0];
+  const canadian = useCanadian();
+  // India's delivery challan is a Canadian company's packing slip.
+  const named = useMemo(() => (canadian ? KINDS.map((k) => (k.kind === 'challan' ? { ...k, label: 'Packing Slips', number: 'Packing Slip#' } : k)) : KINDS), [canadian]);
+  const kinds = named.filter((k) => k.side === 'sales' || state.data?.purchases);
+  const spec = named.find((k) => k.kind === kind) ?? named[0];
   const rows = useMemo(
     () => (state.data?.rows ?? []).filter((r) => r.kind === kind && (status === 'all' || r.status === status)),
     [state.data, kind, status],

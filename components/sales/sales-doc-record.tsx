@@ -11,7 +11,7 @@
 // - "<Noun> Details | Activity", and the Details/PDF switch: the details grid,
 //   the customer, the items and the totals, or the printed copy itself.
 
-import { PREFS_FOR_KIND } from '@/components/settings/pref-modules';
+import { PREFS_FOR_KIND, prefsLabel } from '@/components/settings/pref-modules';
 import { CancelItemsDialog, CreateProjectDialog, ToPurchaseOrderDialog } from './sales-doc-extras';
 import { REVERSE_CHARGE_NOTE, reverseChargeTax } from '@/lib/tax/reverse-charge';
 import Link from 'next/link';
@@ -52,7 +52,7 @@ import { api, journal, orderFlow, salesDocuments, type AttachableType, type Edit
 import { GST_STATES } from '@/lib/tax/gst';
 import { formatINR } from '@/lib/money';
 import type { PrintDoc } from '@/lib/print-doc';
-import { ATTACH_TARGET, SALES_DOC, challanTypeLabel, zohoDay, zohoStatus, type SalesDocKindZ } from './sales-docs';
+import { ATTACH_TARGET, challanTypeLabel, useSalesDoc, zohoDay, zohoStatus, type SalesDocKindZ } from './sales-docs';
 import { caTaxLabels, isProvince, provinceName } from '@/lib/tax/canada';
 
 const today = () => localDay(new Date());
@@ -76,7 +76,9 @@ export function SalesDocRecordView({ kind }: { kind: SalesDocKindZ }) {
 }
 
 function Record({ kind, doc, printDoc, reload }: { kind: SalesDocKindZ; doc: EditableSalesDoc; printDoc: PrintDoc | null; reload: () => void }) {
-  const info = SALES_DOC[kind];
+  const info = useSalesDoc(kind);
+  const slip = useSalesDoc('challan');
+  const canadian = useAppStore((st) => st.org?.country) === 'CA';
   const router = useRouter();
   const canCreate = usePermission('sales', 'create');
   const canEdit = usePermission('sales', 'edit');
@@ -222,7 +224,7 @@ function Record({ kind, doc, printDoc, reload }: { kind: SalesDocKindZ; doc: Edi
           {kind === 'sales-order' && canCreate && (doc.status === 'open' || doc.status === 'partially_invoiced') && (
             <>
               <DropdownMenuItem onClick={() => { setDate(today()); setDueDate(plusDays(30)); setStep('so-invoice'); }} data-slot="so-invoice">Convert to Invoice</DropdownMenuItem>
-              <DropdownMenuItem onClick={() => { setDate(today()); setStep('so-challan'); }} data-slot="so-challan">Create Delivery Challan</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => { setDate(today()); setStep('so-challan'); }} data-slot="so-challan">Create {slip.noun}</DropdownMenuItem>
               <DropdownMenuSeparator />
               {(doc.stage ?? 'order') === 'order' && <DropdownMenuItem onClick={() => void stage('proforma')} data-slot="so-proforma">Raise Proforma Invoice</DropdownMenuItem>}
               {doc.stage !== 'in_process' && doc.stage !== 'ready' && <DropdownMenuItem onClick={() => void stage('in_process')} data-slot="so-in-process">Mark as Work in Process</DropdownMenuItem>}
@@ -244,7 +246,7 @@ function Record({ kind, doc, printDoc, reload }: { kind: SalesDocKindZ; doc: Edi
           {kind === 'challan' && canEdit && doc.status === 'open' && (
             <DropdownMenuItem onClick={() => void setStatus('returned', 'marked as returned')} data-slot="mark-returned">Mark as Returned</DropdownMenuItem>
           )}
-          {kind === 'challan' && doc.status !== 'draft' && doc.status !== 'cancelled' && (
+          {kind === 'challan' && !canadian && doc.status !== 'draft' && doc.status !== 'cancelled' && (
             <DropdownMenuItem onClick={() => router.push(`/gst/eway-bills?challan=${doc.id}`)} data-slot="challan-eway">Add e-Way Bill Details</DropdownMenuItem>
           )}
           {cnDraft && canEdit && (
@@ -275,7 +277,7 @@ function Record({ kind, doc, printDoc, reload }: { kind: SalesDocKindZ; doc: Edi
               <DropdownMenuItem onClick={() => setDeleting(true)} className="text-destructive focus:text-destructive" data-slot="doc-delete">Delete</DropdownMenuItem>
             </>
           )}
-          <DropdownMenuItem onClick={() => router.push(PREFS_FOR_KIND[kind].href)} data-slot="doc-preferences">{PREFS_FOR_KIND[kind].label}</DropdownMenuItem>
+          <DropdownMenuItem onClick={() => router.push(PREFS_FOR_KIND[kind].href)} data-slot="doc-preferences">{prefsLabel(kind, canadian)}</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
     </>
@@ -350,13 +352,13 @@ function Record({ kind, doc, printDoc, reload }: { kind: SalesDocKindZ; doc: Edi
           <DialogHeader>
             <DialogTitle>{doc.number} is ready for delivery</DialogTitle>
             <DialogDescription>
-              This raises the tax invoice for everything still to invoice on the order, at its prices and discounts, and a delivery challan for the goods on it.
+              This raises the tax invoice for everything still to invoice on the order, at its prices and discounts, and a {slip.lower} for the goods on it.
             </DialogDescription>
           </DialogHeader>
           <Field label="Invoice date"><Input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></Field>
           <DialogFooter>
             <Button variant="outline" onClick={() => setReadying(false)}>Cancel</Button>
-            <Button disabled={busy} onClick={() => void stage('ready', date)} data-slot="ready-confirm">{busy ? 'Raising…' : 'Raise invoice and challan'}</Button>
+            <Button disabled={busy} onClick={() => void stage('ready', date)} data-slot="ready-confirm">{busy ? 'Raising…' : `Raise invoice and ${canadian ? 'packing slip' : 'challan'}`}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -369,10 +371,10 @@ function Record({ kind, doc, printDoc, reload }: { kind: SalesDocKindZ; doc: Edi
         use={step === 'so-challan' ? 'move' : 'invoice'}
         title={step === 'so-challan' ? `Deliver against ${doc.number}` : `Invoice ${doc.number}`}
         description={step === 'so-challan'
-          ? 'A delivery challan moves the goods; the sale is invoiced from the challan later.'
-          : step === 'challan-invoice' ? 'Invoice the goods the customer has kept. Anything not invoiced stays on the challan.'
+          ? `A ${slip.lower} moves the goods; the sale is invoiced from the ${canadian ? 'slip' : 'challan'} later.`
+          : step === 'challan-invoice' ? `Invoice the goods the customer has kept. Anything not invoiced stays on the ${canadian ? 'packing slip' : 'challan'}.`
           : 'Invoice what is left, or part of it. The rest stays on the order.'}
-        submitLabel={step === 'so-challan' ? 'Create challan' : 'Create invoice'}
+        submitLabel={step === 'so-challan' ? `Create ${canadian ? 'packing slip' : 'challan'}` : 'Create invoice'}
         header={
           <>
             <Field label={step === 'so-challan' ? 'Challan date' : 'Invoice date'}><Input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></Field>
@@ -405,6 +407,7 @@ function WhatsNext(p: {
   onSoInvoice: () => void; onSoChallan: () => void; onChallanInvoice: () => void; onApply: () => void; onRefund: () => void; onOpenDraft: () => void;
 }) {
   const { kind, doc } = p;
+  const slip = useSalesDoc('challan');
   let text: string | null = null;
   let buttons: React.ReactNode = null;
   if (kind === 'estimate') {
@@ -421,14 +424,14 @@ function WhatsNext(p: {
       buttons = p.canEdit && <Button size="sm" onClick={p.onConfirm} disabled={p.busy}>Mark as Confirmed</Button>;
     } else if (doc.status === 'open' || doc.status === 'partially_invoiced') {
       text = 'Convert the sales order into packages, shipments or invoices.';
-      buttons = p.canCreate && <><Button size="sm" onClick={p.onSoInvoice} disabled={p.busy}>Convert to Invoice</Button><Button size="sm" variant="outline" onClick={p.onSoChallan} disabled={p.busy}>Create Delivery Challan</Button></>;
+      buttons = p.canCreate && <><Button size="sm" onClick={p.onSoInvoice} disabled={p.busy}>Convert to Invoice</Button><Button size="sm" variant="outline" onClick={p.onSoChallan} disabled={p.busy}>Create {slip.noun}</Button></>;
     }
   } else if (kind === 'challan') {
     if (doc.status === 'draft') {
-      text = 'Mark this delivery challan as open once the goods leave.';
+      text = `Mark this ${slip.lower} as open once the goods leave.`;
       buttons = p.canEdit && <Button size="sm" onClick={p.onOpen} disabled={p.busy}>Mark as Open</Button>;
     } else if ((doc.status === 'open' || doc.status === 'partially_invoiced') && doc.challanType !== 'job_work') {
-      text = 'Convert this delivery challan to an invoice once the customer keeps the goods.';
+      text = `Convert this ${slip.lower} to an invoice once the customer keeps the goods.`;
       buttons = p.canCreate && <Button size="sm" onClick={p.onChallanInvoice} disabled={p.busy}>Convert to Invoice</Button>;
     }
   } else if (kind === 'credit-note' && doc.status === 'draft' && doc.approvalStatus === 'pending') {
@@ -457,7 +460,9 @@ function WhatsNext(p: {
 
 /** The Details side of the switch: Zoho's grid, the customer, the items and the totals. */
 function Details({ kind, doc, z }: { kind: SalesDocKindZ; doc: EditableSalesDoc; z: string }) {
-  const info = SALES_DOC[kind];
+  const info = useSalesDoc(kind);
+  const slip = useSalesDoc('challan');
+  const country = useAppStore((st) => st.org?.country) ?? null;
   const contact = useAppStore((s) => s.contacts.find((c) => c.id === doc.customerId));
   const address = (a?: { line1: string; city: string; pincode: string; stateCode: string }) =>
     a && (a.line1 || a.city) ? [a.line1, [a.city, a.pincode].filter(Boolean).join(' '), GST_STATES[a.stateCode]].filter(Boolean).join(', ') : '-';
@@ -472,7 +477,7 @@ function Details({ kind, doc, z }: { kind: SalesDocKindZ; doc: EditableSalesDoc;
       f.push(['Delivery Method', doc.deliveryMethod ?? '-']);
       f.push(['Stage', STAGE_LABEL[doc.stage ?? 'order'] ?? '-']);
     }
-    if (kind === 'challan') f.push(['Challan Type', challanTypeLabel(doc.challanType)]);
+    if (kind === 'challan') f.push([country === 'CA' ? 'Reason' : 'Challan Type', challanTypeLabel(doc.challanType, country)]);
     if (kind === 'credit-note') {
       f.push(['Reason', doc.reason ?? '-']);
       f.push(['Invoice#', doc.againstInvoice ? <Link key="inv" href={`/sales/invoices/${doc.againstInvoice.id}`} className="text-link hover:underline">{doc.againstInvoice.number}</Link> : '-']);
@@ -482,13 +487,13 @@ function Details({ kind, doc, z }: { kind: SalesDocKindZ; doc: EditableSalesDoc;
     if (doc.placeOfSupply) f.push(['Place of Supply', GST_STATES[doc.placeOfSupply] ?? provinceName(doc.placeOfSupply)]);
     if ((kind === 'estimate' || kind === 'sales-order') && !isProvince(doc.placeOfSupply)) f.push(['Reverse Charge', doc.reverseCharge ? 'Yes' : 'No']);
     return f;
-  }, [kind, doc, info]);
+  }, [kind, doc, info, country]);
   const links: { label: string; items: { id: string; number: string; href: string }[] }[] = [
     ...(doc.convertedTo ? [{ label: doc.convertedTo.type === 'sales_order' ? 'Sales Order' : 'Invoice', items: [{ ...doc.convertedTo, href: doc.convertedTo.type === 'sales_order' ? `/sales/sales-orders/${doc.convertedTo.id}` : `/sales/invoices/${doc.convertedTo.id}` }] }] : []),
     ...(doc.sourceEstimate ? [{ label: 'Quote', items: [{ ...doc.sourceEstimate, href: `/sales/estimates/${doc.sourceEstimate.id}` }] }] : []),
     ...(doc.salesOrder ? [{ label: 'Sales Order', items: [{ ...doc.salesOrder, href: `/sales/sales-orders/${doc.salesOrder.id}` }] }] : []),
     ...(doc.invoices?.length ? [{ label: 'Invoices', items: doc.invoices.map((i) => ({ ...i, href: `/sales/invoices/${i.id}` })) }] : []),
-    ...(doc.challans?.length ? [{ label: 'Delivery Challans', items: doc.challans.map((c) => ({ ...c, href: `/sales/challans/${c.id}` })) }] : []),
+    ...(doc.challans?.length ? [{ label: slip.plural, items: doc.challans.map((c) => ({ ...c, href: `/sales/challans/${c.id}` })) }] : []),
     ...(doc.purchaseOrders?.length ? [{ label: 'Purchase Orders', items: doc.purchaseOrders.map((p) => ({ ...p, href: `/print/purchase-order/${p.id}` })) }] : []),
     ...(doc.retainers?.length ? [{ label: 'Retainer Invoices', items: doc.retainers.map((r) => ({ ...r, href: `/sales/retainers/${r.id}` })) }] : []),
   ];
@@ -599,7 +604,7 @@ function Details({ kind, doc, z }: { kind: SalesDocKindZ; doc: EditableSalesDoc;
 
 /** Zoho's "Share <Noun> Link": a public link until a date, and Disable All Active Links. */
 function ShareDialog({ kind, doc, onClose }: { kind: SalesDocKindZ; doc: EditableSalesDoc; onClose: () => void }) {
-  const info = SALES_DOC[kind];
+  const info = useSalesDoc(kind);
   // By default, 90 days after the quote's expiry date; never more than 180 days from today.
   const max = plusDays(180);
   const base = doc.expiryDate ? (() => { const d = new Date(`${doc.expiryDate}T00:00:00`); d.setDate(d.getDate() + 90); return localDay(d); })() : plusDays(90);

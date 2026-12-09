@@ -24,6 +24,7 @@ import { useApi } from '@/lib/api/use-api';
 import { usePermission } from '@/lib/store/hooks';
 import { formatINRCompact } from '@/lib/money';
 import { DeleteConfirmDialog, RowActions } from '@/components/shared/row-actions';
+import { useCanadian } from '@/lib/tax/use-ca-rates';
 
 const COPY = {
   receipt: {
@@ -44,7 +45,10 @@ const COPY = {
   },
 } as const;
 
+const DEBIT_NOTE_CA = 'Raised when an invoice charged too little — a price revised upward, goods short-billed. The extra GST/HST goes on the return for the period the note is issued in.';
+
 export function InvoiceKindList({ kind }: { kind: 'receipt' | 'debit_note' }) {
+  const canadian = useCanadian();
   const c = COPY[kind];
   const router = useRouter();
   const canCreate = usePermission('sales', 'create');
@@ -82,7 +86,7 @@ export function InvoiceKindList({ kind }: { kind: 'receipt' | 'debit_note' }) {
     <>
       <PageHeader
         title={c.title}
-        description={c.description}
+        description={canadian && kind === 'debit_note' ? DEBIT_NOTE_CA : c.description}
         actions={canCreate ? (
           <Button size="sm" asChild className="gap-1.5">
             <Link href={c.newHref}><Plus className="size-4" /> {c.newLabel}</Link>
@@ -96,8 +100,12 @@ export function InvoiceKindList({ kind }: { kind: 'receipt' | 'debit_note' }) {
         open={!!deleting} onOpenChange={(v) => { if (!v) setDeleting(null); }}
         title={`Delete ${kind === 'receipt' ? 'sales receipt' : 'debit note'} ${deleting?.number ?? ''}?`}
         description={kind === 'receipt'
-          ? 'The sale and the money taken for it both go: the payment and the invoice entries are reversed in the ledger, and the number is kept as cancelled for GSTR-1. The audit trail keeps a copy. Refused if it has an IRN or an e-way bill, or the payment is matched in Banking.'
-          : 'It is removed and its entry reversed; the number is kept as cancelled for GSTR-1. Refused once anything is received against it.'}
+          ? (canadian
+            ? 'The sale and the money taken for it both go: the payment and the invoice entries are reversed in the ledger, and the number is kept as cancelled. The audit trail keeps a copy. Refused if the payment is matched in Banking.'
+            : 'The sale and the money taken for it both go: the payment and the invoice entries are reversed in the ledger, and the number is kept as cancelled for GSTR-1. The audit trail keeps a copy. Refused if it has an IRN or an e-way bill, or the payment is matched in Banking.')
+          : (canadian
+            ? 'It is removed and its entry reversed; the number is kept as cancelled. Refused once anything is received against it.'
+            : 'It is removed and its entry reversed; the number is kept as cancelled for GSTR-1. Refused once anything is received against it.')}
         doneMessage={`${deleting?.number ?? ''} deleted`}
         reasonRequired={!!deleting && deleting.status !== 'draft'}
         onConfirm={(reason) => invoices.remove(deleting!.id, reason)}

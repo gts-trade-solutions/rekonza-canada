@@ -13,6 +13,15 @@ export const PREF_MODULES: Record<string, PrefModule> = {
   'credit-notes': { type: 'credit_note', title: 'Credit Notes', noun: 'credit note', edit: 'Allow editing of open credit notes' },
 };
 
+/** A Canadian company's names for the challan's page: it calls the paper a packing slip. */
+const CA_SLIP: Pick<PrefModule, 'title' | 'noun' | 'edit'> = { title: 'Packing Slips', noun: 'packing slip', edit: 'Allow editing of open packing slips' };
+
+/** A Preferences page as this company names it. */
+export function prefModule(module: string, canadian: boolean): PrefModule {
+  const m = PREF_MODULES[module] ?? PREF_MODULES.quotes;
+  return canadian && m.type === 'challan' ? { ...m, ...CA_SLIP } : m;
+}
+
 /** A sales document kind's Preferences page and its preference type. */
 export const PREFS_FOR_KIND = {
   estimate: { href: '/settings/preferences/quotes', type: 'estimate', label: 'Quote Preferences' },
@@ -20,3 +29,7 @@ export const PREFS_FOR_KIND = {
   challan: { href: '/settings/preferences/delivery-challans', type: 'challan', label: 'Delivery Challan Preferences' },
   'credit-note': { href: '/settings/preferences/credit-notes', type: 'credit_note', label: 'Credit Note Preferences' },
 } as const;
+
+/** The menu line to a kind's Preferences, in this company's words. */
+export const prefsLabel = (kind: keyof typeof PREFS_FOR_KIND, canadian: boolean) =>
+  canadian && kind === 'challan' ? 'Packing Slip Preferences' : PREFS_FOR_KIND[kind].label;

@@ -25,6 +25,7 @@ import { EmptyState } from '@/components/shared/empty-state';
 import { AsyncPage } from '@/components/shared/async-state';
 import { auditTrail, type AuditChainStatus, type AuditEventRow, type AuditListResponse } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
+import { useCanadian } from '@/lib/tax/use-ca-rates';
 
 const ACTION_TONE: Record<string, string> = {
   create: 'border-emerald-500/40 text-emerald-700 dark:text-emerald-300',
@@ -115,6 +116,7 @@ const PAGE = 300;
 const ACTIONS = ['create', 'update', 'delete', 'approve', 'void', 'send', 'match', 'import', 'export', 'login', 'verify'];
 
 export default function AuditTrailPage() {
+  const canadian = useCanadian();
   const canExport = usePermission('accountant', 'export');
   const [entity, setEntity] = useState('all');
   const [action, setAction] = useState('all');
@@ -172,10 +174,12 @@ export default function AuditTrailPage() {
             The audit trail cannot be switched off, and no one — not an admin, not the auditor, not Rekonza — can edit or delete an entry in it.
           </p>
           <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-            Indian companies keeping books electronically must maintain an edit log recording every change to the
+            {canadian
+              ? <>The CRA expects electronic books and records to be kept in a form it can read and audit, for six years after the end of the last tax year they relate to, with the trail of how each figure was arrived at. Because our ledger only ever adds entries and never edits or deletes them, this record is a by-product of how the system works rather than a feature someone could turn off.</>
+              : <>Indian companies keeping books electronically must maintain an edit log recording every change to the
             accounts, keep it for eight financial years, and must not be able to disable it. Your auditor has to
             confirm it was running all year. Because our ledger only ever adds entries and never edits or deletes
-            them, this record is a by-product of how the system works rather than a feature someone could turn off.
+            them, this record is a by-product of how the system works rather than a feature someone could turn off.</>}
           </p>
           <div className="mt-3 flex flex-wrap gap-1.5">
             <Badge variant="outline" className="gap-1 border-emerald-500/40 text-[10px]">

@@ -3,6 +3,7 @@
 // four, so the list, the record and the form read their words from one place.
 
 import type { EditableSalesKind, CommentTarget } from '@/lib/api/client';
+import { useAppStore } from '@/lib/store';
 
 export type SalesDocKindZ = EditableSalesKind;
 
@@ -45,19 +46,53 @@ export const SALES_DOC: Record<SalesDocKindZ, KindInfo> = {
   },
 };
 
+/**
+ * A Canadian company's names. India's delivery challan (CGST Rule 55) has no
+ * statutory twin in Canada: the paper that travels with goods not yet sold is
+ * the packing slip, so that is what a Canadian company calls it.
+ */
+const CA_NAMES: Partial<Record<SalesDocKindZ, Partial<KindInfo>>> = {
+  challan: {
+    plural: 'Packing Slips', noun: 'Packing Slip', lower: 'packing slip', numberLabel: 'Packing Slip#', dateLabel: 'Packing Slip Date',
+    viewNoun: 'Packing Slips', attachLabel: 'Attach File(s) to Packing Slip',
+  },
+};
+
+const canadian = (country?: string | null) => (country === undefined ? useAppStore.getState().org?.country : country) === 'CA';
+
+/** One kind's names, in the company's country (the signed-in company's, when none is given). */
+export function salesDoc(kind: SalesDocKindZ, country?: string | null): KindInfo {
+  const ca = CA_NAMES[kind];
+  return ca && canadian(country) ? { ...SALES_DOC[kind], ...ca } : SALES_DOC[kind];
+}
+
+/** salesDoc in a component: it follows the company as it loads or changes. */
+export function useSalesDoc(kind: SalesDocKindZ): KindInfo {
+  const country = useAppStore((st) => st.org?.country);
+  return salesDoc(kind, country ?? null);
+}
+
 /** The attachment target each one is filed under (components/shared/attachments). */
 export const ATTACH_TARGET: Record<SalesDocKindZ, string> = {
   estimate: 'estimate', 'sales-order': 'sales_order', challan: 'challan', 'credit-note': 'credit_note',
 };
 
-/** Zoho's challan types, as its form lists them. */
+/** Zoho's challan types, as its form lists them (CGST Rule 55's cases). */
 export const CHALLAN_TYPES = [
   { value: 'supply_on_approval', label: 'Supply on Approval' },
   { value: 'job_work', label: 'Job Work' },
   { value: 'liquid_gas', label: 'Supply of Liquid Gas' },
   { value: 'other', label: 'Others' },
 ];
-export const challanTypeLabel = (v: string | null | undefined) => CHALLAN_TYPES.find((t) => t.value === v)?.label ?? 'Others';
+/** A Canadian packing slip's reasons: Rule 55's liquid-gas case is India's alone. */
+const CA_CHALLAN_TYPES = [
+  { value: 'supply_on_approval', label: 'Goods on Approval' },
+  { value: 'job_work', label: 'Sent to a Contractor' },
+  { value: 'other', label: 'Others' },
+];
+export const challanTypes = (country?: string | null) => (canadian(country) ? CA_CHALLAN_TYPES : CHALLAN_TYPES);
+export const challanTypeLabel = (v: string | null | undefined, country?: string | null) =>
+  [...challanTypes(country), ...CHALLAN_TYPES].find((t) => t.value === v)?.label ?? 'Others';
 
 /** Zoho's credit note reasons (its Reason dropdown, word for word). */
 export const CREDIT_REASONS = [

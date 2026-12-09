@@ -40,7 +40,7 @@ const CATALOGUE: { group: string; blurb: string; blurbCA?: string; reports: Repo
     reports: [
       { title: 'Profit and Loss', href: '/reports/profit-and-loss', description: 'Income less expenses over a period, grouped by category — did we make money?' },
       { title: 'Horizontal Profit and Loss', href: '/reports/profit-and-loss?format=horizontal', description: 'The trading and profit and loss account in T-form: expenses on the left, income on the right.' },
-      { title: 'Profit and Loss (Schedule III)', href: '/reports/schedule-iii?tab=pl', description: 'The statement of profit and loss in the Companies Act layout, with last year beside it.' },
+      { title: 'Profit and Loss (Schedule III)', href: '/reports/schedule-iii?tab=pl', description: 'The statement of profit and loss in the Companies Act layout, with last year beside it.', country: 'IN' },
       { title: 'Income Statement (US GAAP)', href: '/reports/us-gaap?tab=is', description: 'Multi-step: revenue, gross profit, operating income, income before taxes and net income, with last year beside it.' },
       { title: 'Cash Flows (US GAAP)', href: '/reports/us-gaap?tab=cf', description: 'Operating, investing and financing activities by the indirect method, tied to the balance sheet cash.' },
       { title: 'Cash Flow Statement', href: '/reports/cash-flow', description: 'Where cash actually came from and went.' },
@@ -48,7 +48,7 @@ const CATALOGUE: { group: string; blurb: string; blurbCA?: string; reports: Repo
       { title: 'Cash-flow Forecast', href: '/reports/cash-forecast', description: 'Bank and cash over the next weeks, from what is due in and out.' },
       { title: 'Balance Sheet', href: '/reports/balance-sheet', description: 'What we own and owe on a single date, grouped by category.' },
       { title: 'Horizontal Balance Sheet', href: '/reports/balance-sheet?format=horizontal', description: 'Liabilities and equities beside assets, in T-form.' },
-      { title: 'Balance Sheet (Schedule III)', href: '/reports/schedule-iii', description: 'The balance sheet in the Companies Act layout, with last year and the ageing tables.' },
+      { title: 'Balance Sheet (Schedule III)', href: '/reports/schedule-iii', description: 'The balance sheet in the Companies Act layout, with last year and the ageing tables.', country: 'IN' },
       { title: 'Balance Sheet (US GAAP)', href: '/reports/us-gaap', description: "Classified, in order of liquidity: current assets and liabilities first, stockholders' equity last, with last year beside it." },
       { title: "Stockholders' Equity (US GAAP)", href: '/reports/us-gaap?tab=eq', description: 'Paid-in capital, retained earnings and other comprehensive income: opening, movements and closing for both years.' },
       { title: 'Business Performance Ratios', href: '/reports/business-ratios', description: 'Margin, liquidity and collection speed, explained in plain terms.' },
@@ -74,7 +74,7 @@ const CATALOGUE: { group: string; blurb: string; blurbCA?: string; reports: Repo
       { title: 'Realised Exchange Gain or Loss', href: '/reports/realised-fx', description: 'The exchange difference on foreign-currency invoices and bills settled in the period.' },
       { title: 'Unrealised Exchange Gain or Loss', href: '/reports/unrealised-fx', description: 'What open foreign-currency documents would gain or lose at the closing rates.' },
       // Status review 7 (builder A).
-      { title: 'Budget vs Actuals', href: '/reports/budget-vs-actuals', description: 'Each account against its budget by month, quarter or year: variance in rupees and per cent, favourable or not.' },
+      { title: 'Budget vs Actuals', href: '/reports/budget-vs-actuals', description: 'Each account against its budget by month, quarter or year: variance in amount and per cent, favourable or not.' },
       { title: 'Cost Centre Costing', href: '/accountant/budgets?tab=costing', description: 'Each cost centre’s budget against its own income and expense.' },
       { title: 'Reversed Vouchers', href: '/accountant/reversed-vouchers', description: 'Every reversal pair with its reason and who did it.' },
       { title: 'Custom Reports', href: '/reports/custom-reports', description: 'Reports saved from Customize Report with their filters: private or shared with the company.' },

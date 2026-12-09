@@ -13,6 +13,7 @@ import {
 import { forbidden } from '@/lib/server/http';
 import { hasPermission } from '@/lib/rbac';
 import { currencySymbol, moneyLocale } from '@/lib/money';
+import { fyOf, fyRange } from '@/lib/date-range';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Fixed assets: the register, depreciation runs, disposals and the Income-tax
@@ -45,8 +46,8 @@ export const GET = route(
 
     switch (q.view) {
       case 'disposals': {
-        // The Disposals report: each disposal with its gain or loss, tied to the ledger.
-        const fyFrom = `${lastFy()}-04-01`;
+        // The Disposals report: each disposal with its gain or loss, tied to the ledger, from the start of the company's fiscal year.
+        const fyFrom = fyRange(fyOf(new Date().toISOString().slice(0, 10))).from;
         return disposalsReport(db, orgId, q.from ?? fyFrom, q.to ?? new Date().toISOString().slice(0, 10));
       }
       case 'schedule': {

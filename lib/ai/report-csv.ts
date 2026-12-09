@@ -11,6 +11,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import type { AiReport, ReportCell, ReportUnit } from './reports';
+import { baseCurrency, currencyName, moneyLocale } from '../money';
 
 const BOM = String.fromCharCode(0xfeff);
 const FORMULA_START = new Set(['=', '+', '-', '@']);
@@ -40,7 +41,7 @@ function figure(v: ReportCell, unit?: ReportUnit): string {
 function unitWord(unit: ReportUnit, side?: 'Dr' | 'Cr'): string {
   switch (unit) {
     case 'inr':
-      return side ? `INR ${side}` : 'INR';
+      return side ? `${baseCurrency()} ${side}` : baseCurrency();
     case 'pct':
       return '%';
     case 'days':
@@ -62,6 +63,8 @@ export interface CsvMeta {
   generatedAt: Date;
   /** The site's address, so the source in the sheet can be opened. */
   origin?: string;
+  /** The company's time zone, for the time it was made. India's when not given for rupee books; the reader's own otherwise. */
+  timeZone?: string;
 }
 
 export function reportToCsv(r: AiReport, meta: CsvMeta): string {
@@ -73,9 +76,10 @@ export function reportToCsv(r: AiReport, meta: CsvMeta): string {
   row([safeText(r.title)]);
   row([safeText(r.subtitle)]);
   row(['Organisation', safeText(meta.orgName)]);
-  row(['Generated', meta.generatedAt.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })]);
+  const rupees = baseCurrency() === 'INR';
+  row(['Generated', meta.generatedAt.toLocaleString(moneyLocale().locale, { timeZone: meta.timeZone ?? (rupees ? 'Asia/Kolkata' : undefined) })]);
   row(['Source', `${r.source.label} — ${meta.origin ?? ''}${r.source.href}`]);
-  row(['Amounts', 'Indian rupees, to the paisa']);
+  row(['Amounts', rupees ? 'Indian rupees, to the paisa' : `${currencyName()}s, to the cent`]);
   gap();
 
   if (r.kpis.length) {

@@ -3,6 +3,7 @@
 // exactly as the original was.
 
 import { z } from 'zod';
+import { PAYMENT_MODES } from '../payment-modes';
 import type { CreateInvoiceInput } from './services/sales';
 import { hasPermission } from '../rbac';
 import type { RoleName } from '../types';
@@ -86,7 +87,7 @@ export const CreateInput = z.object({
   billExpenseIds: z.array(z.union([z.string(), z.number()])).max(200).optional(),
   /** Paid at the counter: the receipt is recorded with the sale (a sales receipt). */
   paidAtSale: z.object({
-    mode: z.enum(['cash', 'cheque', 'neft', 'rtgs', 'imps', 'upi', 'card', 'netbanking', 'other']),
+    mode: z.enum(PAYMENT_MODES),
     bankAccountId: z.union([z.string(), z.number()]),
     reference: z.string().trim().max(100).nullish(),
   }).nullish(),

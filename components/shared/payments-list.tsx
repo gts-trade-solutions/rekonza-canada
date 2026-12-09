@@ -36,10 +36,13 @@ import { payments as paymentApi, type PaymentListItem, type PaymentListResponse 
 import { useApi } from '@/lib/api/use-api';
 import { ApplyPaymentDialog } from '@/components/shared/apply-payment-dialog';
 import { PaymentsUncategorisedPanel, PaymentsUncategorisedTabs, usePaymentsView } from '@/components/shared/payments-uncategorised';
+import { companyModeLabel } from '@/lib/use-payment-modes';
+import { useCanadian } from '@/lib/tax/use-ca-rates';
 
 export function PaymentsList({ kind }: { kind: 'received' | 'made' }) {
   const router = useRouter();
   const isReceipt = kind === 'received';
+  const canadian = useCanadian();
   const canCreate = usePermission(isReceipt ? 'sales' : 'purchases', 'create');
   const canEdit = usePermission(isReceipt ? 'sales' : 'purchases', 'edit');
   const canDelete = usePermission(isReceipt ? 'sales' : 'purchases', 'void');
@@ -76,7 +79,7 @@ export function PaymentsList({ kind }: { kind: 'received' | 'made' }) {
       sortValue: (r) => r.date,
       cell: (r) => new Date(r.date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: '2-digit' }),
     },
-    { key: 'mode', header: 'Mode', sortValue: (r) => r.mode, cell: (r) => <Badge variant="secondary" className="uppercase text-[10px]">{r.mode}</Badge> },
+    { key: 'mode', header: 'Mode', sortValue: (r) => r.mode, cell: (r) => <Badge variant="secondary" className="text-[10px]">{companyModeLabel(r.mode)}</Badge> },
     { key: 'bank', header: 'Account', sortValue: (r) => r.bankName, cell: (r) => <span className="text-sm">{r.bankName}</span> },
     {
       key: 'ref',
@@ -148,7 +151,7 @@ export function PaymentsList({ kind }: { kind: 'received' | 'made' }) {
     { key: 'ref', header: 'Reference Number', sortValue: (r) => r.reference ?? '', cell: (r) => r.reference ?? '' },
     { key: 'contact', header: 'Customer Name', sortValue: (r) => r.contactName, cell: (r) => r.contactName },
     { key: 'docs', header: 'Invoice#', sortValue: (r) => (r.documentNumbers ?? []).join(','), cell: (r) => (r.documentNumbers ?? []).join(', ') },
-    { key: 'mode', header: 'Mode', sortValue: (r) => r.mode, cell: (r) => <span className="capitalize">{r.mode}</span> },
+    { key: 'mode', header: 'Mode', sortValue: (r) => r.mode, cell: (r) => <span>{companyModeLabel(r.mode)}</span> },
     { key: 'amount', header: 'Amount', align: 'right', sortValue: (r) => r.amountPaise + r.tdsPaise + r.bankChargesPaise, cell: (r) => <Money value={r.amountPaise + r.tdsPaise + r.bankChargesPaise} className="font-medium" /> },
     {
       key: 'unapplied', header: 'Unused Amount', align: 'right', sortValue: (r) => r.unappliedPaise,
@@ -167,9 +170,13 @@ export function PaymentsList({ kind }: { kind: 'received' | 'made' }) {
       <PageHeader
         title={isReceipt ? 'Payments Received' : 'Payments Made'}
         description={
-          isReceipt
-            ? 'One receipt can settle several invoices. TDS the customer withheld still settles the invoice, even though it never reaches the bank.'
-            : 'One payment run can settle several bills. TDS withheld is owed to the government, not to the vendor.'
+          canadian
+            ? (isReceipt
+              ? 'One receipt can settle several invoices.'
+              : 'One payment run can settle several bills. Part XIII tax held back from a non-resident is owed to the CRA, not to them.')
+            : isReceipt
+              ? 'One receipt can settle several invoices. TDS the customer withheld still settles the invoice, even though it never reaches the bank.'
+              : 'One payment run can settle several bills. TDS withheld is owed to the government, not to the vendor.'
         }
         actions={
           <>

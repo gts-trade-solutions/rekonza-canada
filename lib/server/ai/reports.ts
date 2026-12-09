@@ -14,6 +14,7 @@ import 'server-only';
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { formatFigure, type AiReport, type ReportChart, type ReportKpi, type ReportTable } from '../../ai/reports';
+import { moneyLocale } from '../../money';
 import { formatDay } from './time';
 
 /** A report before the tool's key is put on it. */
@@ -28,6 +29,8 @@ export const monthLabel = (m: string) => `${MONTHS[Number(m.slice(5, 7)) - 1]} $
 export const shareOf = (part: number, whole: number): number | null => (whole ? (part / whole) * 100 : null);
 export const changeOf = (now: number, before: number): number | null => (before ? ((now - before) / Math.abs(before)) * 100 : null);
 const money = (paise: number) => formatFigure(paise, 'inr');
+/** A count with the company's digit grouping: 1,00,000 in India, 100,000 in Canada. */
+const countOf = (n: number) => n.toLocaleString(moneyLocale().locale);
 const sum = (xs: number[]) => xs.reduce((t, x) => t + x, 0);
 
 /** A short, stable key for a lookup and its arguments. */
@@ -111,7 +114,7 @@ export function accountBalanceReport(p: {
 
   const biggest = [...p.lines].sort((a, b) => Math.max(b.debitPaise, b.creditPaise) - Math.max(a.debitPaise, a.creditPaise))[0];
   const moved = Math.abs(p.closingPaise) - Math.abs(p.openingPaise);
-  const insights = [`${p.lines.length.toLocaleString('en-IN')} entr${p.lines.length === 1 ? 'y' : 'ies'} between ${formatDay(p.from)} and ${formatDay(p.to)}.`];
+  const insights = [`${countOf(p.lines.length)} entr${p.lines.length === 1 ? 'y' : 'ies'} between ${formatDay(p.from)} and ${formatDay(p.to)}.`];
   if (side(p.openingPaise) === side(p.closingPaise) && moved !== 0) {
     insights.push(`The balance ${moved > 0 ? 'rose' : 'fell'} by ${money(Math.abs(moved))} over the period.`);
   }
@@ -415,7 +418,7 @@ export function documentsReport(p: {
   const late = p.docs.filter((d) => (d.daysOverdue ?? 0) > 0).sort((a, b) => (b.daysOverdue ?? 0) - (a.daysOverdue ?? 0));
   return {
     title: inv ? 'Invoices found' : 'Bills found',
-    subtitle: `${p.matching.toLocaleString('en-IN')} matching · the ${p.docs.length} most recent listed`,
+    subtitle: `${countOf(p.matching)} matching · the ${p.docs.length} most recent listed`,
     kpis: [
       kpi({ label: inv ? 'Invoices' : 'Bills', value: p.matching, unit: 'count' }),
       kpi({ label: 'Total value', value: p.totalValue, unit: 'inr' }),
@@ -856,11 +859,14 @@ export function complianceReport(p: {
   from: string;
   to: string;
   rows: { title: string; period: string; due: string; status: string; daysLeft: number }[];
+  /** A Canadian company's: its own title and screen. */
+  title?: string;
+  source?: { label: string; href: string };
 }): ReportDraft {
   const count = (s: string) => p.rows.filter((r) => r.status === s).length;
   const overdue = count('overdue');
   return {
-    title: 'Compliance calendar',
+    title: p.title ?? 'Compliance calendar',
     subtitle: between(p.from, p.to),
     kpis: [
       kpi({ label: 'Overdue', value: overdue, unit: 'count', tone: overdue ? 'bad' : 'good' }),
@@ -874,12 +880,84 @@ export function complianceReport(p: {
         r.title,
         r.period,
         formatDay(r.due),
-        r.status === 'due_soon' ? `Due in ${r.daysLeft} days` : r.status === 'overdue' ? `Overdue by ${-r.daysLeft} days` : r.status === 'done' ? 'Done' : 'Upcoming',
+        r.status === 'due_soon' ? `Due in ${r.daysLeft} days` : r.status === 'overdue' ? `Overdue by ${-r.daysLeft} days` : r.status === 'unmarked' ? 'Not marked filed' : r.status === 'done' ? 'Done' : 'Upcoming',
       ]),
       15,
     ),
     insights: overdue ? [`${overdue} filing${overdue === 1 ? ' is' : 's are'} past the due date; late fees and interest run until filed.`] : [],
-    source: { label: 'Compliance calendar', href: '/gst/compliance-calendar' },
+    source: p.source ?? { label: 'Compliance calendar', href: '/gst/compliance-calendar' },
+  };
+}
+
+// ── A Canadian company's GST/HST return ──────────────────────────────────────
+
+export function salesTaxReport(p: {
+  from: string;
+  to: string;
+  due: string;
+  collected: number;
+  itc: number;
+  net: number;
+  byProvince: { name: string; taxable: number; gst: number; hst: number }[];
+  provincial: { name: string; remit: number }[];
+  ledgerDifferences: string[];
+}): ReportDraft {
+  const rows = p.byProvince.filter((r) => r.taxable || r.gst || r.hst);
+  return {
+    title: 'GST/HST return',
+    subtitle: `${between(p.from, p.to)} · due ${formatDay(p.due)}`,
+    kpis: [
+      kpi({ label: 'GST/HST collected', value: p.collected, unit: 'inr', note: 'Line 105' }),
+      kpi({ label: 'Input tax credits', value: p.itc, unit: 'inr', note: 'Line 108' }),
+      kpi({ label: p.net >= 0 ? 'Net tax owing' : 'Refund claimed', value: Math.abs(p.net), unit: 'inr', tone: p.net > 0 ? 'warn' : 'good', note: p.net > 0 ? `Pay by ${formatDay(p.due)}` : 'Line 114' }),
+      ...p.provincial.filter((x) => x.remit).slice(0, 1).map((x) => kpi({ label: `${x.name} to remit`, value: x.remit, unit: 'inr' })),
+    ],
+    chart: rows.length > 1
+      ? { kind: 'bar', unit: 'inr', categoryLabel: 'Place of supply', categories: rows.map((r) => r.name), series: [{ name: 'GST', values: rows.map((r) => r.gst) }, { name: 'HST', values: rows.map((r) => r.hst) }], stacked: true }
+      : null,
+    table: table(
+      [{ label: 'Place of supply' }, { label: 'Taxable sales', unit: 'inr' }, { label: 'GST', unit: 'inr' }, { label: 'HST', unit: 'inr' }],
+      rows.map((r) => [r.name, r.taxable, r.gst, r.hst]),
+      14,
+      ['Total', sum(rows.map((r) => r.taxable)), sum(rows.map((r) => r.gst)), sum(rows.map((r) => r.hst))],
+    ),
+    insights: [
+      `The return for this period is due by ${formatDay(p.due)}; any net tax is paid by the same day.`,
+      ...p.ledgerDifferences,
+    ],
+    source: { label: 'GST/HST Return', href: '/sales-tax' },
+  };
+}
+
+// ── A Canadian company's payroll ─────────────────────────────────────────────
+
+export function caPayrollReport(p: {
+  runs: { payDate: string; status: string; employees: number; gross: number; net: number }[];
+  latest: { payDate: string; gross: number; net: number; withheld: number; employees: number } | null;
+  unpaidRemittances: number;
+}): ReportDraft {
+  const ordered = [...p.runs].sort((a, b) => a.payDate.localeCompare(b.payDate)).slice(-12);
+  return {
+    title: 'Payroll',
+    subtitle: p.latest ? `Latest pay day: ${formatDay(p.latest.payDate)}` : 'No pay runs yet',
+    kpis: p.latest
+      ? [
+          kpi({ label: 'Gross pay', value: p.latest.gross, unit: 'inr' }),
+          kpi({ label: 'Net pay', value: p.latest.net, unit: 'inr' }),
+          kpi({ label: 'Employees', value: p.latest.employees, unit: 'count' }),
+          kpi({ label: 'CPP, EI and tax', value: p.latest.withheld, unit: 'inr', note: 'Withheld from pay, to remit' }),
+        ]
+      : [],
+    chart: ordered.length > 1
+      ? { kind: 'line', unit: 'inr', categoryLabel: 'Pay day', categories: ordered.map((r) => formatDay(r.payDate)), series: [{ name: 'Gross', values: ordered.map((r) => r.gross) }, { name: 'Net', values: ordered.map((r) => r.net) }] }
+      : null,
+    table: table(
+      [{ label: 'Pay day' }, { label: 'Status' }, { label: 'Employees', unit: 'count' }, { label: 'Gross', unit: 'inr' }, { label: 'Net', unit: 'inr' }],
+      p.runs.map((r) => [formatDay(r.payDate), r.status, r.employees, r.gross, r.net]),
+      12,
+    ),
+    insights: p.unpaidRemittances ? [`${p.unpaidRemittances} source deduction remittance${p.unpaidRemittances === 1 ? ' is' : 's are'} past due and not yet recorded as paid.`] : [],
+    source: { label: 'Pay runs', href: '/payroll/canada' },
   };
 }
 

@@ -40,7 +40,7 @@ const RENAME: [code: string, name: string, description: string][] = [
 ];
 
 /** The Indian heads a Canadian company does not post to. */
-const INDIA_ONLY = [
+export const INDIA_ONLY = [
   CODE.ITC_CESS, CODE.GST_ON_ADVANCES, CODE.ITC_RECLAIMABLE, CODE.TDS_RECEIVABLE, CODE.TCS_RECEIVABLE,
   CODE.RCM_PAYABLE, CODE.GST_CESS, CODE.GST_TDS_PAYABLE, CODE.GST_TCS_PAYABLE, CODE.LWF_PAYABLE,
   CODE.COMPOSITION_TAX, CODE.ITC_REVERSED_EXEMPT,

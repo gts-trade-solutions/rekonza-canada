@@ -19,6 +19,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { MONTHS, fyLabel, fyStartYear } from '@/lib/analytics/dates';
+import { fyRange, fyStartMonth } from '@/lib/date-range';
 import { formatValue } from '@/lib/analytics/format';
 import { applyFilters, columnOf, dateSpan, distinctValues } from '@/lib/analytics/query';
 import type { Cell, ColumnSchema, DatasetData, Filter } from '@/lib/analytics/types';
@@ -52,18 +53,21 @@ interface DatePreset {
 export function datePresets(span: { min: string; max: string }): DatePreset[] {
   const [y, m] = span.max.split('-').map(Number);
   const fy = fyStartYear(span.max);
-  // Financial quarters start in April, July, October and January.
-  const qStart = m >= 4 ? 4 + Math.floor((m - 4) / 3) * 3 : 1;
-  const [qe_y, qe_m] = shift(y, qStart, 2);
+  // Financial quarters count from the month the company's year starts: April, July, October and January in India.
+  const sm = fyStartMonth();
+  const qStart = ((sm - 1 + Math.floor(((m - sm + 12) % 12) / 3) * 3) % 12) + 1;
+  const qYear = qStart > m ? y - 1 : y;
+  const [qe_y, qe_m] = shift(qYear, qStart, 2);
+  const thisFy = fyRange(fy), lastFy = fyRange(fy - 1);
   const [l12_y, l12_m] = shift(y, m, -11);
   const out: DatePreset[] = [
     { key: 'month', label: `Latest month · ${MONTHS[m - 1]} ${y}`, from: start(y, m), to: end(y, m) },
-    { key: 'quarter', label: 'Latest financial quarter', from: start(y, qStart), to: end(qe_y, qe_m) },
+    { key: 'quarter', label: 'Latest financial quarter', from: start(qYear, qStart), to: end(qe_y, qe_m) },
     { key: 'l12m', label: 'Last 12 months', from: start(l12_y, l12_m), to: end(y, m) },
-    { key: 'fy', label: `Latest financial year · ${fyLabel(fy)}`, from: `${fy}-04-01`, to: `${fy + 1}-03-31` },
+    { key: 'fy', label: `Latest financial year · ${fyLabel(fy)}`, from: thisFy.from, to: thisFy.to },
   ];
-  if (span.min < `${fy}-04-01`) {
-    out.push({ key: 'pfy', label: `Previous financial year · ${fyLabel(fy - 1)}`, from: `${fy - 1}-04-01`, to: `${fy}-03-31` });
+  if (span.min < thisFy.from) {
+    out.push({ key: 'pfy', label: `Previous financial year · ${fyLabel(fy - 1)}`, from: lastFy.from, to: lastFy.to });
   }
   return out;
 }

@@ -96,7 +96,7 @@ function trimHistory(history: AgentInput['history']): ChatMessage[] {
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 
 export async function runAgent(input: AgentInput): Promise<AgentResult> {
-  const specs = toolSpecsFor(input.tools.role, input.tools.ownerId);
+  const specs = toolSpecsFor(input.tools.role, input.tools.ownerId, input.tools.country ?? 'IN');
   const messages: ChatMessage[] = [
     { role: 'system', content: buildSystemPrompt(input.prompt) },
     ...trimHistory(input.history),

@@ -34,9 +34,21 @@ import { booksStartDate } from './opening-balances';
 import type { Sheet } from '../../xlsx';
 
 const MODULES = ['sales', 'purchases', 'banking', 'accountant'] as const;
-const label = (y: number) => `${y}-${String((y + 1) % 100).padStart(2, '0')}`;
-const range = (y: number) => ({ from: `${y}-04-01`, to: `${y + 1}-03-31` });
-const fyOf = (d: string) => Number(d.slice(0, 4)) - (Number(d.slice(5, 7)) < 4 ? 1 : 0);
+// The company's fiscal year: April to March in India, its own month (usually
+// January) in Canada. A year is named by the calendar year it starts in.
+const label = (y: number, sm: number) => (sm === 1 ? String(y) : `${y}-${String((y + 1) % 100).padStart(2, '0')}`);
+const range = (y: number, sm: number) => ({
+  from: `${y}-${String(sm).padStart(2, '0')}-01`,
+  to: new Date(Date.UTC(y + 1, sm - 1, 0)).toISOString().slice(0, 10),
+});
+const fyOf = (d: string, sm: number) => Number(d.slice(0, 4)) - (Number(d.slice(5, 7)) < sm ? 1 : 0);
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+/** The month the company's fiscal year starts, 1–12. */
+async function startMonthOf(ex: Executor, orgId: number): Promise<number> {
+  const o = await ex.selectFrom('organizations').select('fiscal_year_start_month').where('id', '=', orgId).executeTakeFirst();
+  return Number(o?.fiscal_year_start_month ?? 4) || 4;
+}
 
 export interface FinancialYearRow {
   fyStart: number;
@@ -57,8 +69,9 @@ export interface FinancialYearRow {
 /** Every year from the one the books start in to the current one. */
 export async function listYears(ex: Executor, orgId: number, today = new Date().toISOString().slice(0, 10)): Promise<FinancialYearRow[]> {
   const start = await booksStartDate(ex, orgId);
-  const first = fyOf(start.date);
-  const current = fyOf(today);
+  const sm = await startMonthOf(ex, orgId);
+  const first = fyOf(start.date, sm);
+  const current = fyOf(today, sm);
   const rows = await ex.selectFrom('financial_years').selectAll().where('org_id', '=', orgId).execute();
   const by = new Map(rows.map((r) => [r.fy_start, r]));
   const lastClosed = Math.max(-1, ...rows.filter((r) => r.status === 'closed').map((r) => r.fy_start));
@@ -69,7 +82,7 @@ export async function listYears(ex: Executor, orgId: number, today = new Date().
     const closed = r?.status === 'closed';
     if (!closed && y < current && firstOpenEnded === null) firstOpenEnded = y;
     out.push({
-      fyStart: y, label: label(y), ...range(y),
+      fyStart: y, label: label(y, sm), ...range(y, sm),
       status: closed ? 'closed' : y === current ? 'current' : 'open',
       closedAt: r?.closed_at ? new Date(String(r.closed_at)).toISOString() : null,
       netProfitPaise: r?.net_profit != null ? toPaiseFromSql(r.net_profit) : null,
@@ -85,7 +98,7 @@ export async function listYears(ex: Executor, orgId: number, today = new Date().
 
 /** The checks for closing a year: the period checks, plus depreciation and openings. */
 export async function yearChecks(ex: Executor, orgId: number, fyStart: number) {
-  const { from, to } = range(fyStart);
+  const { from, to } = range(fyStart, await startMonthOf(ex, orgId));
   return closeChecks(ex, orgId, from, to, { yearEnd: true });
 }
 
@@ -94,12 +107,13 @@ export async function closeYear(
   opts: { overrideReason?: string | null; today?: string } = {},
 ) {
   const today = opts.today ?? new Date().toISOString().slice(0, 10);
-  const { from, to } = range(fyStart);
-  if (to >= today) throw badRequest(`FY ${label(fyStart)} has not ended yet; it can be closed from 1 April ${fyStart + 1}.`);
+  const sm = await startMonthOf(trx, orgId);
+  const { from, to } = range(fyStart, sm);
+  if (to >= today) throw badRequest(`FY ${label(fyStart, sm)} has not ended yet; it can be closed from 1 ${MONTH_NAMES[sm - 1]} ${fyStart + 1}.`);
   const years = await listYears(trx, orgId, today);
   const row = years.find((y) => y.fyStart === fyStart);
-  if (!row) throw badRequest(`The books do not cover FY ${label(fyStart)}.`);
-  if (row.status === 'closed') throw conflict(`FY ${label(fyStart)} is already closed.`);
+  if (!row) throw badRequest(`The books do not cover FY ${label(fyStart, sm)}.`);
+  if (row.status === 'closed') throw conflict(`FY ${label(fyStart, sm)} is already closed.`);
   if (!row.canClose) {
     const earlier = years.filter((y) => y.fyStart < fyStart && y.status !== 'closed').map((y) => y.label);
     throw conflict(`Close the earlier year${earlier.length > 1 ? 's' : ''} first: FY ${earlier.join(', ')}.`);
@@ -119,7 +133,7 @@ export async function closeYear(
       .where('org_id', '=', orgId).where('module', '=', m).executeTakeFirst();
     const current = lock?.locked_upto ? String(lock.locked_upto).slice(0, 10) : null;
     if (current && current >= to) continue;
-    const values = { locked_upto: to, reason: `FY ${label(fyStart)} closed`, locked_by_user_id: userId };
+    const values = { locked_upto: to, reason: `FY ${label(fyStart, sm)} closed`, locked_by_user_id: userId };
     if (lock) await trx.updateTable('transaction_locks').set(values).where('id', '=', lock.id).execute();
     else await trx.insertInto('transaction_locks').values({ org_id: orgId, module: m, ...values }).execute();
   }
@@ -148,15 +162,16 @@ export async function closeYear(
 export async function reopenYear(trx: Trx, orgId: number, userId: number | null, fyStart: number, reason: string) {
   if (reason.trim().length < 5) throw badRequest('Say why the year is being reopened.');
   const years = await listYears(trx, orgId);
+  const sm = await startMonthOf(trx, orgId);
   const row = years.find((y) => y.fyStart === fyStart);
-  if (!row || row.status !== 'closed') throw notFound(`FY ${label(fyStart)} is not closed.`);
+  if (!row || row.status !== 'closed') throw notFound(`FY ${label(fyStart, sm)} is not closed.`);
   if (!row.canReopen) throw conflict('Only the latest closed year can be reopened. Reopen the later ones first.');
   const previous = years.filter((y) => y.status === 'closed' && y.fyStart < fyStart).map((y) => y.to).sort().pop() ?? null;
-  const { to } = range(fyStart);
+  const { to } = range(fyStart, sm);
   for (const m of MODULES) {
     // Only locks this close set, or that stop at its year end, are moved back.
     await trx.updateTable('transaction_locks')
-      .set({ locked_upto: previous, reason: previous ? `FY ${label(fyStart - 1)} closed` : null, locked_by_user_id: userId })
+      .set({ locked_upto: previous, reason: previous ? `FY ${label(fyStart - 1, sm)} closed` : null, locked_by_user_id: userId })
       .where('org_id', '=', orgId).where('module', '=', m).where('locked_upto', '=', to).execute();
   }
   await trx.updateTable('financial_years').set({
@@ -166,7 +181,8 @@ export async function reopenYear(trx: Trx, orgId: number, userId: number | null,
 
 /** The year's statements in one workbook: for the file, the auditor, and the archive. */
 export async function yearPack(ex: Executor, orgId: number, fyStart: number): Promise<{ filename: string; sheets: Sheet[] }> {
-  const { from, to } = range(fyStart);
+  const sm = await startMonthOf(ex, orgId);
+  const { from, to } = range(fyStart, sm);
   const org = await ex.selectFrom('organizations').select(['name']).where('id', '=', orgId).executeTakeFirstOrThrow();
   const [tb, pl, bs, entries] = await Promise.all([
     trialBalance(ex, orgId, to),
@@ -215,5 +231,5 @@ export async function yearPack(ex: Executor, orgId: number, fyStart: number): Pr
           e.display_name ?? '', Number(e.debit) || null, Number(e.credit) || null, e.description ?? ''])],
     },
   ];
-  return { filename: `${org.name.replace(/[^\w-]+/g, '_')}_FY${label(fyStart)}.xlsx`, sheets };
+  return { filename: `${org.name.replace(/[^\w-]+/g, '_')}_FY${label(fyStart, sm)}.xlsx`, sheets };
 }

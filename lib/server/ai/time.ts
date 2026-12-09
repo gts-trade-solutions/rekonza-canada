@@ -38,9 +38,10 @@ export function fyStartOf(date: string, startMonth = 4): string {
   return `${year}-${String(startMonth).padStart(2, '0')}-01`;
 }
 
-/** 'FY 2026-27' for any date inside it. */
+/** 'FY 2026-27' for any date inside it; 'FY 2026' for a year that is the calendar year. */
 export function fyLabelOf(date: string, startMonth = 4): string {
   const start = Number(fyStartOf(date, startMonth).slice(0, 4));
+  if (startMonth === 1) return `FY ${start}`;
   return `FY ${start}-${String((start + 1) % 100).padStart(2, '0')}`;
 }
 

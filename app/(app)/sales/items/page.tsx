@@ -46,6 +46,7 @@ import { useAppStore } from '@/lib/store';
 import type { ViewField } from '@/lib/custom-views';
 import { useApi } from '@/lib/api/use-api';
 import { useCanSeeCosts, usePermission } from '@/lib/store/hooks';
+import { useCanadian } from '@/lib/tax/use-ca-rates';
 
 type View = 'all' | 'active' | 'inactive' | 'goods' | 'service';
 type SortKey = 'name' | 'sku' | 'rate';
@@ -78,6 +79,7 @@ const fileName = (r: ItemRow) => (r.sku || r.name).replace(/[^A-Za-z0-9._-]+/g, 
 interface HsnChange { id: string; at: string; actor: string | null; itemId: string | null; item: string | null; from: string | null; to: string | null }
 
 export default function ItemsPage() {
+  const canadian = useCanadian();
   const router = useRouter();
   const canCreate = usePermission('sales', 'create');
   const canSeeCosts = useCanSeeCosts();
@@ -311,7 +313,9 @@ export default function ItemsPage() {
         title="Items"
         description={
           canSeeCosts
-            ? 'HSN/SAC codes and GST rates flow automatically onto every invoice and bill. Open an item to see it, its transactions and its history.'
+            ? (canadian
+              ? 'Whether an item is taxable, and its price, flow onto every invoice and bill; the customer’s province decides the GST/HST, QST or PST. Open an item to see it, its transactions and its history.'
+              : 'HSN/SAC codes and GST rates flow automatically onto every invoice and bill. Open an item to see it, its transactions and its history.')
             : 'Cost prices are hidden for your role.'
         }
         actions={

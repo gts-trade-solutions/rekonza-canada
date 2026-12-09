@@ -27,7 +27,7 @@ import { ShareDonut } from '@/components/charts/share-donut';
 import { Money } from '@/components/shared/money';
 import { InvoiceStatus } from '@/components/shared/invoice-status';
 import { axisProps, axisRupee, rupeeFormatter, tooltipStyle } from '@/components/charts/chart-bits';
-import { formatINR } from '@/lib/money';
+import { formatINR, moneyLocale } from '@/lib/money';
 import { cn } from '@/lib/utils';
 import { usePublishPageTitle } from '@/components/layout/page-context';
 
@@ -52,7 +52,11 @@ export interface HomeFigures {
   incomeExpense: { incomePaise: number; expensePaise: number; months: { month: string; incomePaise: number; expensePaise: number }[] };
 }
 
-const dmy = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
+// 01/04/2026 as Zoho shows it in India; elsewhere "Jan 1, 2026", since a
+// Canadian reader cannot tell 01/04 from 04/01.
+const dmy = (iso: string) => (moneyLocale().currency === 'INR'
+  ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`
+  : new Date(`${iso}T00:00:00`).toLocaleDateString(moneyLocale().locale, { day: 'numeric', month: 'short', year: 'numeric' }));
 const monthLabel = (ym: string) => new Date(`${ym}-01T00:00:00`).toLocaleDateString('en-IN', { month: 'short' });
 const yearLabel = (ym: string) => ym.slice(0, 4);
 
@@ -83,8 +87,8 @@ export function HomeHeader({ name, org, fyLabel, asOf, tab, onTab }: {
           </div>
         </div>
         <div className="text-right text-[12px] leading-relaxed text-muted-foreground">
-          {fyLabel && <p className="text-[13px] text-foreground">Financial year <span className="font-medium">{fyLabel}</span></p>}
-          <p>Figures as at {new Date(`${asOf}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })}</p>
+          {fyLabel && <p className="text-[13px] text-foreground">{moneyLocale().currency === 'INR' ? 'Financial' : 'Fiscal'} year <span className="font-medium">{fyLabel.replace(/^FY\s*/, '')}</span></p>}
+          <p>Figures as at {new Date(`${asOf}T00:00:00`).toLocaleDateString(moneyLocale().locale, { day: 'numeric', month: 'long', year: 'numeric' })}</p>
         </div>
       </div>
       <nav className="mt-5 flex flex-wrap gap-x-[18px]" aria-label="Home" role="tablist" data-slot="home-tabs">

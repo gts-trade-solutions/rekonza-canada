@@ -498,7 +498,9 @@ export interface VendorCredit {
 
 // ── Payments ─────────────────────────────────────────────────────────────────
 
-export type PaymentMode = 'cash' | 'cheque' | 'upi' | 'neft' | 'imps' | 'card' | 'gateway';
+// India's and Canada's ways to pay, and the list each country is offered (migration 174).
+import type { PaymentMode } from './payment-modes';
+export type { PaymentMode };
 
 export interface PaymentAllocation {
   targetType: 'invoice' | 'bill' | 'credit_note' | 'vendor_credit' | 'retainer';

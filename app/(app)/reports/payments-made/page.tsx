@@ -10,6 +10,7 @@ import { AsyncPage } from '@/components/shared/async-state';
 import { payments, type PaymentListItem, type PaymentListResponse } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
 import { toRupees } from '@/lib/money';
+import { companyModeLabel } from '@/lib/use-payment-modes';
 
 const short = (d: string) => new Date(d).toLocaleDateString('en-IN');
 
@@ -17,7 +18,7 @@ const columns: GridColumn<PaymentListItem>[] = [
   { key: 'date', header: 'Date', cell: (r) => <span className="tabular text-xs">{short(r.date)}</span>, csv: (r) => r.date },
   { key: 'number', header: 'Payment#', cell: (r) => <span className="font-medium">{r.number}</span>, csv: (r) => r.number },
   { key: 'party', header: 'Vendor', cell: (r) => r.contactName, csv: (r) => r.contactName },
-  { key: 'mode', header: 'Mode', cell: (r) => <Badge variant="secondary" className="uppercase text-[10px]">{r.mode}</Badge>, csv: (r) => r.mode },
+  { key: 'mode', header: 'Mode', cell: (r) => <Badge variant="secondary" className="text-[10px]">{companyModeLabel(r.mode)}</Badge>, csv: (r) => companyModeLabel(r.mode) },
   { key: 'account', header: 'Paid From', cell: (r) => <span className="text-xs">{r.bankName}</span>, csv: (r) => r.bankName },
   { key: 'ref', header: 'Reference', cell: (r) => <span className="text-xs text-muted-foreground">{r.reference || '—'}</span>, csv: (r) => r.reference ?? '' },
   { key: 'charges', header: 'Bank Charges', align: 'right', cell: (r) => <Money value={r.bankChargesPaise} showZero={false} />, csv: (r) => toRupees(r.bankChargesPaise), total: (rs) => <Money value={rs.reduce((t, r) => t + r.bankChargesPaise, 0)} /> },

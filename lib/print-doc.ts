@@ -30,6 +30,9 @@ export const PRINT_NOUN: Record<PrintKind, string> = {
   'payment-received': 'payment receipt', 'purchase-order': 'purchase order', 'vendor-credit': 'vendor credit', 'payment-made': 'payment advice', bill: 'bill',
 };
 
+/** A document's word in a sentence, in its company's country: India's delivery challan is Canada's packing slip. */
+export const printNoun = (kind: PrintKind, country?: string | null) => (kind === 'challan' && country === 'CA' ? 'packing slip' : PRINT_NOUN[kind]);
+
 /** Which can be emailed: a bill is the vendor's own document, kept for the record. */
 export const EMAILABLE: Record<PrintKind, boolean> = {
   estimate: true, 'sales-order': true, challan: true, 'credit-note': true, retainer: true, 'payment-received': true,

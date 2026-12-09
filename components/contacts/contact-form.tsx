@@ -106,6 +106,8 @@ const PLACES = Object.entries(GST_STATES).filter(([code]) => code !== '96')
   .sort((a, b) => a.name.localeCompare(b.name));
 /** An address's Country/Region: India first, then every other (lib/countries.ts lists those abroad). */
 const ADDRESS_COUNTRIES = [{ value: 'India', label: 'India' }, ...COUNTRIES.map((c) => ({ value: c.name, label: c.name }))];
+/** A Canadian company's contacts are mostly in Canada: it comes first. */
+const ADDRESS_COUNTRIES_CA = [{ value: 'Canada', label: 'Canada' }, ...ADDRESS_COUNTRIES.filter((c) => c.value !== 'Canada')];
 /** Currencies by name, as Zoho shows them ("Indian Rupee"). */
 function currencyChoices() {
   const names = typeof Intl !== 'undefined' && 'DisplayNames' in Intl ? new Intl.DisplayNames(['en'], { type: 'currency' }) : null;
@@ -482,8 +484,11 @@ export function ContactForm({ side, editing, clone, initialTab }: { side: Side; 
 
   const addressColumn = (which: 'billing' | 'shipping') => {
     const a = f[which];
-    const india = !a.country || a.country === 'India';
-    const stateChoices = india ? Object.entries(GST_STATES).filter(([c]) => c !== '96').map(([, v]) => ({ value: v, label: v })) : a.state ? [{ value: a.state, label: a.state }] : [];
+    // An address with no country is in the company's own: India's states, or Canada's provinces.
+    const home = !a.country || a.country === (canadian ? 'Canada' : 'India');
+    const stateChoices = home
+      ? canadian ? PROVINCES.map((p) => ({ value: p.name, label: p.name })) : Object.entries(GST_STATES).filter(([c]) => c !== '96').map(([, v]) => ({ value: v, label: v }))
+      : a.state ? [{ value: a.state, label: a.state }] : [];
     return (
       <div className="min-w-0 flex-1 space-y-3.5" data-slot={`address-${which}`}>
         <h3 className="flex items-center gap-2 text-[15px]">
@@ -497,7 +502,7 @@ export function ContactForm({ side, editing, clone, initialTab }: { side: Side; 
         </h3>
         <FormRow label="Attention"><Input value={a.attention} onChange={(e) => setAddr(which, { attention: e.target.value })} aria-label={`${which} attention`} /></FormRow>
         <FormRow label="Country/Region">
-          <Combobox options={ADDRESS_COUNTRIES} value={a.country} onChange={(v) => setAddr(which, { country: v })}
+          <Combobox options={canadian ? ADDRESS_COUNTRIES_CA : ADDRESS_COUNTRIES} value={a.country} onChange={(v) => setAddr(which, { country: v })}
             placeholder="Select" searchPlaceholder="Search" showAvatar={false} clearable />
         </FormRow>
         <FormRow label="Address">
@@ -727,10 +732,11 @@ export function ContactForm({ side, editing, clone, initialTab }: { side: Side; 
               {!overseas && (
                 <>
                   <FormRow label="Kind of Business"><KindOfBusinessSelect value={f.constitution} onChange={(v) => set({ constitution: v })} /></FormRow>
-                  <FormRow label="GST Registered On" error={errors.gstRegisteredOn} hint={f.gstStatus ? `Registration is ${f.gstStatus}` : undefined}>
+                  <FormRow label={canadian ? 'GST/HST Registered On' : 'GST Registered On'} error={errors.gstRegisteredOn} hint={f.gstStatus ? `Registration is ${f.gstStatus}` : undefined}>
                     <Input type="date" value={f.gstRegisteredOn} onChange={(e) => set({ gstRegisteredOn: e.target.value })} aria-label="GST Registered On" />
                   </FormRow>
-                  <FormRow label="CIN" error={errors.cin} help="A company's or LLP's identity number. Its incorporation date is read from it.">
+                  {/* India's Corporate Identity Number, read from the MCA: not a Canadian company's. */}
+                  {!canadian && <FormRow label="CIN" error={errors.cin} help="A company's or LLP's identity number. Its incorporation date is read from it.">
                     <div className="flex gap-2">
                       <Input value={f.cin} maxLength={21} className="font-mono" aria-label="CIN" onChange={(e) => set({ cin: e.target.value.toUpperCase() })} placeholder="U74999TN2015PTC123456" />
                       <CinLookupButton cin={f.cin} auto={f.cin !== s(editing?.cin)} onFound={(d) => set({
@@ -738,7 +744,7 @@ export function ContactForm({ side, editing, clone, initialTab }: { side: Side; 
                         ...(!f.constitution && d.kind ? { constitution: companyTypeFrom(d.kind) ?? d.kind } : {}),
                       })} />
                     </div>
-                  </FormRow>
+                  </FormRow>}
                   <FormRow label="Incorporated On" error={errors.incorporatedOn}>
                     <Input type="date" value={f.incorporatedOn} onChange={(e) => set({ incorporatedOn: e.target.value })} aria-label="Incorporated On" />
                   </FormRow>

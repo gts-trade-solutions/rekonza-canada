@@ -24,7 +24,7 @@ import { api } from '@/lib/api/client';
 import { useApi } from '@/lib/api/use-api';
 import { formatINR } from '@/lib/money';
 import { today } from '@/lib/selectors';
-import { describeRange, fromPreset, type RangeValue } from '@/lib/date-range';
+import { describeRange, fromPreset, fyOf, fyRange, type RangeValue } from '@/lib/date-range';
 
 interface OwnHomeData {
   own: true;
@@ -45,11 +45,8 @@ export function OwnHome() {
   const purchases = usePermission('purchases', 'view');
   const sales = usePermission('sales', 'view');
   const [range] = useState<RangeValue>(() => fromPreset('last_90', today()));
-  const fyStart = useMemo(() => {
-    const t = today();
-    const y = Number(t.slice(0, 4)) - (Number(t.slice(5, 7)) < 4 ? 1 : 0);
-    return `${y}-04-01`;
-  }, []);
+  // The company's fiscal year (lib/date-range.ts): April in India, usually January in Canada.
+  const fyStart = useMemo(() => fyRange(fyOf(today())).from, []);
   const state = useApi<OwnHomeData>(() => api.get('/api/dashboard', { from: range.from, to: range.to, fyStart }), [range.from, range.to, fyStart]);
 
   return (

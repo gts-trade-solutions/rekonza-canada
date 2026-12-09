@@ -1,7 +1,7 @@
 // What sets the three invoice formats apart on paper, kept free of React so the
 // settings samples, the printed invoice and the tests share it.
 
-import { rupeesInWords } from '@/lib/billing/words';
+import { centsInWords, internationalWords } from '@/lib/billing/words';
 import type { InvoiceFormat } from '@/lib/print-template';
 
 /** The code column's heading, from the codes on the lines: HSN for goods, SAC (99…) for services. */
@@ -16,5 +16,7 @@ export function hsnHeading(codes: (string | null)[], format: InvoiceFormat): str
 export function foreignWords(minor: number, currency: string): string {
   let name = currency;
   try { name = new Intl.DisplayNames(['en'], { type: 'currency' }).of(currency) ?? currency; } catch { /* the code */ }
-  return rupeesInWords(minor).replace(/^Rupees\s+/, `${name} `).replace(/ Paise Only$/, ' Cents Only');
+  // Thousand and million, never lakh and crore: this is another currency's amount.
+  const cents = centsInWords(minor);
+  return `${name} ${internationalWords(Math.floor(Math.abs(minor) / 100))}${cents ? ` and ${cents} Cents` : ''} Only`;
 }
